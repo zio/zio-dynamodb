@@ -76,9 +76,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       }
 
     e match {
-      case DdbUpdateExpr.SetValue(optic, value, _)   =>
+      case DdbUpdateExpr.SetValue(optic, value)   =>
         at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
-      case DdbUpdateExpr.SetPath(optic, other)       =>
+      case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
           case (Right(p), Right(op)) =>
             SetAction(
@@ -88,32 +88,32 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case (Left(msg), _)        => Action.Failure(msg)
           case (_, Left(msg))        => Action.Failure(msg)
         }
-      case DdbUpdateExpr.SetIfNotExists(optic, v, _) =>
+      case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic)((p, c) => SetAction(p, SetOperand.IfNotExists(p, c.encoder(v))))
-      case DdbUpdateExpr.Remove(optic)               =>
+      case DdbUpdateExpr.Remove(optic)            =>
         at(optic)((p, _) => RemoveAction(p))
-      case DdbUpdateExpr.RemoveAt(optic, index)      =>
+      case DdbUpdateExpr.RemoveAt(optic, index)   =>
         // `path[index]` only exists if the field's codec stores a list (a hand-written codec may not); asking
         // for its elements answers that without allocating, as list codecs prebuild the result.
         at(optic)((p, c) =>
           if (c.codecAt(DynamicOptic.Node.Elements).isRight) RemoveAction(ProjectionExpression.ListElement(p, index))
           else Action.Failure(s"'$p' is not stored as a list, so it has no element $index to remove")
         )
-      case DdbUpdateExpr.Increment(optic, delta, _)  =>
+      case DdbUpdateExpr.Increment(optic, delta)  =>
         at(optic)((p, c) => SetAction(p, SetOperand.PathOperand(p) + SetOperand.ValueOperand(c.encoder(delta))))
-      case DdbUpdateExpr.Decrement(optic, delta, _)  =>
+      case DdbUpdateExpr.Decrement(optic, delta)  =>
         at(optic)((p, c) => SetAction(p, SetOperand.PathOperand(p) - SetOperand.ValueOperand(c.encoder(delta))))
-      case DdbUpdateExpr.Add(optic, value, _)        =>
+      case DdbUpdateExpr.Add(optic, value)        =>
         at(optic)((p, c) => AddAction(p, c.encoder(value)))
-      case DdbUpdateExpr.AddToSet(optic, value, _)   =>
+      case DdbUpdateExpr.AddToSet(optic, value)   =>
         at(optic)((p, c) => AddAction(p, c.encoder(value)))
-      case DdbUpdateExpr.DeleteFromSet(optic, v, _)  =>
+      case DdbUpdateExpr.DeleteFromSet(optic, v)  =>
         at(optic)((p, c) => DeleteAction(p, c.encoder(v)))
-      case DdbUpdateExpr.AppendList(optic, xs, _)    =>
+      case DdbUpdateExpr.AppendList(optic, xs)    =>
         items(optic)((p, c) => SetAction(p, SetOperand.ListAppend(p, AttributeValue.List(xs.map(c.encoder).toList))))
-      case DdbUpdateExpr.PrependList(optic, xs, _)   =>
+      case DdbUpdateExpr.PrependList(optic, xs)   =>
         items(optic)((p, c) => SetAction(p, SetOperand.ListPrepend(p, AttributeValue.List(xs.map(c.encoder).toList))))
-      case _: DdbUpdateExpr.Combine[From]            =>
+      case _: DdbUpdateExpr.Combine[From]         =>
         Action.Failure("internal: unflattened Combine") // unreachable — flatten strips Combine nodes
     }
   }

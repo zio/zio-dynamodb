@@ -24,14 +24,13 @@ import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression 
 /**
  * Interprets a [[DdbExpr]][S, Boolean] into a [[ConditionExpression]][S].
  *
- *  DDB function nodes ([[DdbExpr.Between]], [[DdbExpr.In]], etc.) and [[DdbExpr.Builtin]]
- *  (scalar / sealed-trait comparisons via [[zio.blocks.schema.SchemaExpr]]) carry a
- *  [[Schema]] for the literal; the codec is derived at evaluation time.
- *
- *  Field paths and literals are resolved through an [[ExprCtx]] - per-[[Table]] on the
- *  configured path, so `.filter` / `.where` see the same attribute names and encoding
- *  rules as the item body. The `ExprCtx` memoises resolved projections and literal
- *  codecs, so construction allocates neither cache keys nor a context object.
+ * Field paths and values are resolved through an [[ExprCtx]] - per-[[Table]] on the configured
+ * path, so `.filter` / `.where` see the same attribute names and encoding rules as the item body.
+ * Function nodes ([[DdbExpr.Between]], [[DdbExpr.In]], etc.) encode their values with the codec the
+ * optic resolves to. A [[DdbExpr.Builtin]] literal (a [[zio.blocks.schema.SchemaExpr]] comparison)
+ * carries its [[Schema]], which turns it back into a value before that same codec encodes it. The
+ * `ExprCtx` memoises resolved projections and literal codecs, so construction allocates neither
+ * cache keys nor a context object.
  */
 private[dynamodb] object DdbExprInterpreter {
 
@@ -68,7 +67,7 @@ private[dynamodb] object DdbExprInterpreter {
           .at(optic)
           .map(r => ConditionExpression.AttributeNotExists(r.path.asInstanceOf[ProjectionExpression[S, Any]]))
 
-      case DdbExpr.Between(optic, lo, hi, _) =>
+      case DdbExpr.Between(optic, lo, hi) =>
         ctx.at(optic).map { r =>
           ConditionExpression.Between(
             ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
@@ -77,7 +76,7 @@ private[dynamodb] object DdbExprInterpreter {
           )
         }
 
-      case DdbExpr.In(optic, values, _) =>
+      case DdbExpr.In(optic, values) =>
         ctx.at(optic).map { r =>
           ConditionExpression.In(
             ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
