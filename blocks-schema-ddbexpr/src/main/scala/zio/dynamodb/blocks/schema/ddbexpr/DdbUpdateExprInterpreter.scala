@@ -89,6 +89,21 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         }
       }
 
+    // DynamoDB's ADD / DELETE of elements need a set; a 2.x compatibility mode or a hand-written codec may write the
+    // field as something else (e.g. a List), so fail before the request is sent.
+    def set(optic: Optic[_, _], value: Any, operation: String)(
+      f: (ProjectionExpression[From, Any], AttributeValue) => UpdateExpression.RenderableAction[From]
+    ) =
+      at[Any](optic) { (p, c) =>
+        c.encoder(value) match {
+          case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
+          case other                                                                                         =>
+            Action.Failure(
+              s"'$p' is not stored as a set (its codec writes ${other.showType}), so elements can't be $operation"
+            )
+        }
+      }
+
     e match {
       case DdbUpdateExpr.SetValue(optic, value)   =>
         at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
@@ -124,9 +139,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case DdbUpdateExpr.Add(optic, value)        =>
         numeric(optic, value, "added to")((p, n) => AddAction(p, n))
       case DdbUpdateExpr.AddToSet(optic, value)   =>
-        at(optic)((p, c) => AddAction(p, c.encoder(value)))
+        set(optic, value, "added to it")((p, s) => AddAction(p, s))
       case DdbUpdateExpr.DeleteFromSet(optic, v)  =>
-        at(optic)((p, c) => DeleteAction(p, c.encoder(v)))
+        set(optic, v, "deleted from it")((p, s) => DeleteAction(p, s))
       case DdbUpdateExpr.AppendList(optic, xs)    =>
         items(optic)((p, c) => SetAction(p, SetOperand.ListAppend(p, AttributeValue.List(xs.map(c.encoder).toList))))
       case DdbUpdateExpr.PrependList(optic, xs)   =>

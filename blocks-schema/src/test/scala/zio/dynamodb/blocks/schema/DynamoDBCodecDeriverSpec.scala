@@ -282,6 +282,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     tupleCompatSuite,
     yearCompatSuite,
     byteCompatSuite,
+    byteSetCompatSuite,
     rejectExtraFieldsSuite,
     fieldNamingSuite,
     configuredInCodeSuite
@@ -2755,6 +2756,78 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         assertTrue(codec.decoder(codec.encoder(42.toByte)) == Right(42.toByte))
       }
     )
+  )
+
+  // Set[Byte] under the byte knob. 2.x had no native Set[Byte] (its set encoder has no ByteType case), so it wrote a
+  // List of single-byte Binary values. ReadBothWriteOld writes that List; both ReadBoth modes also read it.
+
+  final case class ByteSetHolder(levels: Set[Byte])
+  object ByteSetHolder { implicit val schema: Schema[ByteSetHolder] = Schema.derived }
+
+  private def byteSetCodecFor(mode: Schema1Compat): DynamoDBCodec[ByteSetHolder] =
+    ByteSetHolder.schema.deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(mode)).derive
+
+  private def levelsOf(av: AttributeValue): Option[AttributeValue] = av match {
+    case AttributeValue.Map(m) => m.get(AttributeValue.String("levels"))
+    case _                     => None
+  }
+
+  private def holderWith(levels: AttributeValue): AttributeValue =
+    AttributeValue.Map(Map(AttributeValue.String("levels") -> levels))
+
+  private val oneTwo: Set[Byte]                                                                        = Set(1.toByte, 2.toByte)
+  private val oneTwoNumbers: AttributeValue                                                            = AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(2)))
+  private val oneTwoLegacyList: AttributeValue                                                         =
+    AttributeValue.List(List(AttributeValue.Binary(Array(1.toByte)), AttributeValue.Binary(Array(2.toByte))))
+  private val decodedOneTwo: Either[zio.dynamodb.DynamoDBError.ItemError.DecodingError, ByteSetHolder] =
+    Right(ByteSetHolder(oneTwo))
+
+  private def legacyBytes(av: Option[AttributeValue]): Option[Set[List[Byte]]] = av match {
+    case Some(AttributeValue.List(items)) =>
+      Some(items.collect { case AttributeValue.Binary(bytes) => bytes.toList }.toSet)
+    case _                                => None
+  }
+
+  private val byteSetCompatSuite = suite("Schema1Compat Set[Byte]")(
+    test("ReadNewWriteNew writes a NumberSet and reads only a NumberSet (default)") {
+      val codec = byteSetCodecFor(Schema1Compat.ReadNewWriteNew)
+      assertTrue(
+        levelsOf(codec.encoder(ByteSetHolder(oneTwo))).contains(oneTwoNumbers),
+        codec.decoder(holderWith(oneTwoNumbers)) == decodedOneTwo,
+        codec.decoder(holderWith(oneTwoLegacyList)).isLeft
+      )
+    },
+    test("ReadBothWriteNew writes a NumberSet and reads both a NumberSet and 2.x's List of single-byte Binary") {
+      val codec = byteSetCodecFor(Schema1Compat.ReadBothWriteNew)
+      assertTrue(
+        levelsOf(codec.encoder(ByteSetHolder(oneTwo))).contains(oneTwoNumbers),
+        codec.decoder(holderWith(oneTwoNumbers)) == decodedOneTwo,
+        codec.decoder(holderWith(oneTwoLegacyList)) == decodedOneTwo
+      )
+    },
+    test("ReadBothWriteOld writes 2.x's List of single-byte Binary, keeping every element, and reads both") {
+      val codec   = byteSetCodecFor(Schema1Compat.ReadBothWriteOld)
+      val written = levelsOf(codec.encoder(ByteSetHolder(oneTwo)))
+      assertTrue(
+        legacyBytes(written).contains(Set(List(1.toByte), List(2.toByte))),
+        codec.decoder(holderWith(written.getOrElse(AttributeValue.Null))) == decodedOneTwo,
+        codec.decoder(holderWith(oneTwoNumbers)) == decodedOneTwo,
+        codec.decoder(holderWith(oneTwoLegacyList)) == decodedOneTwo
+      )
+    },
+    test("ReadBothWriteOld writes an empty Set[Byte] as an empty List, which round-trips") {
+      val codec   = byteSetCodecFor(Schema1Compat.ReadBothWriteOld)
+      val written = levelsOf(codec.encoder(ByteSetHolder(Set.empty)))
+      assertTrue(
+        legacyBytes(written).contains(Set.empty[List[Byte]]),
+        codec.decoder(holderWith(written.getOrElse(AttributeValue.Null))) == Right(ByteSetHolder(Set.empty))
+      )
+    },
+    test("a legacy element that isn't a single byte is a decoding error") {
+      val codec = byteSetCodecFor(Schema1Compat.ReadBothWriteNew)
+      val bad   = AttributeValue.List(List(AttributeValue.Binary(Array(1.toByte, 2.toByte))))
+      assertTrue(codec.decoder(holderWith(bad)).isLeft)
+    }
   )
 
   // ---- configured in code: deriver settings and builder overrides, rather than annotations ----

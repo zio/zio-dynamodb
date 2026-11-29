@@ -148,8 +148,8 @@ legacy `List` builds a new array.
 
 ## `Schema1Compat`: migrating from 2.x
 
-Four types encode differently by default in 3.x than they did in 2.x's `zio-schema`-based
-codec:
+These types encode differently by default in 3.x than they did in 2.x's `zio-schema`-based
+codec (`Byte` and `Set[Byte]` share one knob):
 
 | Type | 2.x wire format | 3.x default wire format | Knob |
 |---|---|---|---|
@@ -157,6 +157,7 @@ codec:
 | Tuples (arity ≥ 2) | Right-folded nested pairs — `List(List(List(a,b),c),d)` | Flat positional list — `List(a,b,c,d)` | `withSchema1TupleCompatibility` |
 | `Year` | Zero-padded 4-digit `String` | `Number` | `withSchema1YearCompatibility` |
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
+| `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
 
 Each row's knob takes a `Schema1Compat` value governing how to bridge the two formats during
 a rolling migration:
