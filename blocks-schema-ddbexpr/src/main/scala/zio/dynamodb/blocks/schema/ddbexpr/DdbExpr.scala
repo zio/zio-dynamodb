@@ -16,7 +16,7 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ DynamicSchemaExpr, Optic, Schema, SchemaExpr }
+import zio.blocks.schema.{ DynamicSchemaExpr, Optic, SchemaExpr }
 import zio.blocks.schema.comptime.Allows
 import Allows.Wrapped
 import zio.dynamodb.blocks.DdbGrammar
@@ -90,28 +90,26 @@ trait DdbExprSyntax {
     def attributeNotExists: DdbExpr[S, Boolean] =
       DdbExpr.AttributeNotExists(optic)
     def between(lo: A, hi: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.N || DdbGrammar.S || DdbGrammar.B]
     ): DdbExpr[S, Boolean]                      =
-      DdbExpr.Between(optic, lo, hi, schema)
+      DdbExpr.Between(optic, lo, hi)
 
     /** `path IN (values)`, for a field of any type. DynamoDB accepts at most 100 values. */
-    def in(head: A, rest: A*)(implicit schema: Schema[A]): DdbExpr[S, Boolean] =
-      DdbExpr.In(optic, head +: rest, schema)
+    def in(head: A, rest: A*): DdbExpr[S, Boolean] =
+      DdbExpr.In(optic, head +: rest)
 
     /**
      * Like [[in]], taking a `Set` of candidate values. DynamoDB accepts 1 to 100 values: an empty
      * set or more than 100 fails in the effect with DynamoDB's validation error.
      */
-    def inSet(values: Set[A])(implicit schema: Schema[A]): DdbExpr[S, Boolean] =
-      DdbExpr.In(optic, values.toSeq, schema)
+    def inSet(values: Set[A]): DdbExpr[S, Boolean] =
+      DdbExpr.In(optic, values.toSeq)
 
     /** `contains(path, element)` on a set field: true when the set has `element`. */
     def containsElement[B](element: B)(implicit
-      elemSchema: Schema[B],
       @unused ev: Allows[A, DdbGrammar.NS || DdbGrammar.SS || DdbGrammar.BS]
     ): DdbExpr[S, Boolean] =
-      DdbExpr.ContainsElement(optic, element, elemSchema)
+      DdbExpr.ContainsElement(optic, element)
 
     /** `size(path)`, to compare with `===`, `<`, `between`, ...; for string, binary, list, map and set fields. */
     def size(implicit @unused ev: HasSize[A]): DdbExpr.Size[S, A] =
@@ -156,11 +154,11 @@ trait DdbExprSyntax {
 
   // ── Update expression builder ───────────────────────────────────────────────
 
-  // Extension methods on Optic[From, A] that produce DdbUpdateExpr nodes — the deferred,
-  // Schema-carrying counterpart of the condition ops above. Operand values are NOT encoded
-  // here: each node holds a Schema[A], and DdbUpdateExprInterpreter (via DdbExprApi.update)
-  // encodes them — and resolves attribute paths — against the originating Table's deriver
-  // configuration, so `update` writes the same names/encodings as `put` does for the body.
+  // Extension methods on Optic[From, A] that produce DdbUpdateExpr nodes — the deferred
+  // counterpart of the condition ops above. Operand values are NOT encoded here:
+  // DdbUpdateExprInterpreter (via DdbExprApi.update) encodes them — and resolves attribute
+  // paths — with the codec the optic resolves to in the originating Table, so `update` writes
+  // the same names/encodings as `put` does for the body.
   //
   // Allows[A, ...] constraints mirror schema-expr's LensUpdateExprSyntax — they are
   // orthogonal to encoding and prevent operations from being applied to fields of
@@ -170,16 +168,16 @@ trait DdbExprSyntax {
   implicit class OpticUpdateOps[From, A](private val optic: Optic[From, A]) {
 
     /** `SET path = value`. */
-    def set(value: A)(implicit schema: Schema[A]): DdbUpdateExpr[From] =
-      DdbUpdateExpr.SetValue(optic, value, schema)
+    def set(value: A): DdbUpdateExpr[From] =
+      DdbUpdateExpr.SetValue(optic, value)
 
     /** `SET path = other`: copies another attribute's value. */
     def set(other: Optic[From, A]): DdbUpdateExpr[From] =
       DdbUpdateExpr.SetPath(optic, other)
 
     /** `SET path = if_not_exists(path, value)`: sets the attribute only when it is absent. */
-    def setIfNotExists(value: A)(implicit schema: Schema[A]): DdbUpdateExpr[From] =
-      DdbUpdateExpr.SetIfNotExists(optic, value, schema)
+    def setIfNotExists(value: A): DdbUpdateExpr[From] =
+      DdbUpdateExpr.SetIfNotExists(optic, value)
 
     /** `REMOVE path`. */
     def remove: DdbUpdateExpr[From] = DdbUpdateExpr.Remove(optic)
@@ -193,59 +191,48 @@ trait DdbExprSyntax {
      * start from zero.
      */
     def increment(delta: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.N || Wrapped[DdbGrammar.N]]
     ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.Increment(optic, delta, schema)
+      DdbUpdateExpr.Increment(optic, delta)
 
     /** `SET path = path - delta`, for numeric fields. Fails if the attribute is absent, like [[increment]]. */
     def decrement(delta: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.N || Wrapped[DdbGrammar.N]]
     ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.Decrement(optic, delta, schema)
+      DdbUpdateExpr.Decrement(optic, delta)
 
     /**
      * `ADD path value`, for numeric fields: an absent attribute counts as zero, so it is created.
      * For set union see [[addSet]].
      */
     def add(value: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.N || Wrapped[DdbGrammar.N]]
     ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.Add(optic, value, schema)
+      DdbUpdateExpr.Add(optic, value)
 
     /** `ADD path set`: adds the elements to a set field. */
     def addSet(value: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.NS || DdbGrammar.SS || DdbGrammar.BS]
     ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.AddToSet(optic, value, schema)
+      DdbUpdateExpr.AddToSet(optic, value)
 
     /** `DELETE path set`: removes the elements from a set field. */
     def deleteFromSet(value: A)(implicit
-      schema: Schema[A],
       @unused ev: Allows[A, DdbGrammar.NS || DdbGrammar.SS || DdbGrammar.BS]
     ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.DeleteFromSet(optic, value, schema)
+      DdbUpdateExpr.DeleteFromSet(optic, value)
 
     /**
      * `SET path = list_append(path, items)`, for list fields. Not available for byte sequences, which are
      * stored as a Binary (or, under 2.x byte-sequence compatibility, possibly either format): `set` the whole
      * value instead.
      */
-    def appendList[B](items: Seq[B])(implicit
-      elemSchema: Schema[B],
-      @unused ev: IsList[A]
-    ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.AppendList(optic, items, elemSchema)
+    def appendList[B](items: Seq[B])(implicit @unused ev: IsList[A]): DdbUpdateExpr[From] =
+      DdbUpdateExpr.AppendList(optic, items)
 
     /** `SET path = list_append(items, path)`, for list fields. Not for byte sequences, as for [[appendList]]. */
-    def prependList[B](items: Seq[B])(implicit
-      elemSchema: Schema[B],
-      @unused ev: IsList[A]
-    ): DdbUpdateExpr[From] =
-      DdbUpdateExpr.PrependList(optic, items, elemSchema)
+    def prependList[B](items: Seq[B])(implicit @unused ev: IsList[A]): DdbUpdateExpr[From] =
+      DdbUpdateExpr.PrependList(optic, items)
   }
 }
 
@@ -264,18 +251,9 @@ object DdbExpr extends DdbExprSyntax {
   final case class AttributeExists[S, A](optic: Optic[S, A])    extends DdbExpr[S, Boolean]
   final case class AttributeNotExists[S, A](optic: Optic[S, A]) extends DdbExpr[S, Boolean]
 
-  final case class Between[S, A](
-    optic: Optic[S, A],
-    lo: A,
-    hi: A,
-    schema: Schema[A]
-  ) extends DdbExpr[S, Boolean]
+  final case class Between[S, A](optic: Optic[S, A], lo: A, hi: A) extends DdbExpr[S, Boolean]
 
-  final case class In[S, A](
-    optic: Optic[S, A],
-    values: Seq[A],
-    schema: Schema[A]
-  ) extends DdbExpr[S, Boolean]
+  final case class In[S, A](optic: Optic[S, A], values: Seq[A]) extends DdbExpr[S, Boolean]
 
   // DynamoDB's `size(path)`: the length of a String or Binary, or the element count of a List, Map
   // or Set. Not a condition itself - comparing it with a number builds one.
@@ -300,11 +278,7 @@ object DdbExpr extends DdbExprSyntax {
 
   // Checks whether a set attribute (NS/SS/BS) contains element B.
   // A is the set field type; B is the element type.
-  final case class ContainsElement[S, A, B](
-    optic: Optic[S, A],
-    element: B,
-    elemSchema: Schema[B]
-  ) extends DdbExpr[S, Boolean]
+  final case class ContainsElement[S, A, B](optic: Optic[S, A], element: B) extends DdbExpr[S, Boolean]
 
   // Logical
   final case class And[S](left: DdbExpr[S, Boolean], right: DdbExpr[S, Boolean]) extends DdbExpr[S, Boolean]

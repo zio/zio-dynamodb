@@ -68,7 +68,7 @@ private[dynamodb] object DdbExprInterpreter {
           .at(optic)
           .map(r => ConditionExpression.AttributeNotExists(r.path.asInstanceOf[ProjectionExpression[S, Any]]))
 
-      case DdbExpr.Between(optic, lo, hi, _) =>
+      case DdbExpr.Between(optic, lo, hi) =>
         ctx.at(optic).map { r =>
           ConditionExpression.Between(
             ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
@@ -77,7 +77,7 @@ private[dynamodb] object DdbExprInterpreter {
           )
         }
 
-      case DdbExpr.In(optic, values, _) =>
+      case DdbExpr.In(optic, values) =>
         ctx.at(optic).map { r =>
           ConditionExpression.In(
             ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),

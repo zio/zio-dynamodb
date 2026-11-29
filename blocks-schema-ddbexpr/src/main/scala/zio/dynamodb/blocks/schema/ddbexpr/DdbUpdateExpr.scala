@@ -16,7 +16,7 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ Optic, Schema }
+import zio.blocks.schema.Optic
 
 /**
  * Deferred, typed update-expression ADT — the update-action counterpart of [[DdbExpr]].
@@ -39,14 +39,13 @@ sealed trait DdbUpdateExpr[From] { self =>
 object DdbUpdateExpr {
 
   /** SET path = value */
-  final case class SetValue[From, A](optic: Optic[From, A], value: A, schema: Schema[A]) extends DdbUpdateExpr[From]
+  final case class SetValue[From, A](optic: Optic[From, A], value: A) extends DdbUpdateExpr[From]
 
   /** SET path = other_path */
   final case class SetPath[From, A](optic: Optic[From, A], other: Optic[From, A]) extends DdbUpdateExpr[From]
 
   /** SET path = if_not_exists(path, value) */
-  final case class SetIfNotExists[From, A](optic: Optic[From, A], value: A, schema: Schema[A])
-      extends DdbUpdateExpr[From]
+  final case class SetIfNotExists[From, A](optic: Optic[From, A], value: A) extends DdbUpdateExpr[From]
 
   /** REMOVE path */
   final case class Remove[From](optic: Optic[From, _]) extends DdbUpdateExpr[From]
@@ -55,28 +54,25 @@ object DdbUpdateExpr {
   final case class RemoveAt[From](optic: Optic[From, _], index: Int) extends DdbUpdateExpr[From]
 
   /** SET path = path + delta */
-  final case class Increment[From, A](optic: Optic[From, A], delta: A, schema: Schema[A]) extends DdbUpdateExpr[From]
+  final case class Increment[From, A](optic: Optic[From, A], delta: A) extends DdbUpdateExpr[From]
 
   /** SET path = path - delta */
-  final case class Decrement[From, A](optic: Optic[From, A], delta: A, schema: Schema[A]) extends DdbUpdateExpr[From]
+  final case class Decrement[From, A](optic: Optic[From, A], delta: A) extends DdbUpdateExpr[From]
 
   /** ADD path value (numeric) */
-  final case class Add[From, A](optic: Optic[From, A], value: A, schema: Schema[A]) extends DdbUpdateExpr[From]
+  final case class Add[From, A](optic: Optic[From, A], value: A) extends DdbUpdateExpr[From]
 
   /** ADD path set (NS/SS/BS union) */
-  final case class AddToSet[From, A](optic: Optic[From, A], value: A, schema: Schema[A]) extends DdbUpdateExpr[From]
+  final case class AddToSet[From, A](optic: Optic[From, A], value: A) extends DdbUpdateExpr[From]
 
   /** DELETE path set (NS/SS/BS element removal) */
-  final case class DeleteFromSet[From, A](optic: Optic[From, A], value: A, schema: Schema[A])
-      extends DdbUpdateExpr[From]
+  final case class DeleteFromSet[From, A](optic: Optic[From, A], value: A) extends DdbUpdateExpr[From]
 
   /** SET path = list_append(path, [items]) */
-  final case class AppendList[From, B](optic: Optic[From, _], items: Seq[B], elemSchema: Schema[B])
-      extends DdbUpdateExpr[From]
+  final case class AppendList[From, B](optic: Optic[From, _], items: Seq[B]) extends DdbUpdateExpr[From]
 
   /** SET path = list_append([items], path) */
-  final case class PrependList[From, B](optic: Optic[From, _], items: Seq[B], elemSchema: Schema[B])
-      extends DdbUpdateExpr[From]
+  final case class PrependList[From, B](optic: Optic[From, _], items: Seq[B]) extends DdbUpdateExpr[From]
 
   /** Two actions combined (`a + b`). */
   final case class Combine[From](left: DdbUpdateExpr[From], right: DdbUpdateExpr[From]) extends DdbUpdateExpr[From]
