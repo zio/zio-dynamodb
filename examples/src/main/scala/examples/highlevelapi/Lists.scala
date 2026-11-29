@@ -76,7 +76,8 @@ object Lists {
   val appendNames: DdbUpdateExpr[Catalog]        = Catalog.names.appendList(Seq("x", "y"))
   val prependNames: DdbUpdateExpr[Catalog]       = Catalog.names.prependList(Seq("x"))
   val removeNameViaAt: DdbUpdateExpr[Catalog]    = Catalog.nameAt(2).remove // Remove, via an indexed Optional
-  val removeNameViaIndex: DdbUpdateExpr[Catalog] = Catalog.names.remove(2)  // RemoveAt, Allows[L] on the list itself
+  val removeNameViaIndex: DdbUpdateExpr[Catalog] =
+    Catalog.names.remove(2) // RemoveAt, IsList evidence on the list itself
 
   // Vector[Int] — same L bucket, different concrete collection
   val vecGt: DdbExpr[Catalog, Boolean] = Catalog.vecAt(0) > 0
