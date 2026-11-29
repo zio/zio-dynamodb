@@ -20,6 +20,7 @@ import zio.blocks.schema.{ DynamicSchemaExpr, Optic, Schema, SchemaExpr }
 import zio.blocks.schema.comptime.Allows
 import Allows.Wrapped
 import zio.dynamodb.blocks.DdbGrammar
+import zio.dynamodb.blocks.schema.ddbexpr.proofs.{ HasSize, IsList }
 import zio.dynamodb.compat.||
 
 import scala.annotation.unused
@@ -113,12 +114,7 @@ trait DdbExprSyntax {
       DdbExpr.ContainsElement(optic, element, elemSchema)
 
     /** `size(path)`, to compare with `===`, `<`, `between`, ...; for string, binary, list, map and set fields. */
-    def size(implicit
-      @unused ev: Allows[
-        A,
-        DdbGrammar.S || DdbGrammar.B || DdbGrammar.L || DdbGrammar.M || DdbGrammar.NS || DdbGrammar.SS || DdbGrammar.BS
-      ]
-    ): DdbExpr.Size[S, A] =
+    def size(implicit @unused ev: HasSize[A]): DdbExpr.Size[S, A] =
       DdbExpr.Size(optic)
   }
 
@@ -189,7 +185,7 @@ trait DdbExprSyntax {
     def remove: DdbUpdateExpr[From] = DdbUpdateExpr.Remove(optic)
 
     /** `REMOVE path[index]`, for list fields. */
-    def remove(index: Int)(implicit @unused ev: Allows[A, DdbGrammar.L]): DdbUpdateExpr[From] =
+    def remove(index: Int)(implicit @unused ev: IsList[A]): DdbUpdateExpr[From] =
       DdbUpdateExpr.RemoveAt(optic, index)
 
     /**
@@ -233,17 +229,21 @@ trait DdbExprSyntax {
     ): DdbUpdateExpr[From] =
       DdbUpdateExpr.DeleteFromSet(optic, value, schema)
 
-    /** `SET path = list_append(path, items)`, for list fields. */
+    /**
+     * `SET path = list_append(path, items)`, for list fields. Not available for byte sequences, which are
+     * stored as a Binary (or, under 2.x byte-sequence compatibility, possibly either format): `set` the whole
+     * value instead.
+     */
     def appendList[B](items: Seq[B])(implicit
       elemSchema: Schema[B],
-      @unused ev: Allows[A, DdbGrammar.L]
+      @unused ev: IsList[A]
     ): DdbUpdateExpr[From] =
       DdbUpdateExpr.AppendList(optic, items, elemSchema)
 
-    /** `SET path = list_append(items, path)`, for list fields. */
+    /** `SET path = list_append(items, path)`, for list fields. Not for byte sequences, as for [[appendList]]. */
     def prependList[B](items: Seq[B])(implicit
       elemSchema: Schema[B],
-      @unused ev: Allows[A, DdbGrammar.L]
+      @unused ev: IsList[A]
     ): DdbUpdateExpr[From] =
       DdbUpdateExpr.PrependList(optic, items, elemSchema)
   }

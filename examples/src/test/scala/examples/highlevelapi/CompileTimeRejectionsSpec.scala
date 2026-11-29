@@ -54,7 +54,7 @@ object CompileTimeRejectionsSpec extends ZIOSpecDefault {
           }
 
           Widget.qty.remove(0)
-        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.toLowerCase.contains("allows"))))
+        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.contains("is not a list field"))))
       },
       test("containsElement only works on a set field, not a list") {
         // Lists.scala documents this claim in a comment; Catalog.names (already-compiled,
@@ -68,7 +68,7 @@ object CompileTimeRejectionsSpec extends ZIOSpecDefault {
       },
       // The remaining seven all reuse Scalars.Widget.id (already-compiled, top-level, a plain
       // String field) as the "wrong shape" target, with an argument of the same String type
-      // so only the Allows check fails — not an incidental argument-type mismatch.
+      // so only the field-shape check fails — not an incidental argument-type mismatch.
       test("increment only works on a numeric field") {
         typeCheck("""
           import examples.highlevelapi.Scalars._
@@ -115,7 +115,7 @@ object CompileTimeRejectionsSpec extends ZIOSpecDefault {
           import zio.dynamodb.blocks.schema.ddbexpr.dsl._
 
           Widget.id.appendList(Seq("x"))
-        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.toLowerCase.contains("allows"))))
+        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.contains("is not a list field"))))
       },
       test("prependList only works on a list field") {
         typeCheck("""
@@ -123,7 +123,7 @@ object CompileTimeRejectionsSpec extends ZIOSpecDefault {
           import zio.dynamodb.blocks.schema.ddbexpr.dsl._
 
           Widget.id.prependList(Seq("x"))
-        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.toLowerCase.contains("allows"))))
+        """).map(result => assertTrue(result.isLeft, result.swap.exists(_.contains("is not a list field"))))
       },
       test(".contains only works on a String field") {
         typeCheck("""
