@@ -74,6 +74,20 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         case Right((r, elem)) => f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
         case Left(msg)        => Action.Failure[From](msg)
       }
+    // DynamoDB's `+` / `-` and numeric ADD need a Number, but the field's codec decides what it writes (a 2.x
+    // compatibility mode or a hand-written codec may not write one), so fail before the request is sent.
+    def numeric(optic: Optic[_, _], value: Any, operation: String)(
+      f: (ProjectionExpression[From, Any], AttributeValue) => UpdateExpression.RenderableAction[From]
+    )                                                                                                    =
+      at[Any](optic) { (p, c) =>
+        c.encoder(value) match {
+          case n: AttributeValue.Number => f(p, n)
+          case other                    =>
+            Action.Failure(
+              s"'$p' is not stored as a Number (its codec writes ${other.showType}), so it can't be $operation"
+            )
+        }
+      }
 
     e match {
       case DdbUpdateExpr.SetValue(optic, value)   =>
@@ -100,11 +114,15 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           else Action.Failure(s"'$p' is not stored as a list, so it has no element $index to remove")
         )
       case DdbUpdateExpr.Increment(optic, delta)  =>
-        at(optic)((p, c) => SetAction(p, SetOperand.PathOperand(p) + SetOperand.ValueOperand(c.encoder(delta))))
+        numeric(optic, delta, "incremented")((p, n) =>
+          SetAction(p, SetOperand.PathOperand(p) + SetOperand.ValueOperand(n))
+        )
       case DdbUpdateExpr.Decrement(optic, delta)  =>
-        at(optic)((p, c) => SetAction(p, SetOperand.PathOperand(p) - SetOperand.ValueOperand(c.encoder(delta))))
+        numeric(optic, delta, "decremented")((p, n) =>
+          SetAction(p, SetOperand.PathOperand(p) - SetOperand.ValueOperand(n))
+        )
       case DdbUpdateExpr.Add(optic, value)        =>
-        at(optic)((p, c) => AddAction(p, c.encoder(value)))
+        numeric(optic, value, "added to")((p, n) => AddAction(p, n))
       case DdbUpdateExpr.AddToSet(optic, value)   =>
         at(optic)((p, c) => AddAction(p, c.encoder(value)))
       case DdbUpdateExpr.DeleteFromSet(optic, v)  =>

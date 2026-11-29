@@ -18,9 +18,16 @@ package zio.dynamodb
 
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.UpdateExpression.{ Action, SetOperand }
-import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
-import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
+import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
+import zio.dynamodb.blocks.schema.ddbexpr.{
+  DdbExpr,
+  DdbExprApi,
+  DdbExprInterpreter,
+  DdbUpdateExpr,
+  DdbUpdateExprInterpreter
+}
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
+import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.ZIO
 import zio.test._
 import zio.test.Assertion._
@@ -78,6 +85,20 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
   }
 
   private val codec = Numbers.schema.deriving(DynamoDBCodecDeriver).derive
+
+  // Writes a standalone Byte as a 1-byte Binary, as 2.x did.
+  private val legacyByteCodec =
+    Numbers.schema.deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld)).derive
+
+  private def notStoredAsNumber(operation: String): Assertion[Action[Numbers]] =
+    isSubtype[Action.Failure[_]](
+      hasField(
+        "message",
+        _.message,
+        containsString("'byte' is not stored as a Number") && containsString("Binary") &&
+          containsString(s"can't be $operation")
+      )
+    )
 
   private val sample = Numbers(
     byte = 1.toByte,
@@ -281,6 +302,30 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       assert(condition(Numbers.doubleSet.containsElement(2.5)))(contains(num("2.5"))) &&
       assert(condition(Numbers.bigIntSet.containsElement(BigInt(7))))(contains(num("7"))) &&
       assert(condition(Numbers.bigDecimalSet.containsElement(BigDecimal("9.99"))))(contains(num("9.99")))
+    },
+    test("increment, decrement and add fail before sending when the field's codec doesn't write a Number") {
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.byte.increment(1.toByte), legacyByteCodec))(
+        notStoredAsNumber("incremented")
+      ) &&
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.byte.decrement(1.toByte), legacyByteCodec))(
+        notStoredAsNumber("decremented")
+      ) &&
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.byte.add(1.toByte), legacyByteCodec))(
+        notStoredAsNumber("added to")
+      ) &&
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.int.increment(1), legacyByteCodec))(incremented(num("1")))
+    },
+    test("an update built outside an effect fails in F with that message when run") {
+      val table  = DdbExprApi.Table("numbers", legacyByteCodec)
+      val query  = DdbExprApi.update(table)(Numbers.text.partitionKey === "k")(Numbers.byte.increment(1.toByte))
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query).unsafeRun()).failed.toOption
+      assert(thrown)(
+        isSome(
+          isSubtype[DynamoDBError.ItemError.DecodingError](
+            hasField("message", _.getMessage, containsString("'byte' is not stored as a Number"))
+          )
+        )
+      )
     }
   )
 }
