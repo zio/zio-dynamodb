@@ -22,8 +22,9 @@ object DdbGrammar {
   import zio.dynamodb.compat.||
 
   // scalars
-  // The numeric types, all stored as a Number by default. A standalone Byte is a 1-byte Binary under
-  // withSchema1ByteCompatibility(ReadBothWriteOld), so numeric updates on it fail in DynamoDB there.
+  // The numeric types, all stored as a Number by default (and a Set of one as a NumberSet). Under
+  // withSchema1ByteCompatibility(ReadBothWriteOld) a standalone Byte is a 1-byte Binary and a Set[Byte] isn't a
+  // NumberSet of its elements, so numeric and set operations on them don't work in that mode.
   type N    =
     Primitive.Int || Primitive.Long || Primitive.Float || Primitive.Double || Primitive.Short || Primitive.Byte ||
       Primitive.BigInt || Primitive.BigDecimal || Wrapped[Self]
