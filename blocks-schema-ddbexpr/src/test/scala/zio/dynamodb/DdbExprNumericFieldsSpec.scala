@@ -326,6 +326,37 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
           )
         )
       )
+    },
+    test("addSet and deleteFromSet fail before sending when the field's codec doesn't write a set") {
+      def notStoredAsSet(operation: String): Assertion[Action[Numbers]] =
+        isSubtype[Action.Failure[_]](
+          hasField(
+            "message",
+            _.message,
+            containsString("'byteSet' is not stored as a set") && containsString("List") &&
+              containsString(s"can't be $operation")
+          )
+        )
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.byteSet.addSet(Set(1.toByte)), legacyByteCodec))(
+        notStoredAsSet("added to it")
+      ) &&
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.byteSet.deleteFromSet(Set(1.toByte)), legacyByteCodec))(
+        notStoredAsSet("deleted from it")
+      ) &&
+      assert(DdbUpdateExprInterpreter.toAction(Numbers.intSet.addSet(Set(3)), legacyByteCodec))(added(numSet("3")))
+    },
+    test("containsElement on a Set[Byte] stored as 2.x's List encodes the element as a single-byte Binary") {
+      assert(DdbExprInterpreter.toConditionExpression(Numbers.byteSet.containsElement(1.toByte), legacyByteCodec))(
+        isRight(
+          isSubtype[ConditionExpression.Contains[_]](
+            hasField(
+              "value",
+              _.value,
+              isSubtype[AttributeValue.Binary](hasField("value", _.value.toList, equalTo(List(1.toByte))))
+            )
+          )
+        )
+      )
     }
   )
 }

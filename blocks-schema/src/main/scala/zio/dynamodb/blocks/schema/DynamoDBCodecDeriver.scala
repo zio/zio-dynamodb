@@ -1417,6 +1417,71 @@ class DynamoDBCodecDeriver private (
             }
           }
         } else if (
+          isSet && schema1ByteCompat != Schema1Compat.ReadNewWriteNew && element.isPrimitive &&
+          element.asPrimitive.exists(_.primitiveType.isInstanceOf[PrimitiveType.Byte])
+        ) {
+          // Set[Byte] under 2.x byte compatibility. 2.x had no native Set[Byte]: it wrote a List of single-byte
+          // Binary values. ReadBothWriteOld writes that List; both modes read it as well as a NumberSet. The element
+          // codec is the compatibility Byte codec, which reads a Number or a single-byte Binary.
+          val codec       = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
+          val writeLegacy = schema1ByteCompat == Schema1Compat.ReadBothWriteOld
+          new DerivedCodec[Col[Elem]] {
+            private[this] lazy val elementsCodecAt          =
+              DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
+            override private[dynamodb] def codecAt(
+              node: DynamicOptic.Node
+            ): Either[String, DynamoDBCodec.CodecAtSegment] =
+              node match {
+                case DynamicOptic.Node.Elements => elementsCodecAt
+                case other                      => DynamoDBCodec.notNavigable(other)
+              }
+
+            override def encoder: Encoder[Col[Elem]] = { col =>
+              val it = deconstructor.deconstruct(col)
+              if (writeLegacy) {
+                val avs = new Array[AttributeValue](deconstructor.size(col))
+                var idx = 0
+                while (it.hasNext) {
+                  avs(idx) = codec.encoder(it.next())
+                  idx += 1
+                }
+                AttributeValue.List(scala.collection.immutable.ArraySeq.unsafeWrapArray(avs))
+              } else {
+                val sb = Set.newBuilder[BigDecimal]
+                while (it.hasNext)
+                  codec.encoder(it.next()) match {
+                    case AttributeValue.Number(bd) => sb.addOne(bd)
+                    case _                         =>
+                  }
+                AttributeValue.NumberSet(sb.result())
+              }
+            }
+
+            private def decodeAll(
+              avs: Iterator[AttributeValue],
+              size: Int
+            ): Either[ItemError.DecodingError, Col[Elem]] = {
+              val builder = constructor.newBuilder[Elem](size)(elemClassTag)
+              val errors  = new ArrayBuffer[DecodingError.Cause]
+              avs.foreach { av =>
+                codec.decoder(av) match {
+                  case Right(v)  => constructor.add(builder, v)
+                  case Left(err) => errors.addAll(err.causes)
+                }
+              }
+              if (errors.isEmpty) Right(constructor.result[Elem](builder))
+              else Left(ItemError.DecodingError(errors.toArray))
+            }
+
+            override def decoder: Decoder[Col[Elem]] = {
+              case AttributeValue.NumberSet(numbers) =>
+                decodeAll(numbers.iterator.map(AttributeValue.Number(_)), numbers.size)
+              case AttributeValue.List(items)        => decodeAll(items.iterator, items.size)
+              case av                                =>
+                Left(ItemError.DecodingError(s"Expected NumberSet or List but found ${av.showType}"))
+            }
+          }
+        } else if (
           isSet && element.isPrimitive && element.asPrimitive.exists { p =>
             // Set[Byte|Short|Int|Long|Float|Double|BigDecimal|BigInt] → AttributeValue.NumberSet
             val pt = p.primitiveType
