@@ -16,7 +16,7 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, PrimitiveValue, Reflect, Schema }
+import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Reflect, Schema }
 import zio.blocks.schema.binding.Binding
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression }
@@ -69,14 +69,12 @@ private[dynamodb] object DdbExprInterpreter {
 
       case DdbExpr.Between(optic, lo, hi) =>
         ctx.at(optic).map { r =>
-          val min = r.codec.encoder(lo)
-          if (lo.isInstanceOf[java.lang.Number] && min.isInstanceOf[AttributeValue.Binary])
-            ConditionExpression.Failure(numberStoredAsBinary(r.path))
+          if (r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
           else
             ConditionExpression.Between(
               ConditionExpression.Operand
                 .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-              min,
+              r.codec.encoder(lo),
               r.codec.encoder(hi)
             )
         }
@@ -159,10 +157,14 @@ private[dynamodb] object DdbExprInterpreter {
           case Right(r)  =>
             val peOpd = ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]])
-            val value = encodeFromSchema(dynValue, schema, r.codec)
-            if (isOrdering(op) && isNumber(dynValue) && value.isInstanceOf[AttributeValue.Binary])
+            if (isOrdering(op) && r.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(r.path))
-            else toRelational[A](peOpd, ConditionExpression.Operand.ValueOperand[A](value), op)
+            else
+              toRelational[A](
+                peOpd,
+                ConditionExpression.Operand.ValueOperand[A](encodeFromSchema(dynValue, schema, r.codec)),
+                op
+              )
         }
 
       case DynamicSchemaExpr.Relational(DynamicSchemaExpr.Select(l), DynamicSchemaExpr.Select(r), op) =>
@@ -172,9 +174,9 @@ private[dynamodb] object DdbExprInterpreter {
               .ProjectionExpressionOperand[A](lr.path.asInstanceOf[ProjectionExpression[A, Any]])
             val rOpd = ConditionExpression.Operand
               .ProjectionExpressionOperand[A](rr.path.asInstanceOf[ProjectionExpression[A, Any]])
-            if (isOrdering(op) && storesByteAsBinary(lr.codec))
+            if (isOrdering(op) && lr.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(lr.path))
-            else if (isOrdering(op) && storesByteAsBinary(rr.codec))
+            else if (isOrdering(op) && rr.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(rr.path))
             else toRelational[A](lOpd, rOpd, op)
           case (Left(msg), _)         => ConditionExpression.Failure(msg)
@@ -204,20 +206,6 @@ private[dynamodb] object DdbExprInterpreter {
 
   private def isOrdering(op: DynamicSchemaExpr.RelationalOperator): Boolean =
     op != DynamicSchemaExpr.RelationalOperator.Equal && op != DynamicSchemaExpr.RelationalOperator.NotEqual
-
-  // A field-to-field comparison has no value to encode, so ask the field's codec how it writes a sample Byte: under 2.x
-  // byte compatibility a Byte codec writes a 1-byte Binary.
-  private def storesByteAsBinary(codec: DynamoDBCodec[Any]): Boolean =
-    codec.valueType == DynamoDBCodec.byteType && codec.encoder(0.toByte).isInstanceOf[AttributeValue.Binary]
-
-  private def isNumber(dv: DynamicValue): Boolean = dv match {
-    case DynamicValue.Primitive(
-          _: PrimitiveValue.Byte | _: PrimitiveValue.Short | _: PrimitiveValue.Int | _: PrimitiveValue.Long |
-          _: PrimitiveValue.Float | _: PrimitiveValue.Double | _: PrimitiveValue.BigInt | _: PrimitiveValue.BigDecimal
-        ) =>
-      true
-    case _ => false
-  }
 
   private def encodeFromSchema(dv: DynamicValue, schema: Schema[_], codec: DynamoDBCodec[Any]): AttributeValue =
     schema

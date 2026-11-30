@@ -333,7 +333,8 @@ For the last row the stored strings don't sort in time order: `Instant` omits a 
 field by range, store it as a type that orders correctly too, such as the epoch milliseconds as a `Long`.
 
 Under `withSchema1ByteCompatibility(ReadBothWriteOld)` a standalone `Byte` is stored as a 1-byte `Binary`, which
-DynamoDB orders as unsigned bytes, so ordering comparisons on it fail in the effect before a request is sent;
+DynamoDB orders as unsigned bytes, so ordering comparisons on it (including inside a wrapper type or an `Option`) fail
+in the effect before a request is sent;
 `===` / `!=` still work.
 
 ## Time to live

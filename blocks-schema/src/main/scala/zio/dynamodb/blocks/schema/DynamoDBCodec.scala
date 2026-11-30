@@ -32,6 +32,12 @@ abstract class DynamoDBCodec[A] {
 
   private[dynamodb] val valueType: Int = DynamoDBCodec.objectType
 
+  /**
+   * Whether this codec writes a number as a `Binary` (a `Byte` under 2.x byte compatibility). DynamoDB orders `Binary`
+   * as unsigned bytes, so ordering comparisons on such a field would be wrong. Wrapper and `Option` codecs delegate.
+   */
+  private[dynamodb] def storesNumberAsBinary: Boolean = false
+
   def encoder: Encoder[A]
   def decoder: Decoder[A]
 

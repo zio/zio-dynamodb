@@ -991,7 +991,8 @@ class DynamoDBCodecDeriver private (
       if (typeId.isOption) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { codec =>
           new DerivedCodec[Option[Any]] {
-            private[this] val valueCodec = codec.asInstanceOf[DynamoDBCodec[Any]]
+            private[this] val valueCodec                                 = codec.asInstanceOf[DynamoDBCodec[Any]]
+            override private[dynamodb] def storesNumberAsBinary: Boolean = valueCodec.storesNumberAsBinary
 
             // An Option is transparent on the wire: `Some` and its `value` add no path segment.
             private[this] lazy val someCodecAt  = DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, this)
@@ -1935,11 +1936,12 @@ class DynamoDBCodecDeriver private (
         // A record field of this wrapper type is read/written through valueType, so it must be the
         // register kind the field occupies (see storedBoxed).
         new DerivedCodec[A] {
-          override private[dynamodb] val valueType: Int          =
+          override private[dynamodb] val valueType: Int                =
             if (storedBoxed(typeId)) DynamoDBCodec.objectType else codec.valueType
-          private[this] val unwrap                               = wrapperBinding.unwrap
-          private[this] val wrap                                 = wrapperBinding.wrap
-          private[this] val wrappedCodec: DynamoDBCodec[Wrapped] = codec.asInstanceOf[DynamoDBCodec[Wrapped]]
+          private[this] val unwrap                                     = wrapperBinding.unwrap
+          private[this] val wrap                                       = wrapperBinding.wrap
+          private[this] val wrappedCodec: DynamoDBCodec[Wrapped]       = codec.asInstanceOf[DynamoDBCodec[Wrapped]]
+          override private[dynamodb] def storesNumberAsBinary: Boolean = wrappedCodec.storesNumberAsBinary
 
           override private[dynamodb] def codecAt(
             node: DynamicOptic.Node
@@ -2042,11 +2044,12 @@ class DynamoDBCodecDeriver private (
         // single-byte AttributeValue.Binary (zio-schema 1.x's StandardType.ByteType mapping).
         val writeLegacy = schema1ByteCompat == Schema1Compat.ReadBothWriteOld
         new DerivedCodec[Byte] {
-          override private[dynamodb] val valueType: Int = DynamoDBCodec.byteType
-          override def encoder: Encoder[Byte]           =
+          override private[dynamodb] val valueType: Int                = DynamoDBCodec.byteType
+          override private[dynamodb] def storesNumberAsBinary: Boolean = writeLegacy
+          override def encoder: Encoder[Byte]                          =
             if (writeLegacy) b => AttributeValue.Binary(Array(b))
             else b => AttributeValue.Number(BigDecimal.valueOf(b.toLong))
-          override def decoder: Decoder[Byte]           = {
+          override def decoder: Decoder[Byte]                          = {
             case AttributeValue.Number(bd)    => Right(bd.byteValue)
             case AttributeValue.Binary(bytes) =>
               if (bytes.length == 1) Right(bytes(0))
