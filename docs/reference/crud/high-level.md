@@ -324,7 +324,7 @@ byte. So they order a field correctly only if its stored form sorts the same way
 |---|---|---|
 | numbers, `String`, byte sequences | `Number` / `String` / `Binary` | yes |
 | `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` | ISO string | yes, for years 0000 to 9999 |
-| `Year` | `Number` | yes |
+| `Year` | `Number` (a zero-padded string under `withSchema1YearCompatibility(ReadBothWriteOld)`) | yes (in that mode, for years 0000 to 9999) |
 | `Instant`, `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Duration`, `Period` | ISO string | **no** |
 
 For the last row the stored strings don't sort in time order: `Instant` omits a zero fraction and varies its width
