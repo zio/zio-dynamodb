@@ -172,7 +172,11 @@ private[dynamodb] object DdbExprInterpreter {
               .ProjectionExpressionOperand[A](lr.path.asInstanceOf[ProjectionExpression[A, Any]])
             val rOpd = ConditionExpression.Operand
               .ProjectionExpressionOperand[A](rr.path.asInstanceOf[ProjectionExpression[A, Any]])
-            toRelational[A](lOpd, rOpd, op)
+            if (isOrdering(op) && storesByteAsBinary(lr.codec))
+              ConditionExpression.Failure(numberStoredAsBinary(lr.path))
+            else if (isOrdering(op) && storesByteAsBinary(rr.codec))
+              ConditionExpression.Failure(numberStoredAsBinary(rr.path))
+            else toRelational[A](lOpd, rOpd, op)
           case (Left(msg), _)         => ConditionExpression.Failure(msg)
           case (_, Left(msg))         => ConditionExpression.Failure(msg)
         }
@@ -200,6 +204,11 @@ private[dynamodb] object DdbExprInterpreter {
 
   private def isOrdering(op: DynamicSchemaExpr.RelationalOperator): Boolean =
     op != DynamicSchemaExpr.RelationalOperator.Equal && op != DynamicSchemaExpr.RelationalOperator.NotEqual
+
+  // A field-to-field comparison has no value to encode, so ask the field's codec how it writes a sample Byte: under 2.x
+  // byte compatibility a Byte codec writes a 1-byte Binary.
+  private def storesByteAsBinary(codec: DynamoDBCodec[Any]): Boolean =
+    codec.valueType == DynamoDBCodec.byteType && codec.encoder(0.toByte).isInstanceOf[AttributeValue.Binary]
 
   private def isNumber(dv: DynamicValue): Boolean = dv match {
     case DynamicValue.Primitive(

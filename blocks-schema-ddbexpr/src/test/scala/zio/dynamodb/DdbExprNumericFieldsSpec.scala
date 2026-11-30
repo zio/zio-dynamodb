@@ -377,6 +377,21 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       assert(legacy(Numbers.int > 1))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))) &&
       assert(legacy(Numbers.int.between(1, 2)))(isRight(isSubtype[ConditionExpression.Between[_]](anything)))
     },
+    test("field-to-field ordering fails when either field's codec stores a Byte as Binary; equality doesn't") {
+      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+        DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
+      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+        isRight(
+          isSubtype[ConditionExpression.Failure[_]](
+            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+          )
+        )
+      assert(legacy(Numbers.byte > Numbers.byte))(unorderable) &&
+      assert(legacy(Numbers.byte <= Numbers.byte))(unorderable) &&
+      assert(legacy(Numbers.byte === Numbers.byte))(isRight(isSubtype[ConditionExpression.Equals[_]](anything))) &&
+      assert(legacy(Numbers.int > Numbers.int))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))) &&
+      assert(condition(Numbers.byte > Numbers.byte))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything)))
+    },
     test("a scan filtered by such a comparison fails in F with that message when run") {
       val table  = DdbExprApi.Table("numbers", legacyByteCodec)
       val query  = DdbExprApi.scan(table, 10).filter(Numbers.byte > 0.toByte)
