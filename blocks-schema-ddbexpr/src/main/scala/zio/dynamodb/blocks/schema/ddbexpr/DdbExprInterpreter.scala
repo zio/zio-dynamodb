@@ -16,7 +16,7 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Reflect, Schema }
+import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, PrimitiveValue, Reflect, Schema }
 import zio.blocks.schema.binding.Binding
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression }
@@ -69,11 +69,16 @@ private[dynamodb] object DdbExprInterpreter {
 
       case DdbExpr.Between(optic, lo, hi) =>
         ctx.at(optic).map { r =>
-          ConditionExpression.Between(
-            ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-            r.codec.encoder(lo),
-            r.codec.encoder(hi)
-          )
+          val min = r.codec.encoder(lo)
+          if (lo.isInstanceOf[java.lang.Number] && min.isInstanceOf[AttributeValue.Binary])
+            ConditionExpression.Failure(numberStoredAsBinary(r.path))
+          else
+            ConditionExpression.Between(
+              ConditionExpression.Operand
+                .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
+              min,
+              r.codec.encoder(hi)
+            )
         }
 
       case DdbExpr.In(optic, values) =>
@@ -152,11 +157,12 @@ private[dynamodb] object DdbExprInterpreter {
         ctx.at(path) match {
           case Left(msg) => ConditionExpression.Failure(msg)
           case Right(r)  =>
-            val peOpd  = ConditionExpression.Operand
+            val peOpd = ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]])
-            val valOpd = ConditionExpression.Operand
-              .ValueOperand[A](encodeFromSchema(dynValue, schema, r.codec))
-            toRelational[A](peOpd, valOpd, op)
+            val value = encodeFromSchema(dynValue, schema, r.codec)
+            if (isOrdering(op) && isNumber(dynValue) && value.isInstanceOf[AttributeValue.Binary])
+              ConditionExpression.Failure(numberStoredAsBinary(r.path))
+            else toRelational[A](peOpd, ConditionExpression.Operand.ValueOperand[A](value), op)
         }
 
       case DynamicSchemaExpr.Relational(DynamicSchemaExpr.Select(l), DynamicSchemaExpr.Select(r), op) =>
@@ -185,6 +191,24 @@ private[dynamodb] object DdbExprInterpreter {
       case other =>
         ConditionExpression.Failure(s"unexpected DynamicSchemaExpr: $other")
     }
+
+  // DynamoDB orders a Binary as unsigned bytes: right for a byte sequence, wrong for a number stored as Binary (a Byte
+  // under 2.x byte compatibility), where negative values would compare as large ones. Equality is unaffected.
+  private def numberStoredAsBinary(path: ProjectionExpression[_, _]): String =
+    s"'$path' stores a number as Binary, which DynamoDB orders as unsigned bytes, so this ordering comparison " +
+      "would give wrong results for negative values"
+
+  private def isOrdering(op: DynamicSchemaExpr.RelationalOperator): Boolean =
+    op != DynamicSchemaExpr.RelationalOperator.Equal && op != DynamicSchemaExpr.RelationalOperator.NotEqual
+
+  private def isNumber(dv: DynamicValue): Boolean = dv match {
+    case DynamicValue.Primitive(
+          _: PrimitiveValue.Byte | _: PrimitiveValue.Short | _: PrimitiveValue.Int | _: PrimitiveValue.Long |
+          _: PrimitiveValue.Float | _: PrimitiveValue.Double | _: PrimitiveValue.BigInt | _: PrimitiveValue.BigDecimal
+        ) =>
+      true
+    case _ => false
+  }
 
   private def encodeFromSchema(dv: DynamicValue, schema: Schema[_], codec: DynamoDBCodec[Any]): AttributeValue =
     schema

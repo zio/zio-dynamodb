@@ -357,6 +357,31 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
           )
         )
       )
+    },
+    test("ordering comparisons fail when the field's codec stores the number as Binary; equality doesn't") {
+      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+        DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
+      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+        isRight(
+          isSubtype[ConditionExpression.Failure[_]](
+            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+          )
+        )
+      assert(legacy(Numbers.byte.between((-1).toByte, 1.toByte)))(unorderable) &&
+      assert(legacy(Numbers.byte > 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte >= 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte < 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte <= 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte === 1.toByte))(isRight(isSubtype[ConditionExpression.Equals[_]](anything))) &&
+      assert(legacy(Numbers.byte != 1.toByte))(isRight(isSubtype[ConditionExpression.NotEqual[_]](anything))) &&
+      assert(legacy(Numbers.int > 1))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))) &&
+      assert(legacy(Numbers.int.between(1, 2)))(isRight(isSubtype[ConditionExpression.Between[_]](anything)))
+    },
+    test("a scan filtered by such a comparison fails in F with that message when run") {
+      val table  = DdbExprApi.Table("numbers", legacyByteCodec)
+      val query  = DdbExprApi.scan(table, 10).filter(Numbers.byte > 0.toByte)
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     }
   )
 }
