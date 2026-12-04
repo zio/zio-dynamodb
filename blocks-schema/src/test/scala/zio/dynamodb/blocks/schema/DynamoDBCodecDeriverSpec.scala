@@ -375,7 +375,15 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     suite("Float")(
       test("encodes to AttributeValue.Number") {
         val codec = codecFor[Float]
-        assertTrue(codec.encoder(3.14f) == AttributeValue.Number(BigDecimal.valueOf(3.14f.toDouble)))
+        assertTrue(codec.encoder(3.14f) == AttributeValue.Number(BigDecimal("3.14")))
+      },
+      test("is stored in its shortest decimal form, on its own, in a Set and in a DynamicValue") {
+        val expected = BigDecimal("0.1")
+        assertTrue(
+          codecFor[Float].encoder(0.1f) == AttributeValue.Number(expected),
+          codecFor[Set[Float]].encoder(Set(0.1f)) == AttributeValue.NumberSet(Set(expected)),
+          DynamoDBCodecDeriver.dynamicValueCodec.encoder(DynamicValue.float(0.1f)) == AttributeValue.Number(expected)
+        )
       },
       test("round-trips")(assertTrue(roundTrip[Float](1.5f).map(_.toDouble) == Right(1.5f.toDouble))),
       test("decode error on non-Number") {
