@@ -20,6 +20,8 @@ import zio.blocks.chunk.Chunk
 import zio.test._
 import zio.test.Assertion.{ equalTo, hasField, isSome, isSubtype }
 
+import java.time.Instant
+
 object ToAttributeValueSpec extends ZIOSpecDefault {
 
   private def to[A: ToAttributeValue](a: A): AttributeValue = ToAttributeValue[A].toAttributeValue(a)
@@ -52,6 +54,12 @@ object ToAttributeValueSpec extends ZIOSpecDefault {
       },
       test("BigDecimal") {
         assertTrue(to(BigDecimal(99)) == AttributeValue.Number(BigDecimal(99)))
+      },
+      test("Instant, always with nine fraction digits") {
+        assertTrue(
+          to(Instant.parse("2024-01-01T00:00:00Z")) == AttributeValue.String("2024-01-01T00:00:00.000000000Z"),
+          to(Instant.parse("2024-01-01T00:00:00.5Z")) == AttributeValue.String("2024-01-01T00:00:00.500000000Z")
+        )
       },
       test("Byte via Chunk") {
         assertTrue(to(42.toByte) == AttributeValue.Binary(Chunk(42.toByte)))

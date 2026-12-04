@@ -19,6 +19,8 @@ package zio.dynamodb
 import zio.dynamodb.DynamoDBError.ItemError.DecodingError
 import Utils.ListUtils
 
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.{ HashMap => JHashMap }
 
 /**
@@ -71,6 +73,14 @@ object FromAttributeValue {
     case AttributeValue.String(s) => Right(s)
     case av                       =>
       Left(DecodingError(s"Error getting string value. Expected AttributeValue.String but found ${av.showType}"))
+  }
+
+  implicit val instantFromAttributeValue: FromAttributeValue[Instant] = {
+    case AttributeValue.String(s) =>
+      try Right(Instant.parse(s))
+      catch { case e: DateTimeParseException => Left(DecodingError(s"Error getting Instant value: ${e.getMessage}")) }
+    case av                       =>
+      Left(DecodingError(s"Error getting Instant value. Expected AttributeValue.String but found ${av.showType}"))
   }
 
   implicit val shortFromAttributeValue: FromAttributeValue[Short]                   = {

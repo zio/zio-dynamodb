@@ -18,6 +18,7 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 
+import java.time.Instant
 import scala.collection.immutable.{ Map, Set }
 
 /**
@@ -70,6 +71,9 @@ object ToAttributeValue extends ToAttributeValueLowPriorityImplicits0 {
   implicit val stringToAttributeValue: ToAttributeValue[ScalaString]            = AttributeValue.String(_)
   implicit val stringSetToAttributeValue: ToAttributeValue[Set[ScalaString]]    =
     AttributeValue.StringSet(_)
+  // Nine fraction digits, as a High-Level codec stores it by default, so keys and comparisons match.
+  implicit val instantToAttributeValue: ToAttributeValue[Instant]               = (a: Instant) =>
+    AttributeValue.String(SortableInstant.format(a))
   // BigDecimal support
   implicit val bigDecimalToAttributeValue: ToAttributeValue[BigDecimal]         = AttributeValue.Number(_)
   implicit val bigDecimalSetToAttributeValue: ToAttributeValue[Set[BigDecimal]] = AttributeValue.NumberSet(_)

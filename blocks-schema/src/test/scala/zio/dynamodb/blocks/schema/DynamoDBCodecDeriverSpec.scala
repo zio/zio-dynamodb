@@ -2681,6 +2681,12 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         assertTrue((i :: boundaries).map(stored(codec, _)) == (i :: boundaries).map(iso.format(_)))
       }
     },
+    test("the Low-Level API writes an Instant as the default codec does, so keys and comparisons match") {
+      val codec = codecFor[Instant]
+      assertTrue(
+        ascendingInstants.map(ToAttributeValue[Instant].toAttributeValue(_)) == ascendingInstants.map(codec.encoder(_))
+      )
+    },
     test("Instants outside years 0000 to 9999 round-trip") {
       val extremes =
         List(Instant.MIN, Instant.parse("-0001-01-01T00:00:00Z"), Instant.parse("+10000-01-01T00:00:00Z"), Instant.MAX)
