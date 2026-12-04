@@ -323,15 +323,17 @@ byte. So they order a field correctly only if its stored form sorts the same way
 | Field type | Stored as | Ordered correctly |
 |---|---|---|
 | numbers, `String`, byte sequences | `Number` / `String` / `Binary` | yes |
-| `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` | ISO string | yes, for years 0000 to 9999 |
+| `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` | ISO string | yes, for years 0000 to 9999 |
 | `Year` | `Number` (a zero-padded string under `withSchema1YearCompatibility(ReadBothWriteOld)`) | yes (in that mode, for years 0000 to 9999) |
-| `Instant`, `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Duration`, `Period` | ISO string | **no** |
+| `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Duration`, `Period` | ISO string | **no** |
 
-For the last row the stored strings don't sort in time order: `Instant` omits a zero fraction and varies its width
-(`2026-01-01T00:00:00.500Z` sorts before `2026-01-01T00:00:00Z`), offsets aren't normalised, and `PT10S` sorts before
-`PT2S`. In a filter or condition, `between` doesn't compile on these types. `>` / `>=` / `<` / `<=` do, and so does every
+For the last row the stored strings don't sort in time order: offsets aren't normalised, and `PT10S` sorts before `PT2S`.
+In a filter or condition, `between` doesn't compile on these types. `>` / `>=` / `<` / `<=` do, and so does every
 sort key range in `whereKey`, including `between`, but they can return the wrong items. To select by range on such a
-field or sort key, store it as a type that orders correctly, such as the epoch milliseconds as a `Long`.
+field or sort key, store it as a type that orders correctly: an `Instant` for a date-time, a `Long` for a duration.
+
+`Instant` values written by 2.x, or under `withSchema1InstantCompatibility(ReadBothWriteOld)`, can be out of order within a
+second; see [`Instant` in an existing table](../codec.md#instant-in-an-existing-table).
 
 Under `withSchema1ByteCompatibility(ReadBothWriteOld)` a standalone `Byte` is stored as a 1-byte `Binary`, which
 DynamoDB orders as unsigned bytes, so ordering comparisons on it (including inside a wrapper type or an `Option`, and

@@ -44,6 +44,19 @@ def example(implicit interp: Interpreter[zio.Task]) =
     .execute
 ```
 
+An `Instant` is stored as a string with nine fraction digits (`2026-01-01T00:00:00.000000000Z`), as the High-Level API
+stores it, so pass the `Instant` itself rather than its `toString`:
+
+```scala mdoc:compile-only
+import java.time.Instant
+import zio.dynamodb._
+
+def event(userId: String, createdAt: Instant) =
+  DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
+```
+
+A table that keeps the [2.x format](../codec.md#instant-in-an-existing-table) needs `createdAt.toString` instead.
+
 ## Put
 
 ```scala mdoc:compile-only
