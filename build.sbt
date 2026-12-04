@@ -104,9 +104,9 @@ addCommandAlias("check", "all scalafmtSbtCheck scalafmtCheck test:scalafmtCheck"
 addCommandAlias("lint", "; scalafmtSbtCheck; scalafmtCheckAll")
 
 val zioVersion             = "2.1.27"
-val zioAwsVersion          = "7.46.17.14"
+val zioAwsVersion          = "7.59.14.1"
 val zioSchemaVersion       = "1.9.2"
-val zioPreludeVersion      = "1.0.0-RC48"
+val zioPreludeVersion      = "1.0.0-RC49"
 val zioJsonVersion         = "1.1.3"
 val zioInteropCats3Version = "23.1.0.15"
 val catsEffect3Version     = "3.7.1"
@@ -455,11 +455,11 @@ lazy val docs = project
     mainModuleName := (zioDynamodb / moduleName).value,
     projectStage := ProjectStage.Development,
     ScalaUnidoc / unidoc / unidocProjectFilter := inProjects(zioDynamodb),
-    libraryDependencies ++= Seq("dev.zio" %% "zio" % zioVersion),
+    libraryDependencies ++= Seq("dev.zio" %% "zio" % zioVersion, "dev.zio" %% "zio-test" % zioVersion),
     publish / skip := true,
     mdocVariables ++= Map("ZIO_VERSION" -> zioVersion)
   )
-  .dependsOn(zioDynamodb, zioDynamodbCe, zioDynamodbJson)
+  .dependsOn(zioDynamodb, zioDynamodbCe, zioDynamodbFuture, zioDynamodbJson)
   .enablePlugins(WebsitePlugin)
 
 Global / onChangedBuildSource := ReloadOnSourceChanges
