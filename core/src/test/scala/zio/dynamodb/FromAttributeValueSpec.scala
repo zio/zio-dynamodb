@@ -120,6 +120,9 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
       }
     ),
     suite("Byte")(
+      test("decodes AttributeValue.Number") {
+        assertTrue(from[Byte](AttributeValue.Number(BigDecimal(-42))) == Right((-42).toByte))
+      },
       test("decodes first byte from AttributeValue.Binary") {
         assertTrue(from[Byte](AttributeValue.Binary(List(42.toByte))) == Right(42.toByte))
       },

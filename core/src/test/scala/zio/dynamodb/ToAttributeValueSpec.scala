@@ -61,8 +61,8 @@ object ToAttributeValueSpec extends ZIOSpecDefault {
           to(Instant.parse("2024-01-01T00:00:00.5Z")) == AttributeValue.String("2024-01-01T00:00:00.500000000Z")
         )
       },
-      test("Byte via Chunk") {
-        assertTrue(to(42.toByte) == AttributeValue.Binary(Chunk(42.toByte)))
+      test("Byte") {
+        assertTrue(to(42.toByte) == AttributeValue.Number(BigDecimal(42)))
       },
       test("Null") {
         assertTrue(to[Null](null) == AttributeValue.Null)
@@ -79,6 +79,9 @@ object ToAttributeValueSpec extends ZIOSpecDefault {
     suite("Set types")(
       test("Set[String]") {
         assertTrue(to(Set("a", "b")) == AttributeValue.StringSet(Set("a", "b")))
+      },
+      test("Set[Byte]") {
+        assertTrue(to(Set(1.toByte)) == AttributeValue.NumberSet(Set(BigDecimal(1))))
       },
       test("Set[Int]") {
         assertTrue(to(Set(1, 2)) == AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(2))))

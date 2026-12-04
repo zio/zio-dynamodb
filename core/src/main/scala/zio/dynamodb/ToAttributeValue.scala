@@ -49,8 +49,9 @@ object ToAttributeValue extends ToAttributeValueLowPriorityImplicits0 {
   implicit def binaryToAttributeValue[Col[A] <: Iterable[A], A <: Byte]: ToAttributeValue[Col[A]] =
     x => AttributeValue.Binary(x)
 
-  implicit def byteToAttributeValue: ToAttributeValue[Byte] =
-    a => AttributeValue.Binary(Chunk(a))
+  implicit val byteToAttributeValue: ToAttributeValue[Byte]         = (a: Byte) => AttributeValue.Number(BigDecimal(a.toInt))
+  implicit val byteSetToAttributeValue: ToAttributeValue[Set[Byte]] = (a: Set[Byte]) =>
+    AttributeValue.NumberSet(a.map(b => BigDecimal(b.toInt)))
 
   implicit def binarySetToAttributeValue[Col1[A] <: Iterable[A], Col2[B] <: Iterable[B], B <: Byte]
     : ToAttributeValue[Col1[Col2[B]]]                          = AttributeValue.BinarySet(_)
