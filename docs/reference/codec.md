@@ -183,7 +183,8 @@ A possible migration path for a live table, using any of these knobs:
 
 ### `Instant` in an existing table
 
-An `Instant` is written as `2026-01-01T00:00:00.000000000Z`, so that DynamoDB orders it in time. 2.x wrote the same value
+An `Instant` is written as `2026-01-01T00:00:00.000000000Z`, so that DynamoDB orders it in time
+(for years 0000 to 9999). 2.x wrote the same value
 as `2026-01-01T00:00:00Z`. Every mode reads both, but DynamoDB compares the stored strings, so **a value written by 2.x
 no longer equals the same `Instant` written by 3.x, and nothing fails to tell you**:
 

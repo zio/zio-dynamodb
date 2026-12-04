@@ -22,7 +22,7 @@ import java.time.format.DateTimeFormatterBuilder
 
 // `Instant#toString` omits trailing zero fraction digits, so its strings don't sort in time order within a second.
 // Writes `2026-01-01T00:00:00.000000000Z` directly, as a DateTimeFormatter is several times slower; years outside
-// 0000 to 9999, which have a sign, use one.
+// 0000 to 9999 use one; they have a sign, so they don't sort in time order.
 private[dynamodb] object SortableInstant {
   private[this] val MinSecond = LocalDateTime.of(0, 1, 1, 0, 0).toEpochSecond(ZoneOffset.UTC)
   private[this] val MaxSecond = LocalDateTime.of(9999, 12, 31, 23, 59, 59).toEpochSecond(ZoneOffset.UTC)

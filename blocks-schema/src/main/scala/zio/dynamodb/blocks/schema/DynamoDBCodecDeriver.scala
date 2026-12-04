@@ -360,9 +360,9 @@ class DynamoDBCodecDeriver private (
     copy(requireOptionFields = requireOptionFields)
 
   /**
-   * An `Instant` is written with nine fraction digits, so that DynamoDB orders it in time. 2.x wrote a variable number,
-   * so an existing item's `Instant` key no longer matches: use `ReadBothWriteOld` for a table that has one. Both formats
-   * are read in every mode.
+   * An `Instant` is written with nine fraction digits, so that DynamoDB orders it in time (for years 0000 to 9999). 2.x
+   * wrote a variable number, so an existing item's `Instant` key no longer matches: use `ReadBothWriteOld` for a table
+   * that has one. Both formats are read in every mode.
    */
   def withSchema1InstantCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
     copy(schema1InstantCompat = v)
