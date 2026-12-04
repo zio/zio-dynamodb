@@ -329,8 +329,9 @@ byte. So they order a field correctly only if its stored form sorts the same way
 
 For the last row the stored strings don't sort in time order: `Instant` omits a zero fraction and varies its width
 (`2026-01-01T00:00:00.500Z` sorts before `2026-01-01T00:00:00Z`), offsets aren't normalised, and `PT10S` sorts before
-`PT2S`. `between` doesn't compile on these types; `>` / `<` do, but can return the wrong items. To filter on such a
-field by range, store it as a type that orders correctly too, such as the epoch milliseconds as a `Long`.
+`PT2S`. In a filter or condition, `between` doesn't compile on these types. `>` / `>=` / `<` / `<=` do, and so does every
+sort key range in `whereKey`, including `between`, but they can return the wrong items. To select by range on such a
+field or sort key, store it as a type that orders correctly, such as the epoch milliseconds as a `Long`.
 
 Under `withSchema1ByteCompatibility(ReadBothWriteOld)` a standalone `Byte` is stored as a 1-byte `Binary`, which
 DynamoDB orders as unsigned bytes, so ordering comparisons on it (including inside a wrapper type or an `Option`, and
