@@ -23,6 +23,8 @@ import zio.dynamodb.blocks.schema.ddbexpr.{
   DdbExpr,
   DdbExprApi,
   DdbExprInterpreter,
+  DdbKeyExpr,
+  DdbKeyExprInterpreter,
   DdbUpdateExpr,
   DdbUpdateExprInterpreter
 }
@@ -405,6 +407,31 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     test("a scan filtered by such a comparison fails in F with that message when run") {
       val table  = DdbExprApi.Table("numbers", legacyByteCodec)
       val query  = DdbExprApi.scan(table, 10).filter(Numbers.byte > 0.toByte)
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
+    },
+    test("a range on a sort key stored as Binary fails; equality doesn't") {
+      def key(sk: DdbKeyExpr.SortKeyRange[Numbers]): Either[String, KeyConditionExpr[Numbers]] =
+        DdbKeyExprInterpreter.toKeyConditionExpr(Numbers.text.partitionKey === "t" && sk, legacyByteCodec)
+      val unorderable: Assertion[Either[String, KeyConditionExpr[Numbers]]]                    =
+        isLeft(containsString("'byte' stores a number as Binary"))
+      val equality                                                                             =
+        DdbKeyExprInterpreter.toKeyConditionExpr(
+          Numbers.text.partitionKey === "t" && Numbers.byte.sortKey === 1.toByte,
+          legacyByteCodec
+        )
+      assert(key(Numbers.byte.sortKey > 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey >= 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey < 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey <= 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey.between((-1).toByte, 1.toByte)))(unorderable) &&
+      assert(equality)(isRight(anything)) &&
+      assert(key(Numbers.int.sortKey > 1))(isRight(anything))
+    },
+    test("a query with such a sort key range fails in F with that message when run") {
+      val table  = DdbExprApi.Table("numbers", legacyByteCodec)
+      val query  =
+        DdbExprApi.query(table, 10).whereKey(Numbers.text.partitionKey === "t" && Numbers.byte.sortKey > 0.toByte)
       val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
       assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     },

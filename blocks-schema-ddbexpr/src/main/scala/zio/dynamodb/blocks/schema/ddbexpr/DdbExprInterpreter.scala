@@ -200,7 +200,7 @@ private[dynamodb] object DdbExprInterpreter {
 
   // DynamoDB orders a Binary as unsigned bytes: right for a byte sequence, wrong for a number stored as Binary (a Byte
   // under 2.x byte compatibility), where negative values would compare as large ones. Equality is unaffected.
-  private def numberStoredAsBinary(path: ProjectionExpression[_, _]): String =
+  private[ddbexpr] def numberStoredAsBinary(path: ProjectionExpression[_, _]): String =
     s"'$path' stores a number as Binary, which DynamoDB orders as unsigned bytes, so this ordering comparison " +
       "would give wrong results for negative values"
 
