@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand
@@ -55,6 +56,10 @@ object Rank:
 case class Ranked(rank: Rank) derives Schema
 object Ranked extends CompanionOptics[Ranked]:
   val rank: Lens[Ranked, Rank] = $(_.rank)
+
+case class Scored(score: Maybe[Byte]) derives Schema
+object Scored extends CompanionOptics[Scored]:
+  val score: Lens[Scored, Maybe[Byte]] = $(_.score)
 
 object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
 
@@ -213,6 +218,21 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
         assert(interpret(Ranked.rank >= Ranked.rank))(unorderable) &&
         assert(interpret(Ranked.rank.between(Rank(0.toByte), Rank(1.toByte))))(unorderable) &&
         assert(interpret(Ranked.rank === Ranked.rank))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
+      },
+      test("ordering on a Maybe[Byte] stored as Binary fails; equality doesn't") {
+        val legacy                                                              = summon[Schema[Scored]]
+          .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
+          .derive
+        def interpret(e: DdbExpr[Scored, Boolean])                              = DdbExprInterpreter.toConditionExpression(e, legacy)
+        val unorderable: Assertion[Either[String, ConditionExpression[Scored]]] =
+          isRight(
+            isSubtype[ConditionExpression.Failure[_]](
+              hasField("message", _.message, containsString("'score' stores a number as Binary"))
+            )
+          )
+        assert(interpret(Scored.score > Maybe.present(0.toByte)))(unorderable) &&
+        assert(interpret(Scored.score < Scored.score))(unorderable) &&
+        assert(interpret(Scored.score === Scored.score))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
       }
     )
   )

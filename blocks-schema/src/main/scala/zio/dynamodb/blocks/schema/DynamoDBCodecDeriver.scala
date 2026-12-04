@@ -1029,7 +1029,8 @@ class DynamoDBCodecDeriver private (
       } else if (typeId.isMaybe) {
         D.instance(cases(1).value.asRecord.get.fields(0).value.metadata).map { codec =>
           new DerivedCodec[AnyRef] {
-            private[this] val valueCodec = codec.asInstanceOf[DynamoDBCodec[AnyRef]]
+            private[this] val valueCodec                                 = codec.asInstanceOf[DynamoDBCodec[AnyRef]]
+            override private[dynamodb] def storesNumberAsBinary: Boolean = valueCodec.storesNumberAsBinary
 
             // Like Option, a Maybe is transparent on the wire: `Present` and its `value` add no path segment.
             private[this] lazy val presentCodecAt =
