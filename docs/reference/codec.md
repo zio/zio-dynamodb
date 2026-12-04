@@ -181,6 +181,9 @@ A possible migration path for a live table, using any of these knobs:
 3. **`ReadNewWriteNew`** (the default) — once all data has been rewritten or aged out; no
    fallback overhead at decode time.
 
+**Don't go past step 1 while an `Instant` is part of a table's key**, unless you also rewrite its items: from step 2,
+existing items are no longer found by key. See [`Instant` in an existing table](#instant-in-an-existing-table).
+
 ### `Instant` in an existing table
 
 An `Instant` is written as `2026-01-01T00:00:00.000000000Z`, so that DynamoDB orders it in time
