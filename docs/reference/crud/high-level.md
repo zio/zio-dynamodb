@@ -327,6 +327,9 @@ byte. So they order a field correctly only if its stored form sorts the same way
 | `Year` | `Number` (a zero-padded string under `withSchema1YearCompatibility(ReadBothWriteOld)`) | yes (in that mode, for years 0000 to 9999) |
 | `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Duration`, `Period` | ISO string | **no** |
 
+A year above 9999 is stored with a leading `+`, which sorts before every other date. So don't use `Instant.MAX` or
+`LocalDate.MAX` as an open-ended bound or a "never" value; use a date in the year 9999.
+
 For the last row the stored strings don't sort in time order: offsets aren't normalised, and `PT10S` sorts before `PT2S`.
 In a filter or condition, `between` doesn't compile on these types. `>` / `>=` / `<` / `<=` do, and so does every
 sort key range in `whereKey`, including `between`, but they can return the wrong items. To select by range on such a
