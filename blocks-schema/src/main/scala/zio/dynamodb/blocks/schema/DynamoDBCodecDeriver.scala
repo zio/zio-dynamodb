@@ -30,6 +30,7 @@ import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.DynamoDBError.ItemError.DecodingError
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver.{ dynamicValueCodec, jsonAVCodec }
 
+import java.nio.charset.StandardCharsets
 import java.time._
 import java.time.format.{ DateTimeFormatterBuilder, SignStyle }
 import java.time.temporal.ChronoField
@@ -48,6 +49,7 @@ object DynamoDBCodecDeriver
       schema1ByteSequenceCompat = Schema1Compat.ReadNewWriteNew,
       schema1ByteCompat = Schema1Compat.ReadNewWriteNew,
       schema1YearCompat = Schema1Compat.ReadNewWriteNew,
+      schema1InstantCompat = Schema1Compat.ReadNewWriteNew,
       discriminatorKind = DiscriminatorKind.Key,
       enumValuesAsStrings = true,
       fieldNameMapper = NameMapper.Identity,
@@ -114,7 +116,7 @@ object DynamoDBCodecDeriver
                 case v: PrimitiveValue.YearMonth      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.MonthDay       => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.Duration       => AttributeValue.String(v.value.toString)
-                case v: PrimitiveValue.Instant        => AttributeValue.String(v.value.toString)
+                case v: PrimitiveValue.Instant        => AttributeValue.String(SortableInstant.format(v.value))
                 case v: PrimitiveValue.LocalDate      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.LocalTime      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.LocalDateTime  => AttributeValue.String(v.value.toString)
@@ -315,6 +317,7 @@ class DynamoDBCodecDeriver private (
   schema1ByteSequenceCompat: Schema1Compat,
   schema1ByteCompat: Schema1Compat,
   schema1YearCompat: Schema1Compat,
+  schema1InstantCompat: Schema1Compat,
   discriminatorKind: DiscriminatorKind,
   enumValuesAsStrings: Boolean,
   fieldNameMapper: NameMapper,
@@ -357,11 +360,20 @@ class DynamoDBCodecDeriver private (
   def withRequireOptionFields(requireOptionFields: Boolean): DynamoDBCodecDeriver =
     copy(requireOptionFields = requireOptionFields)
 
+  /**
+   * An `Instant` is written with nine fraction digits, so that DynamoDB orders it in time. 2.x wrote a variable number,
+   * so an existing item's `Instant` key no longer matches: use `ReadBothWriteOld` for a table that has one. Both formats
+   * are read in every mode.
+   */
+  def withSchema1InstantCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
+    copy(schema1InstantCompat = v)
+
   private def copy(
     schema1TupleCompat: Schema1Compat = schema1TupleCompat,
     schema1ByteSequenceCompat: Schema1Compat = schema1ByteSequenceCompat,
     schema1ByteCompat: Schema1Compat = schema1ByteCompat,
     schema1YearCompat: Schema1Compat = schema1YearCompat,
+    schema1InstantCompat: Schema1Compat = schema1InstantCompat,
     discriminatorKind: DiscriminatorKind = discriminatorKind,
     enumValuesAsStrings: Boolean = enumValuesAsStrings,
     fieldNameMapper: NameMapper = fieldNameMapper,
@@ -379,6 +391,7 @@ class DynamoDBCodecDeriver private (
       schema1ByteSequenceCompat,
       schema1ByteCompat,
       schema1YearCompat,
+      schema1InstantCompat,
       discriminatorKind,
       enumValuesAsStrings,
       fieldNameMapper,
@@ -2150,7 +2163,10 @@ class DynamoDBCodecDeriver private (
     temporalStringCodec(_.toString, Duration.parse)
 
   private[this] val instantCodec: DynamoDBCodec[Instant] =
-    temporalStringCodec(_.toString, Instant.parse)
+    temporalStringCodec(
+      if (schema1InstantCompat == Schema1Compat.ReadBothWriteOld) _.toString else SortableInstant.format,
+      Instant.parse
+    )
 
   private[this] val localDateCodec: DynamoDBCodec[LocalDate] =
     temporalStringCodec(_.toString, LocalDate.parse)
@@ -2427,6 +2443,49 @@ private final class FieldInfo(
       accumulate(DecodingError.missingField(getName))
     }
 
+}
+
+// `Instant#toString` omits trailing zero fraction digits, so its strings don't sort in time order within a second.
+// Writes `2026-01-01T00:00:00.000000000Z` directly, as a DateTimeFormatter is several times slower; years outside
+// 0000 to 9999, which have a sign, use one.
+private object SortableInstant {
+  private[this] val MinSecond = LocalDateTime.of(0, 1, 1, 0, 0).toEpochSecond(ZoneOffset.UTC)
+  private[this] val MaxSecond = LocalDateTime.of(9999, 12, 31, 23, 59, 59).toEpochSecond(ZoneOffset.UTC)
+  private[this] val formatter = new DateTimeFormatterBuilder().appendInstant(9).toFormatter
+
+  def format(i: Instant): String = {
+    val second = i.getEpochSecond
+    if (second < MinSecond || second > MaxSecond) formatter.format(i)
+    else {
+      val t     = LocalDateTime.ofEpochSecond(second, i.getNano, ZoneOffset.UTC)
+      val bytes = new Array[Byte](30)
+      digits(bytes, 0, 4, t.getYear)
+      bytes(4) = '-'
+      digits(bytes, 5, 2, t.getMonthValue)
+      bytes(7) = '-'
+      digits(bytes, 8, 2, t.getDayOfMonth)
+      bytes(10) = 'T'
+      digits(bytes, 11, 2, t.getHour)
+      bytes(13) = ':'
+      digits(bytes, 14, 2, t.getMinute)
+      bytes(16) = ':'
+      digits(bytes, 17, 2, t.getSecond)
+      bytes(19) = '.'
+      digits(bytes, 20, 9, t.getNano)
+      bytes(29) = 'Z'
+      new String(bytes, StandardCharsets.ISO_8859_1)
+    }
+  }
+
+  private[this] def digits(bytes: Array[Byte], from: Int, width: Int, value: Int): Unit = {
+    var rest = value
+    var idx  = from + width - 1
+    while (idx >= from) {
+      bytes(idx) = ('0' + rest % 10).toByte
+      rest /= 10
+      idx -= 1
+    }
+  }
 }
 
 // The codec at each field of a record codec, keyed by Scala name and adding its wire name - or, for a
