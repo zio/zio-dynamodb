@@ -295,7 +295,7 @@ The other condition operators, for `.where` and `.filter`:
 |---|---|---|
 | `in(a, b, ...)` | any field; at most 100 values | `Order.status.in(Status.Pending, Status.Shipped)` |
 | `inSet(values)` | any field; 1 to 100 values | `Order.customerId.inSet(Set("cust-1", "cust-2"))` |
-| `between(lo, hi)` | number, string or binary fields | `Order.total.between(10.0, 100.0)` |
+| `between(lo, hi)` | number, string or binary fields, and the date / time types listed under [Ordering and field types](#ordering-and-field-types) | `Order.total.between(10.0, 100.0)` |
 | `beginsWith(prefix)` / `contains(s)` | string fields | `Order.orderId.beginsWith("ord-2026")` |
 | `containsElement(e)` | set fields | for a `tags: Set[String]` field, `tags.containsElement("urgent")` |
 | `attributeExists` / `attributeNotExists` | any field | `Order.orderId.attributeNotExists` |
@@ -314,6 +314,28 @@ def example(implicit interp: Interpreter[zio.Task]) =
     )
     .execute
 ```
+
+### Ordering and field types
+
+`>`, `>=`, `<`, `<=` and `between` compare the attribute as stored: a number numerically, a string or binary byte by
+byte. So they order a field correctly only if its stored form sorts the same way as its values:
+
+| Field type | Stored as | Ordered correctly |
+|---|---|---|
+| numbers, `String`, byte sequences | `Number` / `String` / `Binary` | yes |
+| `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` | ISO string | yes, for years 0000 to 9999 |
+| `Year` | `Number` (a zero-padded string under `withSchema1YearCompatibility(ReadBothWriteOld)`) | yes (in that mode, for years 0000 to 9999) |
+| `Instant`, `OffsetDateTime`, `OffsetTime`, `ZonedDateTime`, `Duration`, `Period` | ISO string | **no** |
+
+For the last row the stored strings don't sort in time order: `Instant` omits a zero fraction and varies its width
+(`2026-01-01T00:00:00.500Z` sorts before `2026-01-01T00:00:00Z`), offsets aren't normalised, and `PT10S` sorts before
+`PT2S`. In a filter or condition, `between` doesn't compile on these types. `>` / `>=` / `<` / `<=` do, and so does every
+sort key range in `whereKey`, including `between`, but they can return the wrong items. To select by range on such a
+field or sort key, store it as a type that orders correctly, such as the epoch milliseconds as a `Long`.
+
+Under `withSchema1ByteCompatibility(ReadBothWriteOld)` a standalone `Byte` is stored as a 1-byte `Binary`, which
+DynamoDB orders as unsigned bytes, so ordering comparisons on it (including inside a wrapper type or an `Option`, and
+sort key ranges in `whereKey`) fail in the effect before a request is sent; `===` / `!=` still work.
 
 ## Time to live
 

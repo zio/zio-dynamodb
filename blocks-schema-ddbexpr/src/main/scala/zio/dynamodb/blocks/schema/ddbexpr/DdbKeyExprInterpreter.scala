@@ -115,29 +115,38 @@ private[dynamodb] object DdbKeyExprInterpreter {
       case other                            => other.toString // unreachable: keyField only returns Name segments
     }
 
+  // A range needs the stored key to sort as its values do.
+  private def orderedKeyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[String, DynamoDBCodec.CodecAtSegment] =
+    keyField(optic, ctx) match {
+      case Right(sk) if sk.codec.storesNumberAsBinary =>
+        val path = ProjectionExpression.MapElement(ProjectionExpression.Root, keyName(sk))
+        Left(DdbExprInterpreter.numberStoredAsBinary(path))
+      case other                                      => other
+    }
+
   private def toSortKeyRange[S](
     sortKey: DdbKeyExpr.SortKeyRange[S],
     ctx: ExprCtx
   ): Either[String, KeyConditionExpr.SortKeyRange[S, _]] =
     sortKey match {
       case DdbKeyExpr.SortKeyRange.Gt(optic, value)          =>
-        keyField(optic, ctx).map(sk =>
+        orderedKeyField(optic, ctx).map(sk =>
           KeyConditionExpr.SortKeyRange.GreaterThan(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
         )
       case DdbKeyExpr.SortKeyRange.Gte(optic, value)         =>
-        keyField(optic, ctx).map(sk =>
+        orderedKeyField(optic, ctx).map(sk =>
           KeyConditionExpr.SortKeyRange.GreaterThanOrEqual(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
         )
       case DdbKeyExpr.SortKeyRange.Lt(optic, value)          =>
-        keyField(optic, ctx).map(sk =>
+        orderedKeyField(optic, ctx).map(sk =>
           KeyConditionExpr.SortKeyRange.LessThan(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
         )
       case DdbKeyExpr.SortKeyRange.Lte(optic, value)         =>
-        keyField(optic, ctx).map(sk =>
+        orderedKeyField(optic, ctx).map(sk =>
           KeyConditionExpr.SortKeyRange.LessThanOrEqual(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
         )
       case DdbKeyExpr.SortKeyRange.Between(optic, lo, hi)    =>
-        keyField(optic, ctx).map(sk =>
+        orderedKeyField(optic, ctx).map(sk =>
           KeyConditionExpr.SortKeyRange
             .Between(SortKey[S, Any](keyName(sk)), sk.codec.encoder(lo), sk.codec.encoder(hi))
         )

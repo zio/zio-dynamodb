@@ -37,4 +37,10 @@ object DdbGrammar {
   type SS = Sequence.Set[S || Wrapped[S]]
   type BS = Sequence.Set[B]
 
+  // Field types whose stored form DynamoDB orders the same way as the values, for `between`: numbers, strings, byte
+  // sequences, and the date / time types whose ISO strings sort in time order (for 4-digit years). Instant and offset /
+  // zoned date-times aren't included: their ISO strings vary in width, so they don't sort in time order.
+  type Sortable = N || S || B || Primitive.LocalDate || Primitive.LocalDateTime || Primitive.LocalTime ||
+    Primitive.YearMonth || Primitive.MonthDay || Primitive.Year
+
 }

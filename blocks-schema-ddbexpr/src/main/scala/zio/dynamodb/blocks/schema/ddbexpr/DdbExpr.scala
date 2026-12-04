@@ -89,9 +89,15 @@ trait DdbExprSyntax {
     def attributeExists: DdbExpr[S, Boolean]    = DdbExpr.AttributeExists(optic)
     def attributeNotExists: DdbExpr[S, Boolean] =
       DdbExpr.AttributeNotExists(optic)
+
+    /**
+     * `path BETWEEN lo AND hi`, for numbers, strings, binary, and the date / time types stored as strings that sort in
+     * time order: `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` (and `Year`, a number). Not for
+     * `Instant` or offset / zoned date-times, whose stored strings don't sort in time order.
+     */
     def between(lo: A, hi: A)(implicit
-      @unused ev: Allows[A, DdbGrammar.N || DdbGrammar.S || DdbGrammar.B]
-    ): DdbExpr[S, Boolean]                      =
+      @unused ev: Allows[A, DdbGrammar.Sortable]
+    ): DdbExpr[S, Boolean] =
       DdbExpr.Between(optic, lo, hi)
 
     /** `path IN (values)`, for a field of any type. DynamoDB accepts at most 100 values. */

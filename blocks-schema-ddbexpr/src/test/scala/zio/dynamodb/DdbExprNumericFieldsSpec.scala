@@ -23,6 +23,8 @@ import zio.dynamodb.blocks.schema.ddbexpr.{
   DdbExpr,
   DdbExprApi,
   DdbExprInterpreter,
+  DdbKeyExpr,
+  DdbKeyExprInterpreter,
   DdbUpdateExpr,
   DdbUpdateExprInterpreter
 }
@@ -35,6 +37,10 @@ import zio.test.Assertion._
 // Every type the codec stores as a Number must be accepted by the numeric operators, and every Set of one by the
 // set operators: the grammar restates the codec, so each type is checked against the codec's actual encoding too.
 object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
+
+  // A wrapper stored boxed (its type is a class), unlike an opaque type.
+  final case class Level(value: Byte) extends AnyVal
+  object Level { implicit val schema: Schema[Level] = Schema[Byte].transform(Level(_), _.value) }
 
   final case class Numbers(
     byte: Byte,
@@ -57,7 +63,9 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     flag: Boolean,
     when: java.time.Instant,
     textSet: Set[String],
-    intList: List[Int]
+    intList: List[Int],
+    level: Level,
+    maybeByte: Option[Byte]
   )
   object Numbers extends CompanionOptics[Numbers] {
     implicit val schema: Schema[Numbers]              = Schema.derived
@@ -82,6 +90,8 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     val when: Lens[Numbers, java.time.Instant]        = $(_.when)
     val textSet: Lens[Numbers, Set[String]]           = $(_.textSet)
     val intList: Lens[Numbers, List[Int]]             = $(_.intList)
+    val level: Lens[Numbers, Level]                   = $(_.level)
+    val maybeByte: Lens[Numbers, Option[Byte]]        = $(_.maybeByte)
   }
 
   private val codec = Numbers.schema.deriving(DynamoDBCodecDeriver).derive
@@ -121,7 +131,9 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     flag = true,
     when = java.time.Instant.EPOCH,
     textSet = Set("t"),
-    intList = List(1)
+    intList = List(1),
+    level = Level(1.toByte),
+    maybeByte = Some(1.toByte)
   )
 
   private val scalarFields = List("byte", "short", "int", "long", "float", "double", "bigInt", "bigDecimal")
@@ -356,6 +368,89 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
             )
           )
         )
+      )
+    },
+    test("ordering comparisons fail when the field's codec stores the number as Binary; equality doesn't") {
+      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+        DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
+      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+        isRight(
+          isSubtype[ConditionExpression.Failure[_]](
+            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+          )
+        )
+      assert(legacy(Numbers.byte.between((-1).toByte, 1.toByte)))(unorderable) &&
+      assert(legacy(Numbers.byte > 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte >= 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte < 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte <= 0.toByte))(unorderable) &&
+      assert(legacy(Numbers.byte === 1.toByte))(isRight(isSubtype[ConditionExpression.Equals[_]](anything))) &&
+      assert(legacy(Numbers.byte != 1.toByte))(isRight(isSubtype[ConditionExpression.NotEqual[_]](anything))) &&
+      assert(legacy(Numbers.int > 1))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))) &&
+      assert(legacy(Numbers.int.between(1, 2)))(isRight(isSubtype[ConditionExpression.Between[_]](anything)))
+    },
+    test("field-to-field ordering fails when either field's codec stores a Byte as Binary; equality doesn't") {
+      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+        DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
+      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+        isRight(
+          isSubtype[ConditionExpression.Failure[_]](
+            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+          )
+        )
+      assert(legacy(Numbers.byte > Numbers.byte))(unorderable) &&
+      assert(legacy(Numbers.byte <= Numbers.byte))(unorderable) &&
+      assert(legacy(Numbers.byte === Numbers.byte))(isRight(isSubtype[ConditionExpression.Equals[_]](anything))) &&
+      assert(legacy(Numbers.int > Numbers.int))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))) &&
+      assert(condition(Numbers.byte > Numbers.byte))(isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything)))
+    },
+    test("a scan filtered by such a comparison fails in F with that message when run") {
+      val table  = DdbExprApi.Table("numbers", legacyByteCodec)
+      val query  = DdbExprApi.scan(table, 10).filter(Numbers.byte > 0.toByte)
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
+    },
+    test("a range on a sort key stored as Binary fails; equality doesn't") {
+      def key(sk: DdbKeyExpr.SortKeyRange[Numbers]): Either[String, KeyConditionExpr[Numbers]] =
+        DdbKeyExprInterpreter.toKeyConditionExpr(Numbers.text.partitionKey === "t" && sk, legacyByteCodec)
+      val unorderable: Assertion[Either[String, KeyConditionExpr[Numbers]]]                    =
+        isLeft(containsString("'byte' stores a number as Binary"))
+      val equality                                                                             =
+        DdbKeyExprInterpreter.toKeyConditionExpr(
+          Numbers.text.partitionKey === "t" && Numbers.byte.sortKey === 1.toByte,
+          legacyByteCodec
+        )
+      assert(key(Numbers.byte.sortKey > 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey >= 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey < 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey <= 0.toByte))(unorderable) &&
+      assert(key(Numbers.byte.sortKey.between((-1).toByte, 1.toByte)))(unorderable) &&
+      assert(equality)(isRight(anything)) &&
+      assert(key(Numbers.int.sortKey > 1))(isRight(anything))
+    },
+    test("a query with such a sort key range fails in F with that message when run") {
+      val table  = DdbExprApi.Table("numbers", legacyByteCodec)
+      val query  =
+        DdbExprApi.query(table, 10).whereKey(Numbers.text.partitionKey === "t" && Numbers.byte.sortKey > 0.toByte)
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
+    },
+    test("the same holds for a Byte inside a boxed wrapper or an Option") {
+      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]]  =
+        DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
+      def unorderable(field: String): Assertion[Either[String, ConditionExpression[Numbers]]] =
+        isRight(
+          isSubtype[ConditionExpression.Failure[_]](
+            hasField("message", _.message, containsString(s"'$field' stores a number as Binary"))
+          )
+        )
+      assert(legacy(Numbers.level > Level(0.toByte)))(unorderable("level")) &&
+      assert(legacy(Numbers.level < Numbers.level))(unorderable("level")) &&
+      assert(legacy(Numbers.maybeByte > Option(0.toByte)))(unorderable("maybeByte")) &&
+      assert(legacy(Numbers.maybeByte >= Numbers.maybeByte))(unorderable("maybeByte")) &&
+      assert(legacy(Numbers.level === Level(1.toByte)))(isRight(isSubtype[ConditionExpression.Equals[_]](anything))) &&
+      assert(condition(Numbers.level > Level(0.toByte)))(
+        isRight(isSubtype[ConditionExpression.GreaterThan[_]](anything))
       )
     }
   )

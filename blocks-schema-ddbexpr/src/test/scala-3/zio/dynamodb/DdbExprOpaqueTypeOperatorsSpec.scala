@@ -16,10 +16,11 @@
 
 package zio.dynamodb
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand
-import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
+import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._
@@ -47,6 +48,18 @@ object Stock extends CompanionOptics[Stock]:
   val labels: Lens[Stock, Set[Label]]       = $(_.labels)
   val history: Lens[Stock, List[Qty]]       = $(_.history)
   val bySite: Lens[Stock, Map[String, Qty]] = $(_.bySite)
+
+opaque type Rank = Byte
+object Rank:
+  def apply(n: Byte): Rank = n
+
+case class Ranked(rank: Rank) derives Schema
+object Ranked extends CompanionOptics[Ranked]:
+  val rank: Lens[Ranked, Rank] = $(_.rank)
+
+case class Scored(score: Maybe[Byte]) derives Schema
+object Scored extends CompanionOptics[Scored]:
+  val score: Lens[Scored, Maybe[Byte]] = $(_.score)
 
 object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
 
@@ -186,6 +199,40 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
       },
       test("remove(index) on a list of an opaque type") {
         assert(action(Stock.history.remove(0)))(isSubtype[Action.RemoveAction[_]](anything))
+      }
+    ),
+    suite("ordering under 2.x byte compatibility")(
+      test("ordering on an opaque type over Byte stored as Binary fails; equality doesn't") {
+        val legacy                                                              = summon[Schema[Ranked]]
+          .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
+          .derive
+        def interpret(e: DdbExpr[Ranked, Boolean])                              = DdbExprInterpreter.toConditionExpression(e, legacy)
+        val unorderable: Assertion[Either[String, ConditionExpression[Ranked]]] =
+          isRight(
+            isSubtype[ConditionExpression.Failure[_]](
+              hasField("message", _.message, containsString("'rank' stores a number as Binary"))
+            )
+          )
+        // Field-to-field forms and between: ZIO Blocks' literal comparisons on an opaque type still need a given here.
+        assert(interpret(Ranked.rank < Ranked.rank))(unorderable) &&
+        assert(interpret(Ranked.rank >= Ranked.rank))(unorderable) &&
+        assert(interpret(Ranked.rank.between(Rank(0.toByte), Rank(1.toByte))))(unorderable) &&
+        assert(interpret(Ranked.rank === Ranked.rank))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
+      },
+      test("ordering on a Maybe[Byte] stored as Binary fails; equality doesn't") {
+        val legacy                                                              = summon[Schema[Scored]]
+          .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
+          .derive
+        def interpret(e: DdbExpr[Scored, Boolean])                              = DdbExprInterpreter.toConditionExpression(e, legacy)
+        val unorderable: Assertion[Either[String, ConditionExpression[Scored]]] =
+          isRight(
+            isSubtype[ConditionExpression.Failure[_]](
+              hasField("message", _.message, containsString("'score' stores a number as Binary"))
+            )
+          )
+        assert(interpret(Scored.score > Maybe.present(0.toByte)))(unorderable) &&
+        assert(interpret(Scored.score < Scored.score))(unorderable) &&
+        assert(interpret(Scored.score === Scored.score))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
       }
     )
   )
