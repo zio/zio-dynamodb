@@ -92,8 +92,8 @@ trait DdbExprSyntax {
 
     /**
      * `path BETWEEN lo AND hi`, for numbers, strings, binary, and the date / time types stored as strings that sort in
-     * time order: `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` (and `Year`, a number). Not for
-     * `Instant` or offset / zoned date-times, whose stored strings don't sort in time order.
+     * time order: `Instant`, `LocalDate`, `LocalDateTime`, `LocalTime`, `YearMonth`, `MonthDay` (and `Year`, a number).
+     * Not for offset / zoned date-times, whose stored strings don't sort in time order.
      */
     def between(lo: A, hi: A)(implicit
       @unused ev: Allows[A, DdbGrammar.Sortable]

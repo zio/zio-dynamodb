@@ -26,6 +26,8 @@ import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._
 import zio.test.Assertion._
 
+import java.time.Instant
+
 // Opaque types with no `given Schema`: the record's derived schema sees through them, so the
 // DynamoDB-specific operators (`between`, `in`, `set`, `add`, `appendList`, ...) need nothing more.
 // Defined at file scope to avoid macro circular init with CompanionOptics.
@@ -56,6 +58,14 @@ object Rank:
 case class Ranked(rank: Rank) derives Schema
 object Ranked extends CompanionOptics[Ranked]:
   val rank: Lens[Ranked, Rank] = $(_.rank)
+
+opaque type CreatedAt = Instant
+object CreatedAt:
+  def apply(i: Instant): CreatedAt = i
+
+case class Posted(at: CreatedAt) derives Schema
+object Posted extends CompanionOptics[Posted]:
+  val at: Lens[Posted, CreatedAt] = $(_.at)
 
 case class Scored(score: Maybe[Byte]) derives Schema
 object Scored extends CompanionOptics[Scored]:
@@ -90,6 +100,13 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
                 hasField[ConditionExpression.Between[_], AttributeValue]("maxValue", _.maxValue, equalTo(five))
             )
           )
+        )
+      },
+      test("between accepts an opaque type over Instant") {
+        val posted = summon[Schema[Posted]].deriving(DynamoDBCodecDeriver).derive
+        val epoch  = CreatedAt(Instant.EPOCH)
+        assert(DdbExprInterpreter.toConditionExpression(Posted.at.between(epoch, epoch), posted))(
+          isRight(isSubtype[ConditionExpression.Between[_]](anything))
         )
       },
       test("in encodes the values as the underlying String") {
