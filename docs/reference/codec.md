@@ -56,7 +56,7 @@ val codec = Schema[Order].deriving(configured).derive
 | `withTransientDefaultValue` | `false` | Whether a field whose value equals its declared default is omitted from the encoded map. |
 | `withRequireDefaultValueFields` | `false` | Whether a missing key for a field with a declared default is an error, rather than falling back to the default. |
 | `withRejectExtraFields` | `false` | Whether an unrecognized key in the decoded map is an error (`true`), overridden per-type by `@Modifier.noExtraFields`. |
-| `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
+| `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` / `withSchema1InstantCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
 
 `NameMapper.fromString` accepts `"identity"`, `"snake_case"`, `"camelCase"`, `"kebab-case"`,
 `"PascalCase"`.
@@ -156,6 +156,7 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | Byte-sequence collections (`Chunk[Byte]`, `Array[Byte]`) | `List` of per-byte `Number` | `Binary` (zero-copy for `Array[Byte]`) | `withSchema1ByteSequenceCompatibility` |
 | Tuples (arity ≥ 2) | Right-folded nested pairs — `List(List(List(a,b),c),d)` | Flat positional list — `List(a,b,c,d)` | `withSchema1TupleCompatibility` |
 | `Year` | Zero-padded 4-digit `String` | `Number` | `withSchema1YearCompatibility` |
+| `Instant` | ISO `String` with 0, 3, 6 or 9 fraction digits | ISO `String`, always 9 fraction digits | `withSchema1InstantCompatibility` ([check your keys](#instant-in-an-existing-table)) |
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
 
@@ -171,7 +172,7 @@ object Schema1Compat {
 }
 ```
 
-A possible migration path for a live table, using any of the four knobs:
+A possible migration path for a live table, using any of these knobs:
 
 1. **`ReadBothWriteOld`** — deploy the new library while still writing the old format; safe
    to run alongside instances still on the old library.
@@ -179,6 +180,59 @@ A possible migration path for a live table, using any of the four knobs:
    still decode correctly via the fallback path.
 3. **`ReadNewWriteNew`** (the default) — once all data has been rewritten or aged out; no
    fallback overhead at decode time.
+
+**Don't go past step 1 while an `Instant` is part of a table's key**, unless you also rewrite its items: from step 2,
+existing items are no longer found by key. See [`Instant` in an existing table](#instant-in-an-existing-table).
+
+### `Instant` in an existing table
+
+An `Instant` is written as `2026-01-01T00:00:00.000000000Z`, so that DynamoDB orders it in time
+(for years 0000 to 9999). 2.x wrote the same value
+as `2026-01-01T00:00:00Z`. Every mode reads both, but DynamoDB compares the stored strings, so **a value written by 2.x
+no longer equals the same `Instant` written by 3.x, and nothing fails to tell you**:
+
+- for a partition or sort key, `get`, `update` and `deleteFrom` don't find the existing item, and `put` adds a second one;
+- `===` and `in` don't match existing items, including in a `.where` that checks the last value read.
+
+Use `withSchema1InstantCompatibility(ReadBothWriteOld)` for a table that already holds `Instant` values. Move to the new
+format by rewriting its items, or stay on the old one:
+
+- **A table key can't be changed in place.** Either stay on the old format, or write each item again under its new key and
+  delete the original.
+- **On the old format, a range can miss items in the same second as its bound.** For a whole-second bound `t`, use
+  `>= t.plusNanos(1)` and `< t.plusNanos(1)`, which select everything from `t` on and everything before it.
+
+To keep the old format for a key while the other fields use the new one, override that field:
+
+```scala mdoc:compile-only
+import java.time.Instant
+import scala.util.Try
+import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
+import zio.dynamodb.{ AttributeValue, Decoder, Encoder }
+import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
+import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
+
+case class Event(userId: String, createdAt: Instant, updatedAt: Instant) derives Schema
+object Event extends CompanionOptics[Event] {
+  val createdAt: Lens[Event, Instant] = $(_.createdAt)
+}
+
+val oldInstantCodec: DynamoDBCodec[Instant] = new DynamoDBCodec[Instant] {
+  def encoder: Encoder[Instant] = i => AttributeValue.String(i.toString)
+  def decoder: Decoder[Instant] = {
+    case AttributeValue.String(s) => Try(Instant.parse(s)).toEither.left.map(e => DecodingError(e.getMessage))
+    case other                    => Left(DecodingError(s"not an Instant: ${other.showType}"))
+  }
+}
+
+val events = Table(
+  "events",
+  Schema[Event].deriving(DynamoDBCodecDeriver).instance(Event.createdAt, oldInstantCodec).derive
+)
+```
+
+### Defaults without a knob
 
 Two more defaults changed without a compatibility knob, since both are additive rather than
 migratory — old and new data don't coexist in the same table field:

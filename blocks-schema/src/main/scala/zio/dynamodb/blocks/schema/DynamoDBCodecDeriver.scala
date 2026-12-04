@@ -25,7 +25,7 @@ import zio.blocks.schema.derive.{ BindingInstance, Deriver, InstanceOverride, In
 import zio.blocks.schema.NameMapper
 import zio.blocks.schema.json.{ DiscriminatorKind, Json }
 import zio.blocks.typeid.{ Owner, TypeId }
-import zio.dynamodb.{ AttributeValue, Decoder, Encoder, JMapView }
+import zio.dynamodb.{ AttributeValue, Decoder, Encoder, JMapView, SortableInstant }
 import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.DynamoDBError.ItemError.DecodingError
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver.{ dynamicValueCodec, jsonAVCodec }
@@ -48,6 +48,7 @@ object DynamoDBCodecDeriver
       schema1ByteSequenceCompat = Schema1Compat.ReadNewWriteNew,
       schema1ByteCompat = Schema1Compat.ReadNewWriteNew,
       schema1YearCompat = Schema1Compat.ReadNewWriteNew,
+      schema1InstantCompat = Schema1Compat.ReadNewWriteNew,
       discriminatorKind = DiscriminatorKind.Key,
       enumValuesAsStrings = true,
       fieldNameMapper = NameMapper.Identity,
@@ -114,7 +115,7 @@ object DynamoDBCodecDeriver
                 case v: PrimitiveValue.YearMonth      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.MonthDay       => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.Duration       => AttributeValue.String(v.value.toString)
-                case v: PrimitiveValue.Instant        => AttributeValue.String(v.value.toString)
+                case v: PrimitiveValue.Instant        => AttributeValue.String(SortableInstant.format(v.value))
                 case v: PrimitiveValue.LocalDate      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.LocalTime      => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.LocalDateTime  => AttributeValue.String(v.value.toString)
@@ -315,6 +316,7 @@ class DynamoDBCodecDeriver private (
   schema1ByteSequenceCompat: Schema1Compat,
   schema1ByteCompat: Schema1Compat,
   schema1YearCompat: Schema1Compat,
+  schema1InstantCompat: Schema1Compat,
   discriminatorKind: DiscriminatorKind,
   enumValuesAsStrings: Boolean,
   fieldNameMapper: NameMapper,
@@ -357,11 +359,20 @@ class DynamoDBCodecDeriver private (
   def withRequireOptionFields(requireOptionFields: Boolean): DynamoDBCodecDeriver =
     copy(requireOptionFields = requireOptionFields)
 
+  /**
+   * An `Instant` is written with nine fraction digits, so that DynamoDB orders it in time (for years 0000 to 9999). 2.x
+   * wrote a variable number, so an existing item's `Instant` key no longer matches: use `ReadBothWriteOld` for a table
+   * that has one. Both formats are read in every mode.
+   */
+  def withSchema1InstantCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
+    copy(schema1InstantCompat = v)
+
   private def copy(
     schema1TupleCompat: Schema1Compat = schema1TupleCompat,
     schema1ByteSequenceCompat: Schema1Compat = schema1ByteSequenceCompat,
     schema1ByteCompat: Schema1Compat = schema1ByteCompat,
     schema1YearCompat: Schema1Compat = schema1YearCompat,
+    schema1InstantCompat: Schema1Compat = schema1InstantCompat,
     discriminatorKind: DiscriminatorKind = discriminatorKind,
     enumValuesAsStrings: Boolean = enumValuesAsStrings,
     fieldNameMapper: NameMapper = fieldNameMapper,
@@ -379,6 +390,7 @@ class DynamoDBCodecDeriver private (
       schema1ByteSequenceCompat,
       schema1ByteCompat,
       schema1YearCompat,
+      schema1InstantCompat,
       discriminatorKind,
       enumValuesAsStrings,
       fieldNameMapper,
@@ -2150,7 +2162,10 @@ class DynamoDBCodecDeriver private (
     temporalStringCodec(_.toString, Duration.parse)
 
   private[this] val instantCodec: DynamoDBCodec[Instant] =
-    temporalStringCodec(_.toString, Instant.parse)
+    temporalStringCodec(
+      if (schema1InstantCompat == Schema1Compat.ReadBothWriteOld) _.toString else SortableInstant.format,
+      Instant.parse
+    )
 
   private[this] val localDateCodec: DynamoDBCodec[LocalDate] =
     temporalStringCodec(_.toString, LocalDate.parse)

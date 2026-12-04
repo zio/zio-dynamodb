@@ -280,6 +280,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     jsonAVSuite,
     byteSequenceCompatSuite,
     tupleCompatSuite,
+    instantCompatSuite,
     yearCompatSuite,
     byteCompatSuite,
     byteSetCompatSuite,
@@ -1700,7 +1701,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         val t = java.time.Instant.parse("2024-01-15T10:30:00Z")
         assertTrue(
           dvCodec.encoder(DynamicValue.Primitive(PrimitiveValue.Instant(t))) ==
-            AttributeValue.String("2024-01-15T10:30:00Z")
+            AttributeValue.String("2024-01-15T10:30:00.000000000Z")
         )
       },
       test("ZoneId primitive → AttributeValue.String of zone id") {
@@ -2605,6 +2606,92 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         assertTrue(codec.decoder(av).isLeft)
       }
     )
+  )
+
+  // ---- Schema1Compat Instant compatibility ---------------------------------
+
+  private def instantCodecFor(mode: Schema1Compat): DynamoDBCodec[Instant] =
+    implicitly[Schema[Instant]]
+      .deriving(DynamoDBCodecDeriver.withSchema1InstantCompatibility(mode))
+      .derive
+
+  private val instantCompatModes =
+    List(Schema1Compat.ReadNewWriteNew, Schema1Compat.ReadBothWriteNew, Schema1Compat.ReadBothWriteOld)
+
+  // In time order, with every fraction width `Instant#toString` produces.
+  private val ascendingInstants = List(
+    "2023-12-31T23:59:59.999999999Z",
+    "2024-01-01T00:00:00Z",
+    "2024-01-01T00:00:00.000000001Z",
+    "2024-01-01T00:00:00.000001Z",
+    "2024-01-01T00:00:00.500Z",
+    "2024-01-01T00:00:00.500001Z",
+    "2024-01-01T00:00:01Z"
+  ).map(Instant.parse)
+
+  private def stored(codec: DynamoDBCodec[Instant], i: Instant): String =
+    codec.encoder(i) match {
+      case AttributeValue.String(s) => s
+      case other                    => other.showType
+    }
+
+  private val instantCompatSuite = suite("Schema1Compat Instant")(
+    test("by default an Instant is written with nine fraction digits") {
+      val codec = codecFor[Instant]
+      assertTrue(
+        stored(codec, Instant.parse("2024-01-01T00:00:00Z")) == "2024-01-01T00:00:00.000000000Z",
+        stored(codec, Instant.parse("2024-01-01T00:00:00.5Z")) == "2024-01-01T00:00:00.500000000Z"
+      )
+    },
+    test("the stored strings sort in time order by default, unlike the 2.x format") {
+      val current = ascendingInstants.map(stored(codecFor[Instant], _))
+      val legacy  = ascendingInstants.map(stored(instantCodecFor(Schema1Compat.ReadBothWriteOld), _))
+      assertTrue(current.sorted == current, legacy.sorted != legacy)
+    },
+    test("ReadBothWriteOld writes the 2.x format; ReadBothWriteNew writes the new one") {
+      val i = Instant.parse("2024-01-01T00:00:00Z")
+      assertTrue(
+        stored(instantCodecFor(Schema1Compat.ReadBothWriteOld), i) == "2024-01-01T00:00:00Z",
+        stored(instantCodecFor(Schema1Compat.ReadBothWriteNew), i) == "2024-01-01T00:00:00.000000000Z"
+      )
+    },
+    test("every mode reads both formats") {
+      val formats = List(Schema1Compat.ReadNewWriteNew, Schema1Compat.ReadBothWriteOld).map(instantCodecFor)
+      val failed  = for {
+        mode   <- instantCompatModes
+        writer <- formats
+        i      <- ascendingInstants
+        read = instantCodecFor(mode).decoder(writer.encoder(i))
+        if read != Right(i)
+      } yield (mode, i, read)
+      assertTrue(failed.isEmpty)
+    },
+    test("the stored string is the ISO form with nine fraction digits, for any Instant") {
+      val iso        = new java.time.format.DateTimeFormatterBuilder().appendInstant(9).toFormatter
+      val codec      = codecFor[Instant]
+      val boundaries = List(
+        "-0001-12-31T23:59:59.999999999Z",
+        "0000-01-01T00:00:00Z",
+        "1969-12-31T23:59:59.999999999Z",
+        "2024-02-29T23:59:59Z",
+        "9999-12-31T23:59:59.999999999Z",
+        "+10000-01-01T00:00:00Z"
+      ).map(Instant.parse)
+      check(Gen.instant(boundaries.head, boundaries.last)) { i =>
+        assertTrue((i :: boundaries).map(stored(codec, _)) == (i :: boundaries).map(iso.format(_)))
+      }
+    },
+    test("the Low-Level API writes an Instant as the default codec does, so keys and comparisons match") {
+      val codec = codecFor[Instant]
+      assertTrue(
+        ascendingInstants.map(ToAttributeValue[Instant].toAttributeValue(_)) == ascendingInstants.map(codec.encoder(_))
+      )
+    },
+    test("Instants outside years 0000 to 9999 round-trip") {
+      val extremes =
+        List(Instant.MIN, Instant.parse("-0001-01-01T00:00:00Z"), Instant.parse("+10000-01-01T00:00:00Z"), Instant.MAX)
+      assertTrue(extremes.map(roundTrip[Instant](_)) == extremes.map(Right(_)))
+    }
   )
 
   // ---- Schema1Compat Year compatibility ------------------------------------

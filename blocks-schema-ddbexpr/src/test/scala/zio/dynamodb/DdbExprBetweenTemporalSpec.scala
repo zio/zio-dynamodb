@@ -113,12 +113,15 @@ object DdbExprBetweenTemporalSpec extends ZIOSpecDefault {
 
   def spec = suite("DdbExpr - between on date / time fields")(
     test("the codec stores the accepted date / time types as ISO strings, and Year as a Number") {
-      assert(List("date", "dateTime", "time", "yearMonth", "monthDay").map(stored))(
+      assert(List("instant", "date", "dateTime", "time", "yearMonth", "monthDay").map(stored))(
         forall(isSome(isSubtype[AttributeValue.String](anything)))
       ) &&
       assert(stored("year"))(isSome(isSubtype[AttributeValue.Number](anything)))
     },
     test("between encodes both bounds as the field's stored form") {
+      assert(condition(Dated.instant.between(Instant.EPOCH, Instant.ofEpochMilli(500))))(
+        between(str("1970-01-01T00:00:00.000000000Z"), str("1970-01-01T00:00:00.500000000Z"))
+      ) &&
       assert(condition(Dated.date.between(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1))))(
         between(str("2026-01-01"), str("2026-02-01"))
       ) &&
@@ -144,6 +147,7 @@ object DdbExprBetweenTemporalSpec extends ZIOSpecDefault {
       ZIO
         .collectAll(
           List(
+            typeCheck("Dated.instant.between(Instant.EPOCH, Instant.EPOCH)"),
             typeCheck("Dated.date.between(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1))"),
             typeCheck("Dated.dateTime.between(LocalDateTime.of(2026, 1, 1, 0, 0), LocalDateTime.of(2026, 1, 2, 0, 0))"),
             typeCheck("Dated.time.between(LocalTime.of(9, 0), LocalTime.of(17, 0))"),
@@ -158,7 +162,6 @@ object DdbExprBetweenTemporalSpec extends ZIOSpecDefault {
       ZIO
         .collectAll(
           List(
-            typeCheck("Dated.instant.between(Instant.EPOCH, Instant.EPOCH)"),
             typeCheck("Dated.offsetDateTime.between(sample.offsetDateTime, sample.offsetDateTime)"),
             typeCheck("Dated.zonedDateTime.between(sample.zonedDateTime, sample.zonedDateTime)"),
             typeCheck("Dated.duration.between(java.time.Duration.ZERO, java.time.Duration.ZERO)"),

@@ -234,7 +234,6 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
             typeCheck("Numbers.flag.add(true)"),
             typeCheck("Numbers.when.increment(java.time.Instant.EPOCH)"),
             typeCheck("Numbers.flag.between(false, true)"),
-            typeCheck("Numbers.when.between(java.time.Instant.EPOCH, java.time.Instant.EPOCH)"),
             typeCheck("Numbers.int.addSet(1)"),
             typeCheck("Numbers.intList.addSet(List(1))")
           )

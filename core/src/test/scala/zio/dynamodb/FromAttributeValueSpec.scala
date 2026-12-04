@@ -19,6 +19,8 @@ package zio.dynamodb
 import zio.dynamodb.DynamoDBError.ItemError.DecodingError
 import zio.test._
 
+import java.time.Instant
+
 object FromAttributeValueSpec extends ZIOSpecDefault {
 
   private def from[A: FromAttributeValue](av: AttributeValue): Either[DynamoDBError.ItemError, A] =
@@ -31,6 +33,21 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
       },
       test("error on wrong type") {
         assertTrue(from[String](AttributeValue.Number(BigDecimal(1))).isLeft)
+      }
+    ),
+    suite("Instant")(
+      test("decodes nine fraction digits, or any other number") {
+        val strings = List("2024-01-01T00:00:00.500000000Z", "2024-01-01T00:00:00.5Z", "2024-01-01T00:00:00.500Z")
+        assertTrue(
+          strings.map(s => from[Instant](AttributeValue.String(s))).distinct ==
+            List(Right(Instant.parse("2024-01-01T00:00:00.5Z")))
+        )
+      },
+      test("error on an unparseable string or the wrong type") {
+        assertTrue(
+          from[Instant](AttributeValue.String("yesterday")).isLeft,
+          from[Instant](AttributeValue.Number(BigDecimal(1))).isLeft
+        )
       }
     ),
     suite("Boolean")(
