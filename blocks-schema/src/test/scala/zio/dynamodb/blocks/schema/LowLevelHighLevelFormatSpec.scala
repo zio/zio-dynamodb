@@ -27,10 +27,10 @@ import java.time.Instant
 // with one API doesn't match an item stored with the other.
 object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
 
-  private def sameFormat[A](label: String)(values: A*)(implicit to: ToAttributeValue[A], schema: Schema[A]) =
+  private def sameFormat[A: ToAttributeValue: Schema](label: String)(values: A*) =
     test(label) {
-      val codec                          = schema.deriving(DynamoDBCodecDeriver).derive
-      val lowLevel: Seq[AttributeValue]  = values.map(to.toAttributeValue)
+      val codec                          = Schema[A].deriving(DynamoDBCodecDeriver).derive
+      val lowLevel: Seq[AttributeValue]  = values.map(ToAttributeValue[A].toAttributeValue)
       val highLevel: Seq[AttributeValue] = values.map(codec.encoder(_))
       assertTrue(lowLevel == highLevel)
     }
