@@ -44,19 +44,6 @@ def example(implicit interp: Interpreter[zio.Task]) =
     .execute
 ```
 
-An `Instant` is stored as a string with nine fraction digits (`2026-01-01T00:00:00.000000000Z`), as the High-Level API
-stores it, so pass the `Instant` itself rather than its `toString`:
-
-```scala mdoc:compile-only
-import java.time.Instant
-import zio.dynamodb._
-
-def event(userId: String, createdAt: Instant) =
-  DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
-```
-
-A table that keeps the [2.x format](../codec.md#instant-in-an-existing-table) needs `createdAt.toString` instead.
-
 ## Put
 
 ```scala mdoc:compile-only
@@ -247,6 +234,30 @@ A failed transaction surfaces as `DynamoDBError.TransactionError.TransactionCanc
 in the effect's error channel — a normal typed failure, carrying one `CancellationReason` per
 sub-operation (code, optional message, and the conflicting item if
 `ReturnValuesOnConditionCheckFailure=ALL_OLD` was sent for that action).
+
+## Sharing a table with the High-Level API
+
+By default both APIs store a value in the same format, so either can find what the other wrote. Pass the value
+itself, not a string you format: an `Instant`, for example, is stored with nine fraction digits, which its `toString`
+often leaves out.
+
+```scala mdoc:compile-only
+import java.time.Instant
+import zio.dynamodb._
+
+def event(userId: String, createdAt: Instant) =
+  DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
+```
+
+2.x stored some types differently. Reading them works, but to write one, or to match one in a key or a filter, pass the 2.x
+form:
+
+| Type | Stored by 2.x as | Pass |
+|---|---|---|
+| `Byte` | `Binary` of one byte | `Chunk(level)` |
+| `Instant` | ISO string with 0, 3, 6 or 9 fraction digits | `createdAt.toString` |
+
+For the High-Level API, see [`Schema1Compat`](../codec.md#schema1compat-migrating-from-2x).
 
 ## Table management
 

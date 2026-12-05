@@ -102,7 +102,7 @@ object DynamoDBCodecDeriver
                 case v: PrimitiveValue.Short          => AttributeValue.Number(BigDecimal.valueOf(v.value.toLong))
                 case v: PrimitiveValue.Int            => AttributeValue.Number(BigDecimal.valueOf(v.value.toLong))
                 case v: PrimitiveValue.Long           => AttributeValue.Number(BigDecimal.valueOf(v.value))
-                case v: PrimitiveValue.Float          => AttributeValue.Number(BigDecimal.valueOf(v.value.toDouble))
+                case v: PrimitiveValue.Float          => AttributeValue.Number(BigDecimal.decimal(v.value))
                 case v: PrimitiveValue.Double         => AttributeValue.Number(BigDecimal.valueOf(v.value))
                 case v: PrimitiveValue.Char           => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.BigInt         => AttributeValue.Number(BigDecimal(v.value))
@@ -2091,7 +2091,7 @@ class DynamoDBCodecDeriver private (
   private[this] val floatCodec: DynamoDBCodec[Float] =
     new DerivedCodec[Float] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.floatType
-      override def encoder: Encoder[Float]          = f => AttributeValue.Number(BigDecimal.valueOf(f.toDouble))
+      override def encoder: Encoder[Float]          = f => AttributeValue.Number(BigDecimal.decimal(f))
       override def decoder: Decoder[Float]          = {
         case AttributeValue.Number(bd) => Right(bd.floatValue)
         case av                        =>
