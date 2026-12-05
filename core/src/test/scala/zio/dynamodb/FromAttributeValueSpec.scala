@@ -133,6 +133,20 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
         assertTrue(from[Byte](AttributeValue.String("x")).isLeft)
       }
     ),
+    suite("each reader is used only for its own type")(
+      test("Iterable[Int] reads a list, not a number set") {
+        assertTrue(
+          from[Iterable[Int]](AttributeValue.List(List(AttributeValue.Number(BigDecimal(1))))).map(_.toList) ==
+            Right(List(1))
+        )
+      },
+      test("Iterable[Byte] reads a Binary, and Set[Byte] a NumberSet") {
+        assertTrue(
+          from[Iterable[Byte]](AttributeValue.Binary(List[Byte](1, 2))).map(_.toList) == Right(List[Byte](1, 2)),
+          from[Set[Byte]](AttributeValue.NumberSet(Set(BigDecimal(-1)))) == Right(Set((-1).toByte))
+        )
+      }
+    ),
     suite("BinarySet (Iterable[Iterable[Byte]])")(
       test("decodes AttributeValue.BinarySet") {
         val bs = List(List(1.toByte), List(2.toByte))

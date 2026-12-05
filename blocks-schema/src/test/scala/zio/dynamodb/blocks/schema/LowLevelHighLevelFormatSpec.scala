@@ -18,24 +18,37 @@ package zio.dynamodb.blocks.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.Schema
-import zio.dynamodb.{ AttributeValue, ToAttributeValue }
+import zio.dynamodb.{ AttributeValue, FromAttributeValue, ToAttributeValue }
 import zio.test._
 
 import java.time.Instant
 
-// The Low-Level API must write each type it supports as a default codec does. Otherwise a key or a comparison written
-// with one API doesn't match an item stored with the other.
+// The Low-Level API must write each type it supports as a default codec does, and each must read what the other
+// wrote. Otherwise a key or a comparison written with one API doesn't match an item stored with the other.
 object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
 
-  private def sameFormat[A: ToAttributeValue: Schema](label: String)(values: A*) =
+  private def sameFormat[A: ToAttributeValue: FromAttributeValue: Schema](label: String)(values: A*) =
+    sameFormatReadAs[A, A](label)(values: _*)(identity)
+
+  // For a type the Low-Level API reads as a more general one, e.g. a List as an Iterable. `contents` compares
+  // collections by their elements, as the type read back can be a different collection.
+  private def sameFormatReadAs[A: ToAttributeValue: Schema, R: FromAttributeValue](label: String)(values: A*)(
+    expected: A => R,
+    contents: R => Any = (r: R) => r
+  ) =
     test(label) {
       val codec                          = Schema[A].deriving(DynamoDBCodecDeriver).derive
       val lowLevel: Seq[AttributeValue]  = values.map(ToAttributeValue[A].toAttributeValue)
       val highLevel: Seq[AttributeValue] = values.map(codec.encoder(_))
-      assertTrue(lowLevel == highLevel)
+      assertTrue(
+        lowLevel == highLevel,
+        highLevel.map(FromAttributeValue[R].fromAttributeValue(_).map(contents)) ==
+          values.map(v => Right(contents(expected(v)))),
+        lowLevel.map(codec.decoder(_)) == values.map(Right(_))
+      )
     }
 
-  def spec = suite("the Low-Level API and a default codec write the same format")(
+  def spec = suite("the Low-Level API and a default codec write the same format and read each other's")(
     sameFormat[String]("String")("a", ""),
     sameFormat[Boolean]("Boolean")(true, false),
     sameFormat[Byte]("Byte")(Byte.MinValue, -1, 0, Byte.MaxValue),
@@ -54,11 +67,14 @@ object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
     sameFormat[Set[Float]]("Set[Float]")(Set(0.1f, 2f)),
     sameFormat[Set[Double]]("Set[Double]")(Set(0.1, 2.0)),
     sameFormat[Set[BigDecimal]]("Set[BigDecimal]")(Set(BigDecimal("9.99"))),
-    sameFormat[Chunk[Byte]]("Chunk[Byte]")(Chunk[Byte](1, 2)),
-    sameFormat[List[Byte]]("List[Byte]")(List[Byte](1, 2)),
-    sameFormat[Set[Chunk[Byte]]]("Set[Chunk[Byte]]")(Set(Chunk[Byte](1, 2))),
-    sameFormat[List[String]]("List[String]")(List("a", "b")),
-    sameFormat[List[Int]]("List[Int]")(List(1, 2)),
+    sameFormatReadAs[Chunk[Byte], Iterable[Byte]]("Chunk[Byte]")(Chunk[Byte](1, 2))(_.toList),
+    sameFormatReadAs[List[Byte], Iterable[Byte]]("List[Byte]")(List[Byte](1, 2))(identity),
+    sameFormatReadAs[Set[Chunk[Byte]], Iterable[Iterable[Byte]]]("Set[Chunk[Byte]]")(Set(Chunk[Byte](1, 2)))(
+      identity,
+      _.map(_.toList).toSet
+    ),
+    sameFormatReadAs[List[String], Iterable[String]]("List[String]")(List("a", "b"))(identity),
+    sameFormatReadAs[List[Int], Iterable[Int]]("List[Int]")(List(1, 2))(identity),
     sameFormat[Map[String, Int]]("Map[String, Int]")(Map("a" -> 1)),
     sameFormat[Option[Int]]("Option[Int]")(Some(1), None)
   )

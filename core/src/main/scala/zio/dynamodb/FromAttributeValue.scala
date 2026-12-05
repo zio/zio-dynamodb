@@ -30,7 +30,7 @@ import java.util.{ HashMap => JHashMap }
  * native DynamoDB set type are provided implicitly; write a custom instance for an
  * application-specific type rather than decoding to a supported type and converting after.
  */
-trait FromAttributeValue[+A] {
+trait FromAttributeValue[A] {
   def fromAttributeValue(av: AttributeValue): Either[DecodingError, A]
 }
 
@@ -62,6 +62,12 @@ object FromAttributeValue {
           s"Error getting byte value. Expected AttributeValue.Number or AttributeValue.Binary but found ${av.showType}"
         )
       )
+  }
+
+  implicit val byteSetFromAttributeValue: FromAttributeValue[Set[Byte]] = {
+    case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.byteValue))
+    case av                              =>
+      Left(DecodingError(s"Error getting byte set value. Expected AttributeValue.NumberSet but found ${av.showType}"))
   }
 
   implicit def binarySetFromAttributeValue: FromAttributeValue[Iterable[Iterable[Byte]]] = {
