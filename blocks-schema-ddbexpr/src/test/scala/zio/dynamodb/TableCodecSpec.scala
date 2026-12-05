@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.ZIO
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema, Traversal }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExprInterpreter, DdbUpdateExprInterpreter }
@@ -202,7 +203,11 @@ object TableCodecSpec extends ZIOSpecDefault {
       },
       test("a put with a codec that doesn't encode to a map builds, then fails in the effect") {
         assertZIO(run(put(Table[Int]("ints"), 1)).either)(
-          isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything))
+          isLeft(
+            hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](
+              hasField("message", _.message, containsString("doesn't encode an item"))
+            )
+          )
         )
       },
       test("a put builds and runs") {

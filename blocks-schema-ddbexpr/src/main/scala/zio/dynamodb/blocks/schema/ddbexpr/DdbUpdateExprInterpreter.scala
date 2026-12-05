@@ -60,19 +60,24 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     }
 
   private def leaf[From](e: DdbUpdateExpr[From], ctx: ExprCtx): UpdateExpression.RenderableAction[From] = {
-    // The attribute path and the codec that writes that position, from one lookup on the table's codec.
+    // The attribute path and the codec that writes that position, from one lookup on the table's codec. `f`
+    // encodes the action's values, and an encoder can only throw, so a failure becomes an UnencodableValue.
     def at[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic) match {
-        case Right(r)  => f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
+        case Right(r)  =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
         case Left(msg) => Action.Failure[From](new InvalidPath(msg))
       }
     def items[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic).flatMap(r => ctx.elementCodec(r).map(c => (r, c))) match {
-        case Right((r, elem)) => f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
+        case Right((r, elem)) =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
         case Left(msg)        => Action.Failure[From](new InvalidPath(msg))
       }
     // DynamoDB's `+` / `-` and numeric ADD need a Number, but the field's codec decides what it writes (a 2.x

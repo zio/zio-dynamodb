@@ -85,7 +85,9 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       test("put on a non-record schema (encodes to a non-Map AttributeValue) fails, not silently drops the write") {
         implicit val intSchema: Schema[Int] = Schema.int
         val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tasks"), 5).toQuery
-        assert(scala.util.Try(run(q)).toEither)(isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+        assert(scala.util.Try(run(q)).toEither)(
+          isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](anything))
+        )
       }
     ),
     suite("get — via DummyIOInterpreter")(
