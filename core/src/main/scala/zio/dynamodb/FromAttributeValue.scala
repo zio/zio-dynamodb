@@ -56,7 +56,12 @@ object FromAttributeValue {
   implicit val byteFromAttributeValue: FromAttributeValue[Byte] = {
     case AttributeValue.Number(bd) => Right(bd.byteValue)
     case AttributeValue.Binary(b)  => b.headOption.toRight(DecodingError("Error: byte array is empty"))
-    case av                        => Left(DecodingError(s"Error getting byte value. Expected AttributeValue.Number but found ${av.showType}"))
+    case av                        =>
+      Left(
+        DecodingError(
+          s"Error getting byte value. Expected AttributeValue.Number or AttributeValue.Binary but found ${av.showType}"
+        )
+      )
   }
 
   implicit def binarySetFromAttributeValue: FromAttributeValue[Iterable[Iterable[Byte]]] = {
