@@ -66,9 +66,8 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
             ordered == Set("high"),
             contains == Set("low"),
             ratio == Set("low"),
-            item.flatMap(_.getOption[Byte]("level")).contains(low.level)
-            // The Low-Level API can't read a Set[Byte] back: FromAttributeValue is covariant, so a Set[Byte] reader
-            // would also be picked for Iterable[Byte] and break reading byte sequences. Set[Short] reads the same data.
+            item.flatMap(_.getOption[Byte]("level")).contains(low.level),
+            item.flatMap(_.getOption[Set[Byte]]("levels")).contains(low.levels)
           )
         }
       },

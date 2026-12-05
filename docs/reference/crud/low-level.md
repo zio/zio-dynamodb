@@ -237,9 +237,10 @@ sub-operation (code, optional message, and the conflicting item if
 
 ## Sharing a table with the High-Level API
 
-By default both APIs store a value in the same format, so either can find what the other wrote. Pass the value
+By default both APIs store a value in the same format, so either can find and read what the other wrote. Pass the value
 itself, not a string you format: an `Instant`, for example, is stored with nine fraction digits, which its `toString`
-often leaves out.
+often leaves out. Read a value as the type it's stored as: a set as a `Set`, such as `getOption[Set[Int]]`, and a list
+as an `Iterable`.
 
 ```scala mdoc:compile-only
 import java.time.Instant
