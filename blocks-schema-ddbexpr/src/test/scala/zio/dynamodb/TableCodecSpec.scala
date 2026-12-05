@@ -224,6 +224,31 @@ object TableCodecSpec extends ZIOSpecDefault {
       test("an update builds, then fails in the effect") {
         val q = update(handWrittenReadings)(Reading.id.partitionKey === "r-1")(Reading.celsius.set(30))
         assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(notDerived))))
+      },
+      test("every invalid path in a condition is reported, on both sides of && and ||") {
+        val q = scan(handWrittenReadings, limit = 10).filter(
+          (Reading.id.attributeExists && Reading.celsius.between(1, 2)) || Reading.sensorName.in("a", "b")
+        )
+        assertZIO(run(q.toQuery).either)(
+          isLeft(
+            hasProblemKinds(
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+            )
+          )
+        )
+      },
+      test("a comparison between two invalid paths reports both") {
+        val q = scan(handWrittenReadings, limit = 10).filter(Reading.id === Reading.sensorName)
+        assertZIO(run(q.toQuery).either)(
+          isLeft(
+            hasProblemKinds(
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+            )
+          )
+        )
       }
     )
   )

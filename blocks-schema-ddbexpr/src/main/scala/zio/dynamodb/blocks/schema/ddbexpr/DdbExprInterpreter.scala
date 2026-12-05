@@ -53,11 +53,12 @@ private[dynamodb] object DdbExprInterpreter {
       case DdbExpr.Builtin(se) =>
         Right(fromDynamicSchemaExpr[S](se.dynamic, ctx))
 
+      // Both sides are interpreted even when one fails, so every problem in the expression is reported.
       case DdbExpr.And(l, r) =>
-        for { lce <- interp(l, ctx); rce <- interp(r, ctx) } yield ConditionExpression.And(lce, rce)
+        Right(ConditionExpression.And(orFailure(interp(l, ctx)), orFailure(interp(r, ctx))))
 
       case DdbExpr.Or(l, r) =>
-        for { lce <- interp(l, ctx); rce <- interp(r, ctx) } yield ConditionExpression.Or(lce, rce)
+        Right(ConditionExpression.Or(orFailure(interp(l, ctx)), orFailure(interp(r, ctx))))
 
       case DdbExpr.Not(inner) =>
         interp(inner, ctx).map(ConditionExpression.Not(_))
@@ -144,6 +145,12 @@ private[dynamodb] object DdbExprInterpreter {
         }
     }
 
+  private def orFailure[S](interpreted: Either[Problem, ConditionExpression[S]]): ConditionExpression[S] =
+    interpreted match {
+      case Right(ce)     => ce
+      case Left(problem) => ConditionExpression.Failure(problem)
+    }
+
   private def toRelational[A](
     l: ConditionExpression.Operand[A, _],
     r: ConditionExpression.Operand[A, _],
@@ -184,6 +191,11 @@ private[dynamodb] object DdbExprInterpreter {
             else if (isOrdering(op) && rr.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(rr.path))
             else toRelational[A](lOpd, rOpd, op)
+          case (Left(l), Left(r))     =>
+            ConditionExpression.And(
+              ConditionExpression.Failure(new InvalidPath(l)),
+              ConditionExpression.Failure(new InvalidPath(r))
+            )
           case (Left(msg), _)         => ConditionExpression.Failure(new InvalidPath(msg))
           case (_, Left(msg))         => ConditionExpression.Failure(new InvalidPath(msg))
         }
