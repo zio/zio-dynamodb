@@ -26,6 +26,17 @@ object ToAttributeValueSpec extends ZIOSpecDefault {
 
   private def to[A: ToAttributeValue](a: A): AttributeValue = ToAttributeValue[A].toAttributeValue(a)
 
+  private def rejected(a: => Any): Option[Throwable] = scala.util.Try(a).failed.toOption
+
+  private val isNaN: Assertion[Option[Throwable]] = rejectedWith("NaN")
+
+  private def rejectedWith(value: String): Assertion[Option[Throwable]] =
+    isSome(
+      isSubtype[IllegalArgumentException](
+        hasField("message", _.getMessage, equalTo(s"DynamoDB numbers can't be NaN or infinite; got $value"))
+      )
+    )
+
   def spec = suite("ToAttributeValue")(
     suite("primitive types")(
       test("String") {
@@ -74,6 +85,33 @@ object ToAttributeValueSpec extends ZIOSpecDefault {
       },
       test("None encodes as AttributeValue.Null") {
         assertTrue(to(Option.empty[String]) == AttributeValue.Null)
+      }
+    ),
+    suite("NaN and infinite numbers throw a clear IllegalArgumentException")(
+      test("Double and Float, alone and in sets and collections") {
+        assert(rejected(to(Double.NaN)))(isNaN) &&
+        assert(rejected(to(Double.PositiveInfinity)))(rejectedWith("Infinity")) &&
+        assert(rejected(to(Double.NegativeInfinity)))(rejectedWith("-Infinity")) &&
+        assert(rejected(to(Float.NaN)))(isNaN) &&
+        assert(rejected(to(Float.PositiveInfinity)))(rejectedWith("Infinity")) &&
+        assert(rejected(to(Set(1.0, Double.NaN))))(isNaN) &&
+        assert(rejected(to(Set(Float.NaN))))(isNaN) &&
+        assert(rejected(to(List(1.0, Double.NaN))))(isNaN) &&
+        assert(rejected(to(Map("d" -> Double.NaN))))(isNaN)
+      },
+      test("Item, PrimaryKey, conditions and updates") {
+        assert(rejected(Item("id" -> "1", "d" -> Double.NaN)))(isNaN) &&
+        assert(rejected(PrimaryKey("id" -> Double.NaN)))(isNaN) &&
+        assert(rejected(ProjectionExpression.$("d") === Double.NaN))(isNaN) &&
+        assert(rejected(ProjectionExpression.$("d").set(Double.NaN)))(isNaN) &&
+        assert(rejected(ProjectionExpression.$("d").add(Double.PositiveInfinity)))(rejectedWith("Infinity"))
+      },
+      test("finite values encode as before") {
+        assertTrue(
+          to(Double.MaxValue) == AttributeValue.Number(BigDecimal(Double.MaxValue)),
+          to(-0.0) == AttributeValue.Number(BigDecimal(-0.0)),
+          to(Float.MinPositiveValue) == AttributeValue.Number(BigDecimal.decimal(Float.MinPositiveValue))
+        )
       }
     ),
     suite("Set types")(
