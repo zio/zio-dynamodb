@@ -27,12 +27,12 @@ even with the SDK client's own retries left on.
 AWS takes capacity and item collection metrics only for the whole batch: an entry in a batch write
 is just an item (put) or a key (delete), and a batch get lists keys per table. So set `.capacity`,
 `.metrics` and `.withRetryPolicy` on the batch; the same settings on an individual item fail the
-batch with `DynamoDBError.QueryBuilderError.UnsupportedModifier` when it runs, before any request is
-sent.
+batch with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier` problem for each such item
+when it runs, before any request is sent.
 
 A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `ConsistentRead`, so every
-get on a table must ask for the same consistency; gets on one table that differ fail the batch with
-`UnbatchableQuery`. A `batchGetItem` callback that doesn't return a `getItem` fails it with
+get on a table must ask for the same consistency; gets on one table that differ fail the batch with an
+`UnbatchableQuery` problem. A `batchGetItem` callback that doesn't return a `getItem` fails it with
 `UnbatchableQuery` too.
 
 ```scala mdoc:compile-only

@@ -87,6 +87,16 @@ object DynamoDBCodecDeriver
    * `Some(DynamicValue.Null)`. Use `DynamicValue` directly instead: `DynamicValue.Null`
    * already carries the null semantic without needing an `Option` wrapper.
    */
+  // An encoder returns a plain AttributeValue, so it can only throw; the High-Level API catches this and
+  // fails the query in F. BigDecimal's own exception for NaN doesn't say what's wrong.
+  private[schema] def finiteDouble(d: Double): BigDecimal =
+    if (java.lang.Double.isFinite(d)) BigDecimal.valueOf(d)
+    else throw new IllegalArgumentException(s"DynamoDB numbers can't be NaN or infinite; got $d")
+
+  private[schema] def finiteFloat(f: Float): BigDecimal =
+    if (java.lang.Float.isFinite(f)) BigDecimal.decimal(f)
+    else throw new IllegalArgumentException(s"DynamoDB numbers can't be NaN or infinite; got $f")
+
   val dynamicValueCodec: DynamoDBCodec[DynamicValue] =
     new DerivedCodec[DynamicValue] {
 
@@ -102,8 +112,8 @@ object DynamoDBCodecDeriver
                 case v: PrimitiveValue.Short          => AttributeValue.Number(BigDecimal.valueOf(v.value.toLong))
                 case v: PrimitiveValue.Int            => AttributeValue.Number(BigDecimal.valueOf(v.value.toLong))
                 case v: PrimitiveValue.Long           => AttributeValue.Number(BigDecimal.valueOf(v.value))
-                case v: PrimitiveValue.Float          => AttributeValue.Number(BigDecimal.decimal(v.value))
-                case v: PrimitiveValue.Double         => AttributeValue.Number(BigDecimal.valueOf(v.value))
+                case v: PrimitiveValue.Float          => AttributeValue.Number(finiteFloat(v.value))
+                case v: PrimitiveValue.Double         => AttributeValue.Number(finiteDouble(v.value))
                 case v: PrimitiveValue.Char           => AttributeValue.String(v.value.toString)
                 case v: PrimitiveValue.BigInt         => AttributeValue.Number(BigDecimal(v.value))
                 case v: PrimitiveValue.BigDecimal     => AttributeValue.Number(BigDecimal(v.value.bigDecimal))
@@ -2091,7 +2101,7 @@ class DynamoDBCodecDeriver private (
   private[this] val floatCodec: DynamoDBCodec[Float] =
     new DerivedCodec[Float] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.floatType
-      override def encoder: Encoder[Float]          = f => AttributeValue.Number(BigDecimal.decimal(f))
+      override def encoder: Encoder[Float]          = f => AttributeValue.Number(DynamoDBCodecDeriver.finiteFloat(f))
       override def decoder: Decoder[Float]          = {
         case AttributeValue.Number(bd) => Right(bd.floatValue)
         case av                        =>
@@ -2102,7 +2112,7 @@ class DynamoDBCodecDeriver private (
   private[this] val doubleCodec: DynamoDBCodec[Double] =
     new DerivedCodec[Double] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.doubleType
-      override def encoder: Encoder[Double]         = d => AttributeValue.Number(BigDecimal.valueOf(d))
+      override def encoder: Encoder[Double]         = d => AttributeValue.Number(DynamoDBCodecDeriver.finiteDouble(d))
       override def decoder: Decoder[Double]         = {
         case AttributeValue.Number(bd) => Right(bd.doubleValue)
         case av                        =>

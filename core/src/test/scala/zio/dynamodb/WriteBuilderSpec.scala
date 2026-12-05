@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.DynamoDBQuery.PutItem
 import zio.dynamodb.ProjectionExpression.$
 import zio.test.Assertion._
@@ -134,7 +135,7 @@ object WriteBuilderSpec extends ZIOSpecDefault {
             hasField(
               "error",
               _.error(),
-              isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+              hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
                 hasField("message", _.message, containsString("'.capacity'"))
               )
             )

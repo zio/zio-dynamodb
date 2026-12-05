@@ -19,7 +19,6 @@ package zio.dynamodb
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
-import zio.dynamodb.DynamoDBError.TransactionError
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ schemaExprToDdbExpr, OpticUpdateOps }
@@ -124,7 +123,7 @@ object TransactionSpec extends DynamoDBLocalSpec {
                             )
                             .either
             notWritten <- interpreter.run(DdbExprApi.get(table)(Account.id.partitionKey === "should-not-write"))
-          } yield assert(result)(isLeft(isSubtype[TransactionError.TransactionCancelled](anything))) &&
+          } yield assert(result)(isLeft(isSubtype[DynamoDBError.TransactionCancelled](anything))) &&
             assert(notWritten)(isNone)
         }
       }
@@ -265,8 +264,8 @@ object TransactionSpec extends DynamoDBLocalSpec {
                         .either
           } yield assert(result)(
             isLeft(
-              isSubtype[TransactionError.TransactionCancelled](
-                hasField("reasons(0).item", (tc: TransactionError.TransactionCancelled) => tc.reasons(0).item, isNone)
+              isSubtype[DynamoDBError.TransactionCancelled](
+                hasField("reasons(0).item", (tc: DynamoDBError.TransactionCancelled) => tc.reasons(0).item, isNone)
               )
             )
           )
@@ -288,23 +287,23 @@ object TransactionSpec extends DynamoDBLocalSpec {
           } yield assert(result)(
             // DynamoDB returns one reason per action: conditionCheck failed, putItem was not attempted ("None")
             isLeft(
-              isSubtype[TransactionError.TransactionCancelled](
+              isSubtype[DynamoDBError.TransactionCancelled](
                 hasField(
                   "reasons.length",
-                  (tc: TransactionError.TransactionCancelled) => tc.reasons.length,
+                  (tc: DynamoDBError.TransactionCancelled) => tc.reasons.length,
                   equalTo(2)
                 ) &&
-                  hasField[TransactionError.TransactionCancelled, DynamoDBError.CancellationCode](
+                  hasField[DynamoDBError.TransactionCancelled, DynamoDBError.CancellationCode](
                     "reasons(0).code",
                     _.reasons(0).code,
                     equalTo(DynamoDBError.CancellationCode.ConditionalCheckFailed)
                   ) &&
                   hasField(
                     "reasons(0).item",
-                    (tc: TransactionError.TransactionCancelled) => tc.reasons(0).item,
+                    (tc: DynamoDBError.TransactionCancelled) => tc.reasons(0).item,
                     isSome(anything) // conditionCheck returns the item on failure by default
                   ) &&
-                  hasField[TransactionError.TransactionCancelled, DynamoDBError.CancellationCode](
+                  hasField[DynamoDBError.TransactionCancelled, DynamoDBError.CancellationCode](
                     "reasons(1).code",
                     _.reasons(1).code,
                     equalTo(DynamoDBError.CancellationCode.NoError)
@@ -329,20 +328,20 @@ object TransactionSpec extends DynamoDBLocalSpec {
                         .either
           } yield assert(result)(
             isLeft(
-              isSubtype[TransactionError.TransactionCancelled](
+              isSubtype[DynamoDBError.TransactionCancelled](
                 hasField(
                   "reasons.length",
-                  (tc: TransactionError.TransactionCancelled) => tc.reasons.length,
+                  (tc: DynamoDBError.TransactionCancelled) => tc.reasons.length,
                   equalTo(1)
                 ) &&
-                  hasField[TransactionError.TransactionCancelled, DynamoDBError.CancellationCode](
+                  hasField[DynamoDBError.TransactionCancelled, DynamoDBError.CancellationCode](
                     "reasons(0).code",
                     _.reasons(0).code,
                     equalTo(DynamoDBError.CancellationCode.ConditionalCheckFailed)
                   ) &&
                   hasField(
                     "reasons(0).item",
-                    (tc: TransactionError.TransactionCancelled) => tc.reasons(0).item,
+                    (tc: DynamoDBError.TransactionCancelled) => tc.reasons(0).item,
                     isSome(anything)
                   )
               )

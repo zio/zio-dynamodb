@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action
@@ -24,6 +25,8 @@ import zio.test._
 import zio.test.Assertion.{ anything, containsString, hasField, isNone, isSome, isSubtype, isTrue }
 
 object InterpreterSpec extends ZIOSpecDefault {
+
+  private def invalidPath(message: String) = new DynamoDBError.QueryBuilderError.InvalidPath(message)
 
   // Unwrap DummyIO synchronously — readable shorthand for tests
   // TODO: run real ZIO and CE interpreters against this same suite of laws
@@ -146,7 +149,7 @@ object InterpreterSpec extends ZIOSpecDefault {
       },
       test("Query with no key condition fails with MissingKeyCondition") {
         val attempt = scala.util.Try(eval(DynamoDBQuery.Query("t", limit = 10)))
-        assert(attempt.failed.get)(isSubtype[DynamoDBError.QueryBuilderError.MissingKeyCondition](anything))
+        assert(attempt.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.MissingKeyCondition](anything))
       },
       test("Scan returns empty page") {
         val page = eval(DynamoDBQuery.scan("t", limit = 10))
@@ -207,7 +210,7 @@ object InterpreterSpec extends ZIOSpecDefault {
         val badUpdate = DynamoDBQuery.UpdateItem(
           tableName = "orders",
           key = PrimaryKey("id" -> "o1"),
-          updateExpression = UpdateExpression(Action.Failure("only String keys are supported in DDB"))
+          updateExpression = UpdateExpression(Action.Failure(invalidPath("only String keys are supported in DDB")))
         )
         val tx        = DynamoDBQuery.transactWriteItems(
           badUpdate,
@@ -216,19 +219,15 @@ object InterpreterSpec extends ZIOSpecDefault {
         val thrown    = scala.util.Try(eval(tx)).failed.toOption
         assert(thrown)(
           isSome(
-            isSubtype[DynamoDBError.ItemError.DecodingError](
-              hasField(
-                "message",
-                (_: DynamoDBError.ItemError.DecodingError).message,
-                containsString("only String keys are supported in DDB")
-              )
+            hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](
+              hasField("message", _.message, containsString("only String keys are supported in DDB"))
             )
           )
         )
       },
       test("a composed action (valid SET + Failure) fails as a whole, instead of rendering only the valid half") {
         val goodPlusBad = Action.SetAction($("status"), ValueOperand(AttributeValue.String("shipped"))) +
-          Action.Failure("found map key '1' — only String keys are supported in DDB")
+          Action.Failure(invalidPath("found map key '1' — only String keys are supported in DDB"))
         val badUpdate   = DynamoDBQuery.UpdateItem(
           tableName = "orders",
           key = PrimaryKey("id" -> "o1"),
@@ -237,12 +236,8 @@ object InterpreterSpec extends ZIOSpecDefault {
         val thrown      = scala.util.Try(eval(DynamoDBQuery.transactWriteItems(badUpdate))).failed.toOption
         assert(thrown)(
           isSome(
-            isSubtype[DynamoDBError.ItemError.DecodingError](
-              hasField(
-                "message",
-                (_: DynamoDBError.ItemError.DecodingError).message,
-                containsString("only String keys are supported in DDB")
-              )
+            hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](
+              hasField("message", _.message, containsString("only String keys are supported in DDB"))
             )
           )
         )
@@ -253,11 +248,11 @@ object InterpreterSpec extends ZIOSpecDefault {
         val badUpdate = DynamoDBQuery.UpdateItem(
           tableName = "orders",
           key = PrimaryKey("id" -> "o1"),
-          updateExpression = UpdateExpression(Action.Failure("bad optic path"))
+          updateExpression = UpdateExpression(Action.Failure(invalidPath("bad optic path")))
         )
         val hlShaped  = DynamoDBQuery.Map[Option[Item], Option[Item]](badUpdate, identity)
         val thrown    = scala.util.Try(eval(DynamoDBQuery.transactWriteItems(hlShaped))).failed.toOption
-        assert(thrown)(isSome(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+        assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
       },
       test("a transaction with only valid actions is unaffected by the added check") {
         val goodUpdate = DynamoDBQuery.UpdateItem(

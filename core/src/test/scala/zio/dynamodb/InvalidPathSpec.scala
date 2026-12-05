@@ -17,6 +17,7 @@
 package zio.dynamodb
 
 import zio.dynamodb.DynamoDBError.QueryBuilderError.InvalidPath
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.ProjectionExpression.$
 import zio.test._
 import zio.test.Assertion._
@@ -37,7 +38,7 @@ object InvalidPathSpec extends ZIOSpecDefault {
   private def run(q: DynamoDBQuery[_, _]): Either[Throwable, Any] = Try(DummyIOInterpreter.run(q).unsafeRun()).toEither
 
   private def failsWithInvalidPath(q: DynamoDBQuery[_, _], fragment: String) =
-    assert(run(q))(isLeft(isSubtype[InvalidPath](hasField("message", _.message, containsString(fragment)))))
+    assert(run(q))(isLeft(hasProblem[InvalidPath](hasField("message", _.message, containsString(fragment)))))
 
   def spec = suite("InvalidPath")(
     suite("$")(

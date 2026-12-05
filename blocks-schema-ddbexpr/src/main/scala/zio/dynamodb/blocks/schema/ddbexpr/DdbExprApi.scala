@@ -296,8 +296,8 @@ trait DdbExprApiSyntax {
         DynamoDBQuery
           .getItem(table.name, pkExpr.asAttrMap, entry.projections: _*)
           .map(_.map(BuilderSupport.decode(table, _)))
-      case Left(msg)     =>
-        DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+      case Left(problem) =>
+        DynamoDBQuery.fail(DynamoDBError.QueryBuilderError(problem))
     }
   }
 
@@ -320,8 +320,8 @@ trait DdbExprApiSyntax {
             pkExpr.asAttrMap,
             UpdateExpression(DdbUpdateExprInterpreter.toAction(action, table.exprCtx))
           )
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(problem) =>
+          DynamoDBQuery.fail(DynamoDBError.QueryBuilderError(problem))
       },
       WriteBuilder.discard
     )
@@ -334,8 +334,8 @@ trait DdbExprApiSyntax {
       DdbKeyExprInterpreter.toPrimaryKeyExpr(keyExpr, table.exprCtx) match {
         case Right(pkExpr) =>
           DynamoDBQuery.DeleteItem(table.name, pkExpr.asAttrMap)
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(problem) =>
+          DynamoDBQuery.fail(DynamoDBError.QueryBuilderError(problem))
       },
       WriteBuilder.discard
     )
@@ -359,8 +359,8 @@ trait DdbExprApiSyntax {
             BuilderSupport.condition(condition, table),
             returnValuesOnConditionCheckFailure = DynamoDBQuery.itemOnFailure
           )
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(problem) =>
+          DynamoDBQuery.fail(DynamoDBError.QueryBuilderError(problem))
       }
     )
 

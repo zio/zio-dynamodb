@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.UpdateExpression.{ Action, SetOperand }
 import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
@@ -104,7 +105,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     isSubtype[Action.Failure[_]](
       hasField(
         "message",
-        _.message,
+        _.problem.message,
         containsString("'byte' is not stored as a Number") && containsString("Binary") &&
           containsString(s"can't be $operation")
       )
@@ -142,7 +143,9 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
   private def numSet(n: String): AttributeValue                  = AttributeValue.NumberSet(Set(BigDecimal(n)))
   private def action(u: DdbUpdateExpr[Numbers]): Action[Numbers] = DdbUpdateExprInterpreter.toAction(u, codec)
 
-  private def condition(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+  private def condition(
+    e: DdbExpr[Numbers, Boolean]
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]] =
     DdbExprInterpreter.toConditionExpression(e, codec)
 
   private def stored(field: String): Option[AttributeValue] =
@@ -178,7 +181,10 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
   private def deleted(expected: AttributeValue): Assertion[Action[Numbers]] =
     isSubtype[Action.DeleteAction[_]](hasField("value", _.value, equalTo(expected)))
 
-  private def between(lo: AttributeValue, hi: AttributeValue): Assertion[Either[String, ConditionExpression[Numbers]]] =
+  private def between(
+    lo: AttributeValue,
+    hi: AttributeValue
+  ): Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]] =
     isRight(
       isSubtype[ConditionExpression.Between[_]](
         hasField[ConditionExpression.Between[_], AttributeValue]("minValue", _.minValue, equalTo(lo)) &&
@@ -186,7 +192,9 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       )
     )
 
-  private def contains(expected: AttributeValue): Assertion[Either[String, ConditionExpression[Numbers]]] =
+  private def contains(
+    expected: AttributeValue
+  ): Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]] =
     isRight(isSubtype[ConditionExpression.Contains[_]](hasField("value", _.value, equalTo(expected))))
 
   private val rejectedByGrammar: Assertion[Either[String, Unit]] = isLeft(
@@ -332,8 +340,8 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       val thrown = scala.util.Try(DummyIOInterpreter.run(query).unsafeRun()).failed.toOption
       assert(thrown)(
         isSome(
-          isSubtype[DynamoDBError.ItemError.DecodingError](
-            hasField("message", _.getMessage, containsString("'byte' is not stored as a Number"))
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedOperation](
+            hasField("message", _.message, containsString("'byte' is not stored as a Number"))
           )
         )
       )
@@ -343,7 +351,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
         isSubtype[Action.Failure[_]](
           hasField(
             "message",
-            _.message,
+            _.problem.message,
             containsString("'byteSet' is not stored as a set") && containsString("List") &&
               containsString(s"can't be $operation")
           )
@@ -370,12 +378,14 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       )
     },
     test("ordering comparisons fail when the field's codec stores the number as Binary; equality doesn't") {
-      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+      def legacy(
+        e: DdbExpr[Numbers, Boolean]
+      ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]                          =
         DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
-      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+      val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]] =
         isRight(
           isSubtype[ConditionExpression.Failure[_]](
-            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+            hasField("message", _.problem.message, containsString("'byte' stores a number as Binary"))
           )
         )
       assert(legacy(Numbers.byte.between((-1).toByte, 1.toByte)))(unorderable) &&
@@ -389,12 +399,14 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       assert(legacy(Numbers.int.between(1, 2)))(isRight(isSubtype[ConditionExpression.Between[_]](anything)))
     },
     test("field-to-field ordering fails when either field's codec stores a Byte as Binary; equality doesn't") {
-      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]] =
+      def legacy(
+        e: DdbExpr[Numbers, Boolean]
+      ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]                          =
         DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
-      val unorderable: Assertion[Either[String, ConditionExpression[Numbers]]]               =
+      val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]] =
         isRight(
           isSubtype[ConditionExpression.Failure[_]](
-            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+            hasField("message", _.problem.message, containsString("'byte' stores a number as Binary"))
           )
         )
       assert(legacy(Numbers.byte > Numbers.byte))(unorderable) &&
@@ -410,11 +422,17 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     },
     test("a range on a sort key stored as Binary fails; equality doesn't") {
-      def key(sk: DdbKeyExpr.SortKeyRange[Numbers]): Either[String, KeyConditionExpr[Numbers]] =
+      def key(
+        sk: DdbKeyExpr.SortKeyRange[Numbers]
+      ): Either[DynamoDBError.QueryBuilderError.Problem, KeyConditionExpr[Numbers]]                          =
         DdbKeyExprInterpreter.toKeyConditionExpr(Numbers.text.partitionKey === "t" && sk, legacyByteCodec)
-      val unorderable: Assertion[Either[String, KeyConditionExpr[Numbers]]]                    =
-        isLeft(containsString("'byte' stores a number as Binary"))
-      val equality                                                                             =
+      val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, KeyConditionExpr[Numbers]]] =
+        isLeft(
+          isSubtype[DynamoDBError.QueryBuilderError.UnsupportedOperation](
+            hasField("message", _.message, containsString("'byte' stores a number as Binary"))
+          )
+        )
+      val equality                                                                                           =
         DdbKeyExprInterpreter.toKeyConditionExpr(
           Numbers.text.partitionKey === "t" && Numbers.byte.sortKey === 1.toByte,
           legacyByteCodec
@@ -435,12 +453,16 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     },
     test("the same holds for a Byte inside a boxed wrapper or an Option") {
-      def legacy(e: DdbExpr[Numbers, Boolean]): Either[String, ConditionExpression[Numbers]]  =
+      def legacy(
+        e: DdbExpr[Numbers, Boolean]
+      ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]            =
         DdbExprInterpreter.toConditionExpression(e, legacyByteCodec)
-      def unorderable(field: String): Assertion[Either[String, ConditionExpression[Numbers]]] =
+      def unorderable(
+        field: String
+      ): Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Numbers]]] =
         isRight(
           isSubtype[ConditionExpression.Failure[_]](
-            hasField("message", _.message, containsString(s"'$field' stores a number as Binary"))
+            hasField("message", _.problem.message, containsString(s"'$field' stores a number as Binary"))
           )
         )
       assert(legacy(Numbers.level > Level(0.toByte)))(unorderable("level")) &&

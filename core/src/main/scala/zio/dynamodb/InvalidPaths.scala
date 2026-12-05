@@ -22,13 +22,13 @@ import zio.dynamodb.KeyConditionExpr.SortKeyRange
 import zio.dynamodb.UpdateExpression.{ Action, SetOperand }
 
 // Gathers the errors from invalid `$` paths and `.partitionKey` / `.sortKey` keys anywhere in a
-// leaf query, so the interpreter fails it with `InvalidPath` before building a request.
+// leaf query, so the interpreter fails it with one `InvalidPath` per path before building a request.
 private[dynamodb] object InvalidPaths {
 
-  def apply(query: DynamoDBQuery[_, _]): Option[DynamoDBError.QueryBuilderError.InvalidPath] =
+  def apply(query: DynamoDBQuery[_, _]): List[DynamoDBError.QueryBuilderError.Problem] =
     errors(query) match {
-      case Nil    => None
-      case errors => Some(DynamoDBError.QueryBuilderError.InvalidPath(errors.distinct.mkString("; ")))
+      case Nil    => Nil
+      case errors => errors.distinct.map(new DynamoDBError.QueryBuilderError.InvalidPath(_))
     }
 
   private def errors(query: DynamoDBQuery[_, _]): List[String] =

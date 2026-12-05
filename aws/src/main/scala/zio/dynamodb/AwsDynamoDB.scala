@@ -832,7 +832,7 @@ private[dynamodb] object AwsCodecs {
 
   def fromTransactionCanceledException(
     e: TransactionCanceledException
-  ): DynamoDBError.TransactionError.TransactionCancelled = {
+  ): DynamoDBError.TransactionCancelled = {
     val reasons = Chunk.fromIterable(e.cancellationReasons.asScala.map { r =>
       DynamoDBError.CancellationReason(
         // AWS sends the literal "None" for an action that didn't fail; some SDKs surface it as null.
@@ -843,7 +843,7 @@ private[dynamodb] object AwsCodecs {
         item = if (r.hasItem && !r.item.isEmpty) Some(fromAwsItem(r.item)) else None
       )
     })
-    withCause(DynamoDBError.TransactionError.TransactionCancelled(reasons), e)
+    withCause(DynamoDBError.TransactionCancelled(reasons), e)
   }
 }
 

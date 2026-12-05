@@ -16,7 +16,9 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
+import scala.util.control.NonFatal
 import zio.blocks.schema.Schema
+import zio.dynamodb.DynamoDBError.QueryBuilderError.UnencodableValue
 import zio.dynamodb.{ DynamoDBError, FromAttributeValue, Item, ProjectionExpression }
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 
@@ -81,9 +83,22 @@ final class Table[From] private (val name: String, mkCodec: () => DynamoDBCodec[
    */
   def encode(a: From): Item = entry.codec.toItem(a)
 
-  // For `put`, which is a query and so has to fail in the effect.
+  // For `put`, which is a query and so has to fail in the effect, including when the encoder throws.
   private[ddbexpr] def encodeEither(a: From): Either[DynamoDBError, Item] =
-    FromAttributeValue.attrMapFromAttributeValue.fromAttributeValue(entry.codec.encoder(a))
+    try
+      FromAttributeValue.attrMapFromAttributeValue.fromAttributeValue(entry.codec.encoder(a)) match {
+        case right @ Right(_) => right
+        case Left(e)          =>
+          Left(
+            DynamoDBError.QueryBuilderError(
+              new UnencodableValue(s"the table's codec doesn't encode an item: ${e.message}")
+            )
+          )
+      }
+    catch {
+      case NonFatal(e) =>
+        Left(DynamoDBError.QueryBuilderError(new UnencodableValue(s"the item can't be stored: ${e.getMessage}")))
+    }
 
   override def toString: String = s"Table($name)"
 }

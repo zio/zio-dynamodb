@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import software.amazon.awssdk.services.dynamodb.model.{
   ScanRequest,
   ScanResponse,
@@ -24,7 +25,6 @@ import software.amazon.awssdk.services.dynamodb.model.{
   TransactWriteItemsRequest,
   TransactWriteItemsResponse
 }
-import zio.dynamodb.DynamoDBError.ScanError
 import zio.test._
 import zio.test.Assertion.{ anything, equalTo, hasField, isSubtype }
 
@@ -81,7 +81,7 @@ object ScanSegmentSpec extends ZIOSpecDefault {
       val base = DynamoDBQuery.getItem(table, PrimaryKey("id" -> "x"))
       assert(base.segment(1, 4))(
         isSubtype[DynamoDBQuery.Fail](
-          hasField("error", _.error(), isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
         )
       )
     },
@@ -140,19 +140,19 @@ object ScanSegmentSpec extends ZIOSpecDefault {
   // ---------------------------------------------------------------------------
 
   private val validationSuite = suite("interpreter validates segment parameters")(
-    test("totalSegments=0 fails with ScanValidationError") {
+    test("totalSegments=0 fails with InvalidScanSegment") {
       val result = run(DynamoDBQuery.scan(table, limit = 50).segment(0, 0))
-      assert(result.failed.get)(isSubtype[ScanError.ScanValidationError](anything)) &&
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.InvalidScanSegment](anything)) &&
       assertTrue(result.failed.get.getMessage.contains("totalSegments"))
     },
-    test("segment >= totalSegments fails with ScanValidationError") {
+    test("segment >= totalSegments fails with InvalidScanSegment") {
       val result = run(DynamoDBQuery.scan(table, limit = 50).segment(4, 4))
-      assert(result.failed.get)(isSubtype[ScanError.ScanValidationError](anything)) &&
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.InvalidScanSegment](anything)) &&
       assertTrue(result.failed.get.getMessage.contains("segment=4"))
     },
-    test("negative segment fails with ScanValidationError") {
+    test("negative segment fails with InvalidScanSegment") {
       val result = run(DynamoDBQuery.scan(table, limit = 50).segment(-1, 4))
-      assert(result.failed.get)(isSubtype[ScanError.ScanValidationError](anything))
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.InvalidScanSegment](anything))
     },
     test("segment=0, totalSegments=1 (default) succeeds") {
       val result = run(DynamoDBQuery.scan(table, limit = 50))

@@ -16,9 +16,11 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
+import scala.util.control.NonFatal
 import zio.blocks.schema.{ DynamicOptic, Optic }
 import zio.dynamodb.blocks.schema.DynamoDBCodec
 import zio.dynamodb.{ AttributeValue, KeyConditionExpr, PartitionKey, ProjectionExpression, SortKey }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ Problem, UnencodableValue }
 
 /**
  * Interprets a [[DdbKeyExpr]][S] into a [[KeyConditionExpr]][S].
@@ -34,45 +36,81 @@ private[dynamodb] object DdbKeyExprInterpreter {
 
   // -- PrimaryKey -------------------------------------------------------------
 
+  // Each key shape is its own small method, so the JIT can inline the one a call site uses and remove the
+  // intermediate allocations.
   def toPrimaryKeyExpr[S](
     expr: DdbKeyExpr.PrimaryKey[S],
     ctx: ExprCtx
-  ): Either[String, KeyConditionExpr.PrimaryKeyExpr[S]] =
+  ): Either[Problem, KeyConditionExpr.PrimaryKeyExpr[S]] =
     expr match {
-      case DdbKeyExpr.PartitionKeyEquals(optic, value) =>
-        keyField(optic, ctx).map { pk =>
-          KeyConditionExpr.PartitionKeyEquals[S](PartitionKey[S, Any](keyName(pk)), pk.codec.encoder(value))
+      case DdbKeyExpr.PartitionKeyEquals(optic, value) => partitionKeyEquals(optic, value, ctx)
+      case DdbKeyExpr.Composite(pkExpr, skEq)          => composite(pkExpr, skEq, ctx)
+    }
+
+  private def partitionKeyEquals[S](
+    optic: Optic[S, _],
+    value: Any,
+    ctx: ExprCtx
+  ): Either[Problem, KeyConditionExpr.PartitionKeyEquals[S]] =
+    keyField(optic, ctx) match {
+      case Right(pk) =>
+        encode(pk, value) match {
+          case av: AttributeValue =>
+            Right(KeyConditionExpr.PartitionKeyEquals[S](PartitionKey[S, Any](keyName(pk)), av))
+          case problem            => Left(problem.asInstanceOf[Problem])
         }
-      case DdbKeyExpr.Composite(pkExpr, skEq)          =>
-        for {
-          pk <- keyField(pkExpr.optic, ctx)
-          sk <- keyField(skEq.optic, ctx)
-        } yield {
-          val pkNode =
-            KeyConditionExpr.PartitionKeyEquals[S](PartitionKey[S, Any](keyName(pk)), pk.codec.encoder(pkExpr.value))
-          val skNode = KeyConditionExpr.SortKeyEquals[S](SortKey[S, Any](keyName(sk)), sk.codec.encoder(skEq.value))
-          KeyConditionExpr.CompositePrimaryKeyExpr[S](pkNode, skNode)
+      case left      => left.asInstanceOf[Either[Problem, Nothing]]
+    }
+
+  private def composite[S](
+    pkExpr: DdbKeyExpr.PartitionKeyEquals[S, _],
+    skEq: DdbKeyExpr.SortKeyEquals[S, _],
+    ctx: ExprCtx
+  ): Either[Problem, KeyConditionExpr.PrimaryKeyExpr[S]] =
+    partitionKeyEquals(pkExpr.optic, pkExpr.value, ctx) match {
+      case Right(pkNode) =>
+        keyField(skEq.optic, ctx) match {
+          case Right(sk) =>
+            encode(sk, skEq.value) match {
+              case av: AttributeValue =>
+                Right(
+                  KeyConditionExpr
+                    .CompositePrimaryKeyExpr[S](
+                      pkNode,
+                      KeyConditionExpr.SortKeyEquals[S](SortKey[S, Any](keyName(sk)), av)
+                    )
+                )
+              case problem            => Left(problem.asInstanceOf[Problem])
+            }
+          case left      => left.asInstanceOf[Either[Problem, Nothing]]
         }
+      case left          => left.asInstanceOf[Either[Problem, Nothing]]
     }
 
   // -- Full DdbKeyExpr (adds KeyRange) --------------------------------------
 
-  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], ctx: ExprCtx): Either[String, KeyConditionExpr[S]] =
+  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], ctx: ExprCtx): Either[Problem, KeyConditionExpr[S]] =
     expr match {
-      case pk: DdbKeyExpr.PrimaryKey[S]         =>
-        toPrimaryKeyExpr(pk, ctx)
-      case DdbKeyExpr.KeyRange(pkExpr, skRange) =>
-        for {
-          pk     <- keyField(pkExpr.optic, ctx)
-          skNode <- toSortKeyRange[S](skRange, ctx)
-        } yield KeyConditionExpr.KeyRangeExpr[S](
-          KeyConditionExpr.PartitionKeyEquals[S](PartitionKey[S, Any](keyName(pk)), pk.codec.encoder(pkExpr.value)),
-          skNode
-        )
+      case pk: DdbKeyExpr.PrimaryKey[S]         => toPrimaryKeyExpr(pk, ctx)
+      case DdbKeyExpr.KeyRange(pkExpr, skRange) => keyRange(pkExpr, skRange, ctx)
+    }
+
+  private def keyRange[S](
+    pkExpr: DdbKeyExpr.PartitionKeyEquals[S, _],
+    skRange: DdbKeyExpr.SortKeyRange[S],
+    ctx: ExprCtx
+  ): Either[Problem, KeyConditionExpr[S]] =
+    partitionKeyEquals(pkExpr.optic, pkExpr.value, ctx) match {
+      case Right(pkNode) =>
+        toSortKeyRange[S](skRange, ctx) match {
+          case Right(skNode) => Right(KeyConditionExpr.KeyRangeExpr[S](pkNode, skNode))
+          case left          => left.asInstanceOf[Either[Problem, Nothing]]
+        }
+      case left          => left.asInstanceOf[Either[Problem, Nothing]]
     }
 
   // For callers without a `Table` (tests); allocates a one-off `ExprCtx`, unlike the `Table` path.
-  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], codec: DynamoDBCodec[S]): Either[String, KeyConditionExpr[S]] =
+  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], codec: DynamoDBCodec[S]): Either[Problem, KeyConditionExpr[S]] =
     toKeyConditionExpr(expr, new ExprCtx(codec))
 
   // -- Helpers -------------------------------------------------------------
@@ -81,7 +119,13 @@ private[dynamodb] object DdbKeyExprInterpreter {
   // with. A valid key optic is a single top-level field, so the common case returns the table codec's
   // prebuilt `CodecAtSegment` as is - no allocation. Anything else resolves the full path and is rejected unless it
   // came out as a single top-level attribute.
-  private def keyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[String, DynamoDBCodec.CodecAtSegment] = {
+  private def keyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[Problem, DynamoDBCodec.CodecAtSegment] =
+    DdbExprInterpreter.path(keyFieldOrMessage(optic, ctx))
+
+  private def keyFieldOrMessage[S, A](
+    optic: Optic[S, A],
+    ctx: ExprCtx
+  ): Either[String, DynamoDBCodec.CodecAtSegment] = {
     val nodes = optic.toDynamic.nodes
     if (nodes.length == 1)
       nodes.head match {
@@ -116,7 +160,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
     }
 
   // A range needs the stored key to sort as its values do.
-  private def orderedKeyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[String, DynamoDBCodec.CodecAtSegment] =
+  private def orderedKeyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[Problem, DynamoDBCodec.CodecAtSegment] =
     keyField(optic, ctx) match {
       case Right(sk) if sk.codec.storesNumberAsBinary =>
         val path = ProjectionExpression.MapElement(ProjectionExpression.Root, keyName(sk))
@@ -127,32 +171,57 @@ private[dynamodb] object DdbKeyExprInterpreter {
   private def toSortKeyRange[S](
     sortKey: DdbKeyExpr.SortKeyRange[S],
     ctx: ExprCtx
-  ): Either[String, KeyConditionExpr.SortKeyRange[S, _]] =
+  ): Either[Problem, KeyConditionExpr.SortKeyRange[S, _]] =
     sortKey match {
       case DdbKeyExpr.SortKeyRange.Gt(optic, value)          =>
-        orderedKeyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange.GreaterThan(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
-        )
+        range[S](orderedKeyField(optic, ctx), value)((sk, v) => KeyConditionExpr.SortKeyRange.GreaterThan(sk, v))
       case DdbKeyExpr.SortKeyRange.Gte(optic, value)         =>
-        orderedKeyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange.GreaterThanOrEqual(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
-        )
+        range[S](orderedKeyField(optic, ctx), value)((sk, v) => KeyConditionExpr.SortKeyRange.GreaterThanOrEqual(sk, v))
       case DdbKeyExpr.SortKeyRange.Lt(optic, value)          =>
-        orderedKeyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange.LessThan(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
-        )
+        range[S](orderedKeyField(optic, ctx), value)((sk, v) => KeyConditionExpr.SortKeyRange.LessThan(sk, v))
       case DdbKeyExpr.SortKeyRange.Lte(optic, value)         =>
-        orderedKeyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange.LessThanOrEqual(SortKey[S, Any](keyName(sk)), sk.codec.encoder(value))
-        )
+        range[S](orderedKeyField(optic, ctx), value)((sk, v) => KeyConditionExpr.SortKeyRange.LessThanOrEqual(sk, v))
       case DdbKeyExpr.SortKeyRange.Between(optic, lo, hi)    =>
-        orderedKeyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange
-            .Between(SortKey[S, Any](keyName(sk)), sk.codec.encoder(lo), sk.codec.encoder(hi))
-        )
+        orderedKeyField(optic, ctx) match {
+          case Right(sk) =>
+            encode(sk, lo) match {
+              case loValue: AttributeValue =>
+                encode(sk, hi) match {
+                  case hiValue: AttributeValue =>
+                    Right(KeyConditionExpr.SortKeyRange.Between(SortKey[S, Any](keyName(sk)), loValue, hiValue))
+                  case problem                 => Left(problem.asInstanceOf[Problem])
+                }
+              case problem                 => Left(problem.asInstanceOf[Problem])
+            }
+          case left      => left.asInstanceOf[Either[Problem, Nothing]]
+        }
       case DdbKeyExpr.SortKeyRange.BeginsWith(optic, prefix) =>
-        keyField(optic, ctx).map(sk =>
-          KeyConditionExpr.SortKeyRange.BeginsWith(SortKey[S, Any](keyName(sk)), AttributeValue.String(prefix))
-        )
+        keyField(optic, ctx) match {
+          case Right(sk) =>
+            Right(KeyConditionExpr.SortKeyRange.BeginsWith(SortKey[S, Any](keyName(sk)), AttributeValue.String(prefix)))
+          case left      => left.asInstanceOf[Either[Problem, Nothing]]
+        }
     }
+
+  private def range[S](field: Either[Problem, DynamoDBCodec.CodecAtSegment], value: Any)(
+    node: (SortKey[S, Any], AttributeValue) => KeyConditionExpr.SortKeyRange[S, _]
+  ): Either[Problem, KeyConditionExpr.SortKeyRange[S, _]] =
+    field match {
+      case Right(sk) =>
+        encode(sk, value) match {
+          case av: AttributeValue => Right(node(SortKey[S, Any](keyName(sk)), av))
+          case problem            => Left(problem.asInstanceOf[Problem])
+        }
+      case left      => left.asInstanceOf[Either[Problem, Nothing]]
+    }
+
+  // The encoded value, or an UnencodableValue when the encoder throws (an encoder has no other way to fail).
+  // Untyped, so a value that encodes allocates nothing extra; the catch only hands off, keeping this method small.
+  private def encode(key: DynamoDBCodec.CodecAtSegment, value: Any): AnyRef =
+    try key.codec.encoder(value)
+    catch { case e: Throwable => unencodable(key, e) }
+
+  private def unencodable(key: DynamoDBCodec.CodecAtSegment, e: Throwable): Problem =
+    if (NonFatal(e)) new UnencodableValue(s"the value for key '${keyName(key)}' can't be stored: ${e.getMessage}")
+    else throw e
 }

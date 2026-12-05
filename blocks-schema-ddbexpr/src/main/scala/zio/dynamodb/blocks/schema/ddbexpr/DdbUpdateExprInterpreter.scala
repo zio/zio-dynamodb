@@ -23,6 +23,7 @@ import zio.dynamodb.{ AttributeValue, ProjectionExpression, UpdateExpression }
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.Action.{ AddAction, DeleteAction, RemoveAction, SetAction }
 import zio.dynamodb.UpdateExpression.SetOperand
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, UnsupportedOperation }
 
 /**
  * Interprets a [[DdbUpdateExpr]][From] into `core`'s [[UpdateExpression.Action]][From] — the
@@ -47,7 +48,7 @@ private[dynamodb] object DdbUpdateExprInterpreter {
 
   private def interp[From](expr: DdbUpdateExpr[From], ctx: ExprCtx): Action[From] =
     flatten(expr).map(leaf(_, ctx)) match {
-      case Nil           => Action.Failure("empty update expression")
+      case Nil           => Action.Failure(new UnsupportedOperation("empty update expression"))
       case single :: Nil => single
       case many          => many.reduceLeft[Action[From]]((acc, r) => acc + r)
     }
@@ -59,20 +60,25 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     }
 
   private def leaf[From](e: DdbUpdateExpr[From], ctx: ExprCtx): UpdateExpression.RenderableAction[From] = {
-    // The attribute path and the codec that writes that position, from one lookup on the table's codec.
+    // The attribute path and the codec that writes that position, from one lookup on the table's codec. `f`
+    // encodes the action's values, and an encoder can only throw, so a failure becomes an UnencodableValue.
     def at[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic) match {
-        case Right(r)  => f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
-        case Left(msg) => Action.Failure[From](msg)
+        case Right(r)  =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+        case Left(msg) => Action.Failure[From](new InvalidPath(msg))
       }
     def items[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic).flatMap(r => ctx.elementCodec(r).map(c => (r, c))) match {
-        case Right((r, elem)) => f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
-        case Left(msg)        => Action.Failure[From](msg)
+        case Right((r, elem)) =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+        case Left(msg)        => Action.Failure[From](new InvalidPath(msg))
       }
     // DynamoDB's `+` / `-` and numeric ADD need a Number, but the field's codec decides what it writes (a 2.x
     // compatibility mode or a hand-written codec may not write one), so fail before the request is sent.
@@ -84,7 +90,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case n: AttributeValue.Number => f(p, n)
           case other                    =>
             Action.Failure(
-              s"'$p' is not stored as a Number (its codec writes ${other.showType}), so it can't be $operation"
+              new UnsupportedOperation(
+                s"'$p' is not stored as a Number (its codec writes ${other.showType}), so it can't be $operation"
+              )
             )
         }
       }
@@ -99,7 +107,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
           case other                                                                                         =>
             Action.Failure(
-              s"'$p' is not stored as a set (its codec writes ${other.showType}), so elements can't be $operation"
+              new UnsupportedOperation(
+                s"'$p' is not stored as a set (its codec writes ${other.showType}), so elements can't be $operation"
+              )
             )
         }
       }
@@ -114,8 +124,8 @@ private[dynamodb] object DdbUpdateExprInterpreter {
               p.path.asInstanceOf[ProjectionExpression[From, Any]],
               SetOperand.PathOperand(op.path.asInstanceOf[ProjectionExpression[From, Any]])
             )
-          case (Left(msg), _)        => Action.Failure(msg)
-          case (_, Left(msg))        => Action.Failure(msg)
+          case (Left(msg), _)        => Action.Failure(new InvalidPath(msg))
+          case (_, Left(msg))        => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic)((p, c) => SetAction(p, SetOperand.IfNotExists(p, c.encoder(v))))
@@ -126,7 +136,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         // for its elements answers that without allocating, as list codecs prebuild the result.
         at(optic)((p, c) =>
           if (c.codecAt(DynamicOptic.Node.Elements).isRight) RemoveAction(ProjectionExpression.ListElement(p, index))
-          else Action.Failure(s"'$p' is not stored as a list, so it has no element $index to remove")
+          else
+            Action.Failure(
+              new UnsupportedOperation(s"'$p' is not stored as a list, so it has no element $index to remove")
+            )
         )
       case DdbUpdateExpr.Increment(optic, delta)  =>
         numeric(optic, delta, "incremented")((p, n) =>
@@ -147,7 +160,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case DdbUpdateExpr.PrependList(optic, xs)   =>
         items(optic)((p, c) => SetAction(p, SetOperand.ListPrepend(p, AttributeValue.List(xs.map(c.encoder).toList))))
       case _: DdbUpdateExpr.Combine[From]         =>
-        Action.Failure("internal: unflattened Combine") // unreachable — flatten strips Combine nodes
+        Action.Failure(
+          new UnsupportedOperation("internal: unflattened Combine")
+        ) // unreachable — flatten strips Combine nodes
     }
   }
 }

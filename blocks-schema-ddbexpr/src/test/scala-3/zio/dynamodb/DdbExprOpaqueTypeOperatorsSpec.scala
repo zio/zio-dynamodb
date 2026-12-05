@@ -75,7 +75,9 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
 
   private val codec = summon[Schema[Stock]].deriving(DynamoDBCodecDeriver).derive
 
-  private def condition(expr: DdbExpr[Stock, Boolean]): Either[String, ConditionExpression[Stock]] =
+  private def condition(
+    expr: DdbExpr[Stock, Boolean]
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Stock]] =
     DdbExprInterpreter.toConditionExpression(expr, codec)
 
   private def action(u: DdbUpdateExpr[Stock]): Action[Stock] = DdbUpdateExprInterpreter.toAction(u, codec)
@@ -220,14 +222,14 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
     ),
     suite("ordering under 2.x byte compatibility")(
       test("ordering on an opaque type over Byte stored as Binary fails; equality doesn't") {
-        val legacy                                                              = summon[Schema[Ranked]]
+        val legacy                                                                                               = summon[Schema[Ranked]]
           .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
           .derive
-        def interpret(e: DdbExpr[Ranked, Boolean])                              = DdbExprInterpreter.toConditionExpression(e, legacy)
-        val unorderable: Assertion[Either[String, ConditionExpression[Ranked]]] =
+        def interpret(e: DdbExpr[Ranked, Boolean])                                                               = DdbExprInterpreter.toConditionExpression(e, legacy)
+        val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Ranked]]] =
           isRight(
             isSubtype[ConditionExpression.Failure[_]](
-              hasField("message", _.message, containsString("'rank' stores a number as Binary"))
+              hasField("message", _.problem.message, containsString("'rank' stores a number as Binary"))
             )
           )
         // Field-to-field forms and between: ZIO Blocks' literal comparisons on an opaque type still need a given here.
@@ -237,14 +239,14 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
         assert(interpret(Ranked.rank === Ranked.rank))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
       },
       test("ordering on a Maybe[Byte] stored as Binary fails; equality doesn't") {
-        val legacy                                                              = summon[Schema[Scored]]
+        val legacy                                                                                               = summon[Schema[Scored]]
           .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
           .derive
-        def interpret(e: DdbExpr[Scored, Boolean])                              = DdbExprInterpreter.toConditionExpression(e, legacy)
-        val unorderable: Assertion[Either[String, ConditionExpression[Scored]]] =
+        def interpret(e: DdbExpr[Scored, Boolean])                                                               = DdbExprInterpreter.toConditionExpression(e, legacy)
+        val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Scored]]] =
           isRight(
             isSubtype[ConditionExpression.Failure[_]](
-              hasField("message", _.message, containsString("'score' stores a number as Binary"))
+              hasField("message", _.problem.message, containsString("'score' stores a number as Binary"))
             )
           )
         assert(interpret(Scored.score > Maybe.present(0.toByte)))(unorderable) &&

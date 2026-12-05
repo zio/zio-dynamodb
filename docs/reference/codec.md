@@ -130,6 +130,10 @@ needs a codec derived by `DynamoDBCodecDeriver` at the top level: with a hand-wr
 top-level codec, `put` and unfiltered scans work, but anything with a path - key conditions
 included - fails in the effect.
 
+An encoder returns a plain `AttributeValue`, so a hand-written one can only fail by throwing; the High-Level API
+catches that and fails the query in the effect with an `UnencodableValue` problem. The built-in `Float` and `Double`
+codecs do the same for `NaN` and infinite values, which DynamoDB numbers can't hold.
+
 A hand-written codec can pattern-match and build `AttributeValue`'s cases directly - see
 `examples/highlevelapi/HandWrittenCodecs.scala`, which reads a field the app used to store
 as a `Number` and now stores as a `String`.

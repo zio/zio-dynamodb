@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr, DdbUpdateExpr, DdbUpdateExprInterpreter }
@@ -211,27 +212,30 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
         // Stage 2 — interpret: DdbExprApi.update resolves the path via the table's ExprCtx,
         // converting the resolution failure into a core Action.Failure.
         // Stage 3 — execute: running the query surfaces that Action.Failure as a thrown
-        // DecodingError, exactly like an unrepresentable ConditionExpression path does.
+        // QueryBuilderError with an InvalidPath problem, exactly like an unrepresentable ConditionExpression path does.
         val q      = DdbExprApi.update(registries)(Registry.id.partitionKey === "r1")(action)
         val thrown = scala.util.Try(run(q)).failed.toOption
         assert(thrown)(
           isSome(
-            isSubtype[DynamoDBError.ItemError.DecodingError](
-              hasField("message", _.getMessage, containsString("only String keys are supported in DDB"))
+            hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](
+              hasField("message", _.message, containsString("only String keys are supported in DDB"))
             )
           )
         )
       }
     ),
     suite("Action.Failure")(
-      test("Action.Failure raises DecodingError on updateItem run") {
-        val action = UpdateExpression.Action.Failure[Record]("bad action")
+      test("Action.Failure raises QueryBuilderError on updateItem run") {
+        val action =
+          UpdateExpression.Action.Failure[Record](new DynamoDBError.QueryBuilderError.InvalidPath("bad action"))
         val q      = DynamoDBQuery.updateItem("records", PrimaryKey("id" -> "r1"))(action)
         val thrown = scala.util.Try(run(q)).failed.toOption
-        assert(thrown)(isSome(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+        assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
       },
       test("Action.Failure message is preserved in the thrown error") {
-        val action = UpdateExpression.Action.Failure[Record]("specific action failure")
+        val action = UpdateExpression.Action.Failure[Record](
+          new DynamoDBError.QueryBuilderError.InvalidPath("specific action failure")
+        )
         val q      = DynamoDBQuery.updateItem("records", PrimaryKey("id" -> "r1"))(action)
         val thrown = scala.util.Try(run(q)).failed.toOption
         assert(thrown)(isSome(hasMessage(containsString("specific action failure"))))

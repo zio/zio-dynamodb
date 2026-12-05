@@ -26,13 +26,10 @@ import scala.util.control.NoStackTrace
  * exceptions) but mixes in `NoStackTrace`, since these are expected, structured failures
  * rather than exceptional JVM conditions — a stack trace would be noise, not signal.
  *
- * Sealed subtrees: [[DynamoDBError.ItemError]] (decoding and failed-condition errors),
- * [[DynamoDBError.ScanError]] (scan/query validation),
- * [[DynamoDBError.TransactionError]] (`transactWriteItems`/`transactGetItems` failures,
- * including [[DynamoDBError.TransactionError.TransactionCancelled]]'s per-item
- * [[DynamoDBError.CancellationReason]]s), and [[DynamoDBError.QueryBuilderError]] (a builder
- * modifier applied to a `DynamoDBQuery` variant that doesn't support it, e.g. `.where` on a
- * scan). Batch operations deliberately don't raise `DynamoDBError` for partial failure — see
+ * Cases: [[DynamoDBError.QueryBuilderError]] (the query was built wrongly; raised before the
+ * request is sent), [[DynamoDBError.ItemError]] (a failed condition, or an item that doesn't
+ * decode) and [[DynamoDBError.TransactionCancelled]] (DynamoDB cancelled a transaction). Batch
+ * operations deliberately don't raise `DynamoDBError` for partial failure — see
  * `Batch.GetResult`/`Batch.WriteResult`'s errors-as-values design instead.
  */
 sealed trait DynamoDBError extends RuntimeException with NoStackTrace with Product with Serializable {
@@ -41,56 +38,88 @@ sealed trait DynamoDBError extends RuntimeException with NoStackTrace with Produ
 }
 
 /**
- * The four [[DynamoDBError]] subtrees ([[DynamoDBError.ItemError]],
- * [[DynamoDBError.ScanError]], [[DynamoDBError.TransactionError]],
- * [[DynamoDBError.QueryBuilderError]]) and their cases.
+ * The [[DynamoDBError]] cases and the types they hold.
  */
 object DynamoDBError {
 
   sealed trait ItemError extends DynamoDBError
 
-  sealed trait ScanError extends DynamoDBError
-
-  object ScanError {
-
-    /** An invalid `.segment(index, total)`: `total` below 1, or `index` outside `[0, total)`. */
-    final case class ScanValidationError(message: String) extends ScanError
-  }
-
   /**
-   * Raised for an incorrectly built query: a modifier applied to an operation it doesn't affect
-   * (e.g. `.where` on a `scan`, `.consistency` on a `putItem`), a `query` with no `.whereKey`, a
-   * query that can't go in a batch, or an invalid `$` path or key name. The query still builds;
-   * the error is raised when it's run, before any request is sent.
+   * The query was built wrongly. The query still builds; this is raised when it's run, before that
+   * operation's request is sent, and holds every problem found in the operation (each item, for a
+   * batch or a transaction). The two sides of a `zipPar` are checked separately. New problem kinds
+   * may be added, so match on the ones you handle and keep a fallback.
    */
-  sealed trait QueryBuilderError extends DynamoDBError
+  final case class QueryBuilderError(problems: ::[QueryBuilderError.Problem]) extends DynamoDBError {
+    def message: String = problems.iterator.map(_.message).mkString("; ")
+
+    def ++(that: QueryBuilderError): QueryBuilderError =
+      QueryBuilderError(::(problems.head, problems.tail ::: that.problems))
+  }
 
   object QueryBuilderError {
-    final case class UnsupportedModifier(message: String) extends QueryBuilderError
-    final case class MissingKeyCondition(message: String) extends QueryBuilderError
-    final case class UnbatchableQuery(message: String)    extends QueryBuilderError
-    final case class InvalidPath(message: String)         extends QueryBuilderError
+
+    private[dynamodb] def apply(problem: Problem): QueryBuilderError = QueryBuilderError(::(problem, Nil))
+
+    private[dynamodb] def fromList(problems: List[Problem]): Option[QueryBuilderError] =
+      problems match {
+        case head :: tail => Some(QueryBuilderError(::(head, tail)))
+        case Nil          => None
+      }
+
+    /**
+     * One thing wrong with a query. Not a case class, so fields can be added to a kind later
+     * without breaking code that matches on it: match on the type (`case p: InvalidPath`).
+     */
+    sealed abstract class Problem(val message: String) extends Serializable {
+      override def equals(that: Any): Boolean =
+        that match {
+          case p: Problem => (p.getClass eq getClass) && p.message == message
+          case _          => false
+        }
+      override def hashCode: Int              = getClass.hashCode * 31 + message.hashCode
+      override def toString: String           = s"${getClass.getSimpleName}($message)"
+    }
+
+    /** A modifier set on an operation it has no effect on, e.g. `.where` on a `scan`. */
+    final class UnsupportedModifier private[dynamodb] (message: String) extends Problem(message)
+
+    /** A `query` with no `.whereKey`. */
+    final class MissingKeyCondition private[dynamodb] (message: String) extends Problem(message)
+
+    final class UnbatchableQuery private[dynamodb] (message: String) extends Problem(message)
+
+    /** An attribute path or key name that is invalid, or doesn't exist in the table's codec. */
+    final class InvalidPath private[dynamodb] (message: String) extends Problem(message)
+
+    /** An operation that doesn't suit how the field is stored, e.g. `increment` on a field not stored as a number. */
+    final class UnsupportedOperation private[dynamodb] (message: String) extends Problem(message)
+
+    /** A value that can't be stored, e.g. a `NaN` number. */
+    final class UnencodableValue private[dynamodb] (message: String) extends Problem(message)
+
+    /** An invalid `.segment(index, total)`: `total` below 1, or `index` outside `[0, total)`. */
+    final class InvalidScanSegment private[dynamodb] (message: String) extends Problem(message)
+
+    /** A transaction that can't be sent: not 1 to 100 items, an item it can't hold, or a `conditionCheck` run on its own. */
+    final class InvalidTransaction private[dynamodb] (message: String) extends Problem(message)
   }
 
-  sealed trait TransactionError extends DynamoDBError
-
-  object TransactionError {
-
-    /**
-     * A transaction rejected before it is sent: not 1 to 100 items, an item type it can't hold, a
-     * write asking for `.returning`, or a `conditionCheck` run on its own.
-     */
-    final case class TransactionValidationError(message: String) extends TransactionError
-
-    /**
-     * When raised by the library, the inherited `getCause` is the AWS SDK
-     * `TransactionCanceledException` it was translated from.
-     */
-    final case class TransactionCancelled(
-      reasons: Chunk[CancellationReason]
-    ) extends TransactionError {
-      def message: String = reasons.map(_.describe).mkString("; ")
+  // Combines the errors of independent parts of one operation (batch or transaction items): every
+  // `QueryBuilderError`'s problems are kept; any other error is raised as it is.
+  private[dynamodb] def combine(first: DynamoDBError, second: DynamoDBError): DynamoDBError =
+    (first, second) match {
+      case (a: QueryBuilderError, b: QueryBuilderError) => a ++ b
+      case (_: QueryBuilderError, other)                => other
+      case (other, _)                                   => other
     }
+
+  /**
+   * DynamoDB cancelled a transaction. When raised by the library, the inherited `getCause` is the
+   * AWS SDK `TransactionCanceledException` it was translated from.
+   */
+  final case class TransactionCancelled(reasons: Chunk[CancellationReason]) extends DynamoDBError {
+    def message: String = reasons.map(_.describe).mkString("; ")
   }
 
   /**

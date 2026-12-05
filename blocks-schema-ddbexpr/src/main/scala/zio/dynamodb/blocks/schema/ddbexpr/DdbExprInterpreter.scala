@@ -16,10 +16,13 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Reflect, Schema }
+import scala.util.control.NonFatal
+import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Optic, Reflect, Schema }
 import zio.blocks.schema.binding.Binding
+import zio.dynamodb.blocks.CodecNavigator
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, Problem, UnencodableValue, UnsupportedOperation }
 
 /**
  * Interprets a [[DdbExpr]][S, Boolean] into a [[ConditionExpression]][S].
@@ -34,17 +37,17 @@ import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression 
  */
 private[dynamodb] object DdbExprInterpreter {
 
-  def toConditionExpression[S](expr: DdbExpr[S, Boolean], ctx: ExprCtx): Either[String, ConditionExpression[S]] =
+  def toConditionExpression[S](expr: DdbExpr[S, Boolean], ctx: ExprCtx): Either[Problem, ConditionExpression[S]] =
     interp[S](expr, ctx)
 
   // For callers without a `Table` (tests); allocates a one-off `ExprCtx`, unlike the `Table` path.
   def toConditionExpression[S](
     expr: DdbExpr[S, Boolean],
     codec: DynamoDBCodec[S]
-  ): Either[String, ConditionExpression[S]] =
+  ): Either[Problem, ConditionExpression[S]] =
     interp[S](expr, new ExprCtx(codec))
 
-  private def interp[S](expr: DdbExpr[S, Boolean], ctx: ExprCtx): Either[String, ConditionExpression[S]] =
+  private def interp[S](expr: DdbExpr[S, Boolean], ctx: ExprCtx): Either[Problem, ConditionExpression[S]] =
     expr match {
 
       case DdbExpr.Builtin(se) =>
@@ -60,47 +63,59 @@ private[dynamodb] object DdbExprInterpreter {
         interp(inner, ctx).map(ConditionExpression.Not(_))
 
       case DdbExpr.AttributeExists(optic) =>
-        ctx.at(optic).map(r => ConditionExpression.AttributeExists(r.path.asInstanceOf[ProjectionExpression[S, Any]]))
+        at(ctx, optic).map(r => ConditionExpression.AttributeExists(r.path.asInstanceOf[ProjectionExpression[S, Any]]))
 
       case DdbExpr.AttributeNotExists(optic) =>
-        ctx
-          .at(optic)
+        at(ctx, optic)
           .map(r => ConditionExpression.AttributeNotExists(r.path.asInstanceOf[ProjectionExpression[S, Any]]))
 
       case DdbExpr.Between(optic, lo, hi) =>
-        ctx.at(optic).map { r =>
+        at(ctx, optic).map { r =>
           if (r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
           else
-            ConditionExpression.Between(
-              ConditionExpression.Operand
-                .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-              r.codec.encoder(lo),
-              r.codec.encoder(hi)
-            )
+            encode(r.codec, r.path, lo) match {
+              case loValue: AttributeValue =>
+                encode(r.codec, r.path, hi) match {
+                  case hiValue: AttributeValue =>
+                    ConditionExpression.Between(
+                      ConditionExpression.Operand
+                        .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
+                      loValue,
+                      hiValue
+                    )
+                  case problem                 => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+                }
+              case problem                 => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+            }
         }
 
       case DdbExpr.In(optic, values) =>
-        ctx.at(optic).map { r =>
-          ConditionExpression.In(
-            ConditionExpression.Operand.ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-            values.map(v => r.codec.encoder(v)).toSet
-          )
+        at(ctx, optic).map { r =>
+          encodeAll(r, values) match {
+            case problem: Problem => ConditionExpression.Failure(problem)
+            case encoded          =>
+              ConditionExpression.In(
+                ConditionExpression.Operand
+                  .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
+                encoded.asInstanceOf[Set[AttributeValue]]
+              )
+          }
         }
 
       case DdbExpr.BeginsWith(optic, prefix) =>
-        ctx.at(optic).map { r =>
+        at(ctx, optic).map { r =>
           val p = r.path
           ConditionExpression.BeginsWith(p.asInstanceOf[ProjectionExpression[S, Any]], AttributeValue.String(prefix))
         }
 
       case DdbExpr.Contains(optic, value) =>
-        ctx.at(optic).map { r =>
+        at(ctx, optic).map { r =>
           val p = r.path
           ConditionExpression.Contains(p.asInstanceOf[ProjectionExpression[S, Any]], AttributeValue.String(value))
         }
 
       case DdbExpr.SizeCompare(optic, op, value) =>
-        ctx.at(optic).map { r =>
+        at(ctx, optic).map { r =>
           val p = r.path
           toRelational[S](
             ConditionExpression.Operand.Size(p.asInstanceOf[ProjectionExpression[S, Any]]),
@@ -110,7 +125,7 @@ private[dynamodb] object DdbExprInterpreter {
         }
 
       case DdbExpr.SizeBetween(optic, lo, hi) =>
-        ctx.at(optic).map { r =>
+        at(ctx, optic).map { r =>
           val p = r.path
           ConditionExpression.Between(
             ConditionExpression.Operand.Size(p.asInstanceOf[ProjectionExpression[S, Any]]),
@@ -121,12 +136,12 @@ private[dynamodb] object DdbExprInterpreter {
 
       case elem: DdbExpr.ContainsElement[S, _, b] =>
         for {
-          r     <- ctx.at(elem.optic)
-          codec <- ctx.elementCodec(r)
-        } yield ConditionExpression.Contains(
-          r.path.asInstanceOf[ProjectionExpression[S, Any]],
-          codec.encoder(elem.element)
-        )
+          r     <- at(ctx, elem.optic)
+          codec <- path(ctx.elementCodec(r))
+        } yield encode(codec, r.path, elem.element) match {
+          case av: AttributeValue => ConditionExpression.Contains(r.path.asInstanceOf[ProjectionExpression[S, Any]], av)
+          case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        }
     }
 
   private def toRelational[A](
@@ -153,18 +168,8 @@ private[dynamodb] object DdbExprInterpreter {
             op
           ) =>
         ctx.at(path) match {
-          case Left(msg) => ConditionExpression.Failure(msg)
-          case Right(r)  =>
-            val peOpd = ConditionExpression.Operand
-              .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]])
-            if (isOrdering(op) && r.codec.storesNumberAsBinary)
-              ConditionExpression.Failure(numberStoredAsBinary(r.path))
-            else
-              toRelational[A](
-                peOpd,
-                ConditionExpression.Operand.ValueOperand[A](encodeFromSchema(dynValue, schema, r.codec)),
-                op
-              )
+          case Left(msg) => ConditionExpression.Failure(new InvalidPath(msg))
+          case Right(r)  => literalComparison[A](r, dynValue, schema, op)
         }
 
       case DynamicSchemaExpr.Relational(DynamicSchemaExpr.Select(l), DynamicSchemaExpr.Select(r), op) =>
@@ -179,8 +184,8 @@ private[dynamodb] object DdbExprInterpreter {
             else if (isOrdering(op) && rr.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(rr.path))
             else toRelational[A](lOpd, rOpd, op)
-          case (Left(msg), _)         => ConditionExpression.Failure(msg)
-          case (_, Left(msg))         => ConditionExpression.Failure(msg)
+          case (Left(msg), _)         => ConditionExpression.Failure(new InvalidPath(msg))
+          case (_, Left(msg))         => ConditionExpression.Failure(new InvalidPath(msg))
         }
 
       case DynamicSchemaExpr.Logical(left, right, op) =>
@@ -195,14 +200,65 @@ private[dynamodb] object DdbExprInterpreter {
         ConditionExpression.Not(fromDynamicSchemaExpr[A](inner, ctx))
 
       case other =>
-        ConditionExpression.Failure(s"unexpected DynamicSchemaExpr: $other")
+        ConditionExpression.Failure(new UnsupportedOperation(s"unexpected DynamicSchemaExpr: $other"))
     }
 
   // DynamoDB orders a Binary as unsigned bytes: right for a byte sequence, wrong for a number stored as Binary (a Byte
   // under 2.x byte compatibility), where negative values would compare as large ones. Equality is unaffected.
-  private[ddbexpr] def numberStoredAsBinary(path: ProjectionExpression[_, _]): String =
-    s"'$path' stores a number as Binary, which DynamoDB orders as unsigned bytes, so this ordering comparison " +
-      "would give wrong results for negative values"
+  private[ddbexpr] def numberStoredAsBinary(path: ProjectionExpression[_, _]): Problem =
+    new UnsupportedOperation(
+      s"'$path' stores a number as Binary, which DynamoDB orders as unsigned bytes, so this ordering comparison " +
+        "would give wrong results for negative values"
+    )
+
+  private def literalComparison[A](
+    r: CodecNavigator.Resolved,
+    dynValue: DynamicValue,
+    schema: Schema[_],
+    op: DynamicSchemaExpr.RelationalOperator
+  ): ConditionExpression[A] =
+    if (isOrdering(op) && r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
+    else
+      encodeLiteral(dynValue, schema, r) match {
+        case av: AttributeValue =>
+          toRelational[A](
+            ConditionExpression.Operand
+              .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]]),
+            ConditionExpression.Operand.ValueOperand[A](av),
+            op
+          )
+        case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+      }
+
+  // The encoders below return the encoded value, or an UnencodableValue when the encoder throws (an encoder has no
+  // other way to fail). Untyped, so a value that encodes allocates nothing extra; each catch only hands off, which
+  // keeps these methods small enough for the JIT to inline and remove the intermediate allocations.
+  private def encode(codec: DynamoDBCodec[Any], path: ProjectionExpression[_, _], value: Any): AnyRef =
+    try codec.encoder(value)
+    catch { case e: Throwable => unencodable(path, e) }
+
+  private def encodeAll(r: CodecNavigator.Resolved, values: Iterable[Any]): AnyRef =
+    try values.map(v => r.codec.encoder(v)).toSet
+    catch { case e: Throwable => unencodable(r.path, e) }
+
+  private def encodeLiteral(dv: DynamicValue, schema: Schema[_], r: CodecNavigator.Resolved): AnyRef =
+    try encodeFromSchema(dv, schema, r.codec)
+    catch { case e: Throwable => unencodable(r.path, e) }
+
+  // Turns an encoder's exception into the problem the query fails with in F; a fatal error is rethrown.
+  private[ddbexpr] def unencodable(path: ProjectionExpression[_, _], e: Throwable): Problem =
+    if (NonFatal(e)) new UnencodableValue(s"a value for '$path' can't be stored: ${e.getMessage}")
+    else throw e
+
+  // A path the table's codec can't resolve.
+  private[ddbexpr] def path[A](resolved: Either[String, A]): Either[Problem, A] =
+    resolved match {
+      case Left(msg) => Left(new InvalidPath(msg))
+      case right     => right.asInstanceOf[Either[Problem, A]]
+    }
+
+  private def at(ctx: ExprCtx, optic: Optic[_, _]): Either[Problem, CodecNavigator.Resolved] =
+    path(ctx.at(optic))
 
   private def isOrdering(op: DynamicSchemaExpr.RelationalOperator): Boolean =
     op != DynamicSchemaExpr.RelationalOperator.Equal && op != DynamicSchemaExpr.RelationalOperator.NotEqual

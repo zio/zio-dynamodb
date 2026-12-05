@@ -73,11 +73,11 @@ final case class UpdateExpression[-A](action: Action[A]) extends Renderable { se
  */
 object UpdateExpression {
 
-  def collectFailures(action: Action[_]): List[String] =
+  def collectFailures(action: Action[_]): List[DynamoDBError.QueryBuilderError.Problem] =
     action match {
-      case Action.Failure(msg)   => List(msg)
-      case Action.Actions(chunk) => chunk.toList.flatMap(collectFailures)
-      case _                     => Nil
+      case Action.Failure(problem) => List(problem)
+      case Action.Actions(chunk)   => chunk.toList.flatMap(collectFailures)
+      case _                       => Nil
     }
 
   sealed trait Action[-From] { self =>
@@ -201,7 +201,8 @@ object UpdateExpression {
     private[dynamodb] final case class DeleteAction[A](path: ProjectionExpression[A, _], value: AttributeValue)
         extends RenderableAction[A]
 
-    private[dynamodb] final case class Failure[-From](message: String) extends RenderableAction[From] {
+    private[dynamodb] final case class Failure[-From](problem: DynamoDBError.QueryBuilderError.Problem)
+        extends RenderableAction[From] {
       override def miniRender: AliasMapRender[String] = AliasMapRender.succeed("")
     }
   }
