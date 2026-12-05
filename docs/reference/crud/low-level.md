@@ -230,7 +230,7 @@ def writeExample(implicit interp: Interpreter[zio.Task]) =
     .execute
 ```
 
-A failed transaction surfaces as `DynamoDBError.TransactionError.TransactionCancelled(reasons)`
+A failed transaction surfaces as `DynamoDBError.TransactionCancelled(reasons)`
 in the effect's error channel — a normal typed failure, carrying one `CancellationReason` per
 sub-operation (code, optional message, and the conflicting item if
 `ReturnValuesOnConditionCheckFailure=ALL_OLD` was sent for that action).

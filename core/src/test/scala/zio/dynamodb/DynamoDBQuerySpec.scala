@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.chunk.Chunk
 import zio.dynamodb.DynamoDBQuery.{ BatchWriteItem, DeleteItem, GetItem, PutItem, UpdateItem }
 import zio.test._
@@ -42,7 +43,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       hasField(
         "error",
         _.error(),
-        isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+        hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
           hasField("message", _.message, containsString(s"'.$modifier' has no effect on"))
         )
       )
@@ -50,7 +51,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
 
   private val unsupportedModifierSuite = suite("unsupported modifiers")(
     test("an existing Fail keeps its own error") {
-      val first: DynamoDBError = DynamoDBError.QueryBuilderError.UnsupportedModifier("first")
+      val first: DynamoDBError =
+        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedModifier("first"))
       assert(DynamoDBQuery.fail(first).capacity(total).withRetryPolicy(RetryPolicy.NoRetry))(
         isSubtype[DynamoDBQuery.Fail](hasField[DynamoDBQuery.Fail, DynamoDBError]("error", _.error(), equalTo(first)))
       )
@@ -95,7 +97,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
           hasField(
             "error",
             _.error(),
-            isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
               hasField("message", _.message, containsString("a token identifies a single transaction"))
             )
           )
@@ -108,7 +110,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("batchGetItem builds, then fails when run, for a get with a modifier it doesn't support") {
       val batch =
         DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))
-      assert(runFailure(batch))(isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+      assert(runFailure(batch))(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
     },
     test("batchGetItem fails with UnbatchableQuery when run, for a callback that doesn't return a getItem") {
       val batch =
@@ -116,7 +118,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
           DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).map(_.isDefined)
         )
       assert(runFailure(batch))(
-        isSubtype[DynamoDBError.QueryBuilderError.UnbatchableQuery](
+        hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
           hasField("message", _.message, containsString("must return a getItem"))
         )
       )
@@ -126,7 +128,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         modifier: String
       )(f: ItemWriteBuilder[Any, Unit, WriteOp.Put] => ItemWriteBuilder[Any, Unit, WriteOp.Put]) =
         assert(runFailure(DynamoDBQuery.batchWriteItem(List(item1))(i => f(DynamoDBQuery.putItem(table1, i)))))(
-          isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
             hasField(
               "message",
               _.message,
@@ -141,7 +143,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("an item's capacity or retry policy inside batchGetItem fails the batch when run") {
       def failsOn(modifier: String)(f: GetItem => GetItem) =
         assert(runFailure(DynamoDBQuery.batchGetItem(List("a"))(id => f(GetItem(table1, PrimaryKey("id" -> id))))))(
-          isSubtype[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
             hasField("message", _.message, containsString(s"'.$modifier' has no effect on an item inside batchGetItem"))
           )
         )
@@ -174,17 +176,22 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         if (id == "a") get.copy(consistency = strong) else get
       }
       assert(runFailure(batch))(
-        isSubtype[DynamoDBError.QueryBuilderError.UnbatchableQuery](
+        hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
           hasField("message", _.message, containsString(s"gets on table '$table1' ask for different consistency"))
         )
       )
     },
-    test("the first item problem is the one reported") {
+    test("every item's problem is reported, in item order") {
       val batch = DynamoDBQuery.batchWriteItem(List(1, 2)) { n =>
         if (n == 1) DynamoDBQuery.putItem(table1, item1).metrics(sizeMetrics)
         else DynamoDBQuery.putItem(table1, item1).capacity(total)
       }
-      assert(runFailure(batch))(hasField("message", _.getMessage, containsString("'.metrics'")))
+      assert(runFailure(batch))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+        ) && hasField("message", _.getMessage, containsString("'.metrics'") && containsString("'.capacity'"))
+      )
     },
     test("an item's retry policy is no longer copied onto the batch") {
       val batch = DynamoDBQuery.batchWriteItem(List(item1))(i =>

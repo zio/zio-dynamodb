@@ -97,7 +97,10 @@ object DdbExprBetweenTemporalSpec extends ZIOSpecDefault {
 
   private def str(s: String): AttributeValue = AttributeValue.String(s)
 
-  private def between(lo: AttributeValue, hi: AttributeValue): Assertion[Either[String, ConditionExpression[Dated]]] =
+  private def between(
+    lo: AttributeValue,
+    hi: AttributeValue
+  ): Assertion[Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Dated]]] =
     isRight(
       isSubtype[ConditionExpression.Between[_]](
         hasField[ConditionExpression.Between[_], AttributeValue]("minValue", _.minValue, equalTo(lo)) &&
@@ -105,7 +108,9 @@ object DdbExprBetweenTemporalSpec extends ZIOSpecDefault {
       )
     )
 
-  private def condition(e: DdbExpr[Dated, Boolean]): Either[String, ConditionExpression[Dated]] =
+  private def condition(
+    e: DdbExpr[Dated, Boolean]
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Dated]] =
     DdbExprInterpreter.toConditionExpression(e, codec)
 
   private val rejectedByGrammar: Assertion[Either[String, Unit]] =

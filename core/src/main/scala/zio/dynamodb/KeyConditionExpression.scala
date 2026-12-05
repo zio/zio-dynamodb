@@ -84,7 +84,8 @@ object KeyConditionExpr {
       } yield s"$pkStr AND $skStr"
 
   }
-  private[dynamodb] final case class Failure[-From](message: String) extends KeyConditionExpr[From] {
+  private[dynamodb] final case class Failure[-From](problem: DynamoDBError.QueryBuilderError.Problem)
+      extends KeyConditionExpr[From] {
     override def render: AliasMapRender[String] = AliasMapRender.succeed("")
   }
 

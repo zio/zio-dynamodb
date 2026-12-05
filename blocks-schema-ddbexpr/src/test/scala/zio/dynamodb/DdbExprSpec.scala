@@ -84,7 +84,7 @@ object DdbExprSpec extends ZIOSpecDefault {
 
   private def interpret[S](expr: DdbExpr[S, Boolean])(implicit
     schema: Schema[S]
-  ): Either[String, ConditionExpression[S]] =
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[S]] =
     DdbExprInterpreter.toConditionExpression(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
   // ── Spec ─────────────────────────────────────────────────────────────────────

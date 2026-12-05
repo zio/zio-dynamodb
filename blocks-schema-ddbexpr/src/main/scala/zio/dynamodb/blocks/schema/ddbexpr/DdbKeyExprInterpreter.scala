@@ -19,6 +19,7 @@ package zio.dynamodb.blocks.schema.ddbexpr
 import zio.blocks.schema.{ DynamicOptic, Optic }
 import zio.dynamodb.blocks.schema.DynamoDBCodec
 import zio.dynamodb.{ AttributeValue, KeyConditionExpr, PartitionKey, ProjectionExpression, SortKey }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.Problem
 
 /**
  * Interprets a [[DdbKeyExpr]][S] into a [[KeyConditionExpr]][S].
@@ -37,7 +38,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
   def toPrimaryKeyExpr[S](
     expr: DdbKeyExpr.PrimaryKey[S],
     ctx: ExprCtx
-  ): Either[String, KeyConditionExpr.PrimaryKeyExpr[S]] =
+  ): Either[Problem, KeyConditionExpr.PrimaryKeyExpr[S]] =
     expr match {
       case DdbKeyExpr.PartitionKeyEquals(optic, value) =>
         keyField(optic, ctx).map { pk =>
@@ -57,7 +58,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
 
   // -- Full DdbKeyExpr (adds KeyRange) --------------------------------------
 
-  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], ctx: ExprCtx): Either[String, KeyConditionExpr[S]] =
+  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], ctx: ExprCtx): Either[Problem, KeyConditionExpr[S]] =
     expr match {
       case pk: DdbKeyExpr.PrimaryKey[S]         =>
         toPrimaryKeyExpr(pk, ctx)
@@ -72,7 +73,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
     }
 
   // For callers without a `Table` (tests); allocates a one-off `ExprCtx`, unlike the `Table` path.
-  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], codec: DynamoDBCodec[S]): Either[String, KeyConditionExpr[S]] =
+  def toKeyConditionExpr[S](expr: DdbKeyExpr[S], codec: DynamoDBCodec[S]): Either[Problem, KeyConditionExpr[S]] =
     toKeyConditionExpr(expr, new ExprCtx(codec))
 
   // -- Helpers -------------------------------------------------------------
@@ -81,7 +82,13 @@ private[dynamodb] object DdbKeyExprInterpreter {
   // with. A valid key optic is a single top-level field, so the common case returns the table codec's
   // prebuilt `CodecAtSegment` as is - no allocation. Anything else resolves the full path and is rejected unless it
   // came out as a single top-level attribute.
-  private def keyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[String, DynamoDBCodec.CodecAtSegment] = {
+  private def keyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[Problem, DynamoDBCodec.CodecAtSegment] =
+    DdbExprInterpreter.path(keyFieldOrMessage(optic, ctx))
+
+  private def keyFieldOrMessage[S, A](
+    optic: Optic[S, A],
+    ctx: ExprCtx
+  ): Either[String, DynamoDBCodec.CodecAtSegment] = {
     val nodes = optic.toDynamic.nodes
     if (nodes.length == 1)
       nodes.head match {
@@ -116,7 +123,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
     }
 
   // A range needs the stored key to sort as its values do.
-  private def orderedKeyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[String, DynamoDBCodec.CodecAtSegment] =
+  private def orderedKeyField[S, A](optic: Optic[S, A], ctx: ExprCtx): Either[Problem, DynamoDBCodec.CodecAtSegment] =
     keyField(optic, ctx) match {
       case Right(sk) if sk.codec.storesNumberAsBinary =>
         val path = ProjectionExpression.MapElement(ProjectionExpression.Root, keyName(sk))
@@ -127,7 +134,7 @@ private[dynamodb] object DdbKeyExprInterpreter {
   private def toSortKeyRange[S](
     sortKey: DdbKeyExpr.SortKeyRange[S],
     ctx: ExprCtx
-  ): Either[String, KeyConditionExpr.SortKeyRange[S, _]] =
+  ): Either[Problem, KeyConditionExpr.SortKeyRange[S, _]] =
     sortKey match {
       case DdbKeyExpr.SortKeyRange.Gt(optic, value)          =>
         orderedKeyField(optic, ctx).map(sk =>

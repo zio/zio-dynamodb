@@ -109,7 +109,7 @@ transaction itself; zio-dynamodb doesn't retry transactions (the AWS SDK's own r
 
 ## Errors
 
-A failed transaction surfaces as `DynamoDBError.TransactionError.TransactionCancelled(reasons)`
+A failed transaction surfaces as `DynamoDBError.TransactionCancelled(reasons)`
 on the normal failed-effect channel — not errors-as-values like batch, since there's no
 partial-success state to carry. One `CancellationReason` per sub-operation (code, optional
 message, and the conflicting item if `ReturnValuesOnConditionCheckFailure=ALL_OLD` was
