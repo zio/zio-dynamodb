@@ -26,7 +26,7 @@ import zio.test._
 import zio.test.TestAspect
 
 // The Low-Level and High-Level APIs on one table, against DynamoDB Local: each finds and reads what the other stored.
-object SharedTableSpec extends DynamoDBLocalSpec {
+object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
 
   final case class Reading(id: String, level: Byte, levels: Set[Byte], ratio: Float)
   object Reading extends CompanionOptics[Reading] {

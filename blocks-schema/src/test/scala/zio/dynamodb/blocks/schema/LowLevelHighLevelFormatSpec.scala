@@ -25,7 +25,7 @@ import java.time.Instant
 
 // The Low-Level API must write each type it supports as a default codec does. Otherwise a key or a comparison written
 // with one API doesn't match an item stored with the other.
-object LowLevelFormatSpec extends ZIOSpecDefault {
+object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
 
   private def sameFormat[A](label: String)(values: A*)(implicit to: ToAttributeValue[A], schema: Schema[A]) =
     test(label) {
