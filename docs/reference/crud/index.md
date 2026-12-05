@@ -48,6 +48,47 @@ Batch and `transactGetItems` are Low-Level only — see [Batch Operations](batch
 [Transactions](transactions.md). `transactWriteItems` accepts High-Level values directly,
 mixed with Low-Level constructors.
 
+## Errors
+
+A failed operation fails the effect with a `DynamoDBError`, or with the AWS SDK exception itself for anything else
+(throttling, timeouts, …). Batch operations report partial failure as values instead; see
+[Batch Operations](batch.md).
+
+| `DynamoDBError` case | Raised when |
+|---|---|
+| `QueryBuilderError(problems)` | The query was built wrongly. It still builds; this is raised when it runs, before that operation's request is sent |
+| `ItemError.ConditionFailed(message, item)` | A write's condition was false ([Low-Level](low-level.md#put), [High-Level](high-level.md#conditional-writes)) |
+| `ItemError.DecodingError(causes)` | A stored item doesn't decode. High-Level `get`, `query` and `scan` return it per item, as a value |
+| `TransactionCancelled(reasons)` | DynamoDB cancelled a transaction ([Transactions](transactions.md#errors)) |
+
+A `QueryBuilderError` holds every problem found in the operation (and in each item of a batch or a
+transaction), so one run reports them all. Each side of a `zipPar` is checked on its own.
+
+| Problem | For example |
+|---|---|
+| `UnsupportedModifier` | `.consistency` on a put, `.segment` on a query, `.returning` on a write inside a transaction |
+| `MissingKeyCondition` | A `query` without `.whereKey` |
+| `UnbatchableQuery` | A batch callback that doesn't return a get (or a put / delete); gets on one table with different consistency |
+| `InvalidPath` | An invalid `$` path or key name; a High-Level path the table's codec can't resolve |
+| `UnsupportedOperation` | An operation that doesn't suit how the field is stored: ordering on a number stored as `Binary`, `increment` on a field not stored as a `Number`, `addSet` on a field not stored as a set |
+| `UnencodableValue` | A High-Level value that can't be stored: `NaN` or an infinite number, a codec that throws |
+| `InvalidScanSegment` | `.segment(index, total)` with `total` below 1, or `index` outside `[0, total)` |
+| `InvalidTransaction` | A transaction with no items or more than 100, an item it can't hold, a `conditionCheck` run on its own |
+
+New problem kinds may be added, so match the ones you handle and keep a fallback:
+
+```scala mdoc:compile-only
+import zio.dynamodb.DynamoDBError.QueryBuilderError
+
+def invalidPaths(e: QueryBuilderError): List[String] =
+  e.problems.collect { case p: QueryBuilderError.InvalidPath => p.message }
+```
+
+DynamoDB numbers can't be `NaN` or infinite. A High-Level query holding one fails with an `UnencodableValue`
+problem. Low-Level `Item(...)`, `PrimaryKey(...)`, conditions and updates are values, not queries, so a `Double` or
+`Float` that's `NaN` or infinite throws `IllegalArgumentException` where it's built; build it inside the effect
+(e.g. `ZIO.attempt`) to get a failure instead.
+
 ## Observability
 
 Every operation above reports back typed capacity/metadata via a `ResponseInterceptor` if
