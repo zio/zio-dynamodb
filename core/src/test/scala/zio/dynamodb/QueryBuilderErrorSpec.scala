@@ -112,6 +112,10 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
         )
       }
     ),
+    test("a .where after the query has failed still reports the condition's problems") {
+      val q = DynamoDBQuery.putItem(table, item).toQuery.indexName("i").where($("a..b") === 1)
+      assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedModifier], classOf[InvalidPath]))
+    },
     test("after an unsupported modifier, later modifiers are not reported: the operation is gone") {
       val q = DynamoDBQuery.getItem(table, pk).indexName("i").withRetryPolicy(RetryPolicy.NoRetry)
       assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedModifier]))

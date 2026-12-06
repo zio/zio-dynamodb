@@ -201,6 +201,17 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
           )
         )
       },
+      test("an update whose key fails still reports a .where condition's problems, through .returning") {
+        val q = update(measures)(Measure.id.partitionKey === "m" && Measure.at.sortKey === Double.NaN)(
+          Measure.value.set(Double.PositiveInfinity)
+        ).where(Measure.value === Double.NegativeInfinity).returning(ReturnValues.AllNew)
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue], classOf[UnencodableValue]) &&
+              hasField("message", (e: Throwable) => e.getMessage, containsString("got -Infinity"))
+          )
+        )
+      },
       test("a conditionCheck whose key fails still reports its condition's problems") {
         val check = conditionCheck(measures)(Measure.id.partitionKey === "m" && Measure.at.sortKey === Double.NaN)(
           Measure.value === Double.NaN

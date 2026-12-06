@@ -125,6 +125,13 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         u.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
       case d: DynamoDBQuery.DeleteItem      =>
         d.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
+      // The query already failed (e.g. its key couldn't be built). A condition's problems don't depend on the
+      // operation, so they are added to the error rather than dropped; other modifiers on a Fail are ignored.
+      case f: DynamoDBQuery.Fail            =>
+        QueryBuilderError.fromList(InvalidPaths.inCondition(conditionExpression)) match {
+          case None       => self
+          case Some(more) => DynamoDBQuery.Fail(() => DynamoDBError.combine(f.error(), more))
+        }
       case _                                =>
         failUnsupported(
           s"'.where' has no effect on ${self.getClass.getSimpleName}; condition expressions are only " +

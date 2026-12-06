@@ -83,6 +83,11 @@ private[dynamodb] object InvalidPaths {
 
   private def condition(ce: Option[ConditionExpression[_]]): List[String] = ce.fold(List.empty[String])(condition)
 
+  // Every problem in a condition on its own: invalid `$` paths and its failure nodes.
+  def inCondition(ce: ConditionExpression[_]): List[DynamoDBError.QueryBuilderError.Problem] =
+    condition(ce).distinct.map(new DynamoDBError.QueryBuilderError.InvalidPath(_)) :::
+      ConditionExpression.collectFailures(ce)
+
   private def condition(ce: ConditionExpression[_]): List[String] =
     ce match {
       case c: ConditionExpression.Between[_]            => operand(c.left)
