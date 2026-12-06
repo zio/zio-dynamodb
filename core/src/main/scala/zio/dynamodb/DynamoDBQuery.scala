@@ -855,16 +855,18 @@ object DynamoDBQuery {
   private[dynamodb] object BatchGetItem {
     // A batch get sends each item's key, and per table its projections and consistency; capacity and
     // retry policy belong on the batch.
+    // Every unsupported setting is reported, one problem each.
     private[dynamodb] def unsupportedItemSetting(g: GetItem): Option[DynamoDBError] =
-      if (g.retryPolicy.isDefined) unsupported("withRetryPolicy")
-      else if (g.capacity != ReturnConsumedCapacity.None) unsupported("capacity")
-      else None
+      unsupported(
+        (if (g.retryPolicy.isDefined) "withRetryPolicy" :: Nil else Nil) :::
+          (if (g.capacity != ReturnConsumedCapacity.None) "capacity" :: Nil else Nil)
+      )
 
-    private def unsupported(modifier: String): Option[DynamoDBError] =
-      Some(
-        QueryBuilderError(
+    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+      QueryBuilderError.fromList(
+        modifiers.map(m =>
           new QueryBuilderError.UnsupportedModifier(
-            s"'.$modifier' has no effect on an item inside batchGetItem; set it on the batch"
+            s"'.$m' has no effect on an item inside batchGetItem; set it on the batch"
           )
         )
       )
@@ -972,16 +974,17 @@ object DynamoDBQuery {
       capacity: ReturnConsumedCapacity,
       itemMetrics: ReturnItemCollectionMetrics
     ): Option[DynamoDBError] =
-      if (retryPolicy.isDefined) unsupported("withRetryPolicy")
-      else if (capacity != ReturnConsumedCapacity.None) unsupported("capacity")
-      else if (itemMetrics != ReturnItemCollectionMetrics.None) unsupported("metrics")
-      else None
+      unsupported(
+        (if (retryPolicy.isDefined) "withRetryPolicy" :: Nil else Nil) :::
+          (if (capacity != ReturnConsumedCapacity.None) "capacity" :: Nil else Nil) :::
+          (if (itemMetrics != ReturnItemCollectionMetrics.None) "metrics" :: Nil else Nil)
+      )
 
-    private def unsupported(modifier: String): Option[DynamoDBError] =
-      Some(
-        QueryBuilderError(
+    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+      QueryBuilderError.fromList(
+        modifiers.map(m =>
           new QueryBuilderError.UnsupportedModifier(
-            s"'.$modifier' has no effect on an item inside batchWriteItem; set it on the batch"
+            s"'.$m' has no effect on an item inside batchWriteItem; set it on the batch"
           )
         )
       )

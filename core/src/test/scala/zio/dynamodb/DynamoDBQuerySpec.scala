@@ -181,6 +181,27 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
+    test("every unsupported setting on one batch item is reported") {
+      val write = DynamoDBQuery.batchWriteItem(List(item1))(i =>
+        DynamoDBQuery.putItem(table1, i).capacity(total).metrics(sizeMetrics).withRetryPolicy(RetryPolicy.NoRetry)
+      )
+      val get   = DynamoDBQuery.batchGetItem(List("a"))(id =>
+        GetItem(table1, PrimaryKey("id" -> id)).copy(capacity = total, retryPolicy = Some(RetryPolicy.NoRetry))
+      )
+      assert(runFailure(write))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+        )
+      ) &&
+      assert(runFailure(get))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+        )
+      )
+    },
     test("every item's problem is reported, in item order") {
       val batch = DynamoDBQuery.batchWriteItem(List(1, 2)) { n =>
         if (n == 1) DynamoDBQuery.putItem(table1, item1).metrics(sizeMetrics)
