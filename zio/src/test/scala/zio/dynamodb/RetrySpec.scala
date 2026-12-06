@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import zio._
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 import zio.test.Assertion.{ anything, equalTo, fails, hasField, isSubtype }
 import zio.test.TestClock
@@ -72,7 +72,7 @@ object RetrySpec extends ZIOSpecDefault {
       protected def product[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]                                     = fa.zip(fb)
       protected def productPar[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]                                  = fa.zipPar(fb)
       protected def fail[A](e: DynamoDBError): Task[A]                                                        = ZIO.fail(e)
-      protected def absolve[A](fa: Task[Either[ItemError, A]]): Task[A]                                       =
+      protected def absolve[A](fa: Task[Either[DecodingError, A]]): Task[A]                                   =
         fa.flatMap(ZIO.fromEither(_))
 
       private[dynamodb] def sleep(d: FiniteDuration): Task[Unit]                =

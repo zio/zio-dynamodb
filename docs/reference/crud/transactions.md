@@ -95,13 +95,13 @@ def guardedExample(implicit interp: Interpreter[zio.Task]) =
 
 `.withClientRequestToken(token)` makes a retry of the exact same transaction idempotent —
 DynamoDB returns the original result instead of re-applying it. A token names one transaction, so
-on a `zipPar` it fails with an `UnsupportedModifier` problem; set one on each `transactWriteItems`.
+on a `zipPar` it fails with an `UnsupportedRequestParameter` problem; set one on each `transactWriteItems`.
 A conditional write (`.where`) or a `conditionCheck` returns that item's prior state on its
 cancellation reason by default, if it's the one that caused the cancellation;
 `.withoutItemOnConditionFailure` turns it off.
 
 A transaction runs as one request and returns no items, so `.returning`, `.capacity`, `.metrics` and
-`.withRetryPolicy` on an item inside it are rejected with an `UnsupportedModifier` problem before any request is
+`.withRetryPolicy` on an item inside it are rejected with an `UnsupportedRequestParameter` problem before any request is
 sent. Set `.capacity` / `.metrics` on the
 transaction itself; zio-dynamodb doesn't retry transactions (the AWS SDK's own retries still apply).
 

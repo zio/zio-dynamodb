@@ -28,7 +28,7 @@ import zio.dynamodb.{
   ReturnValues
 }
 import zio.dynamodb.DynamoDBError.CancellationCode
-import zio.dynamodb.DynamoDBError.ItemError.ConditionFailed
+import zio.dynamodb.DynamoDBError.ConditionFailed
 import zio.dynamodb.DynamoDBError.TransactionCancelled
 import zio.dynamodb.ExecuteSyntax._
 import zio.dynamodb.ProjectionExpression.$

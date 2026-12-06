@@ -45,7 +45,7 @@ object CrudBuilders {
   val putWithCondition: DynamoDBQuery[Task, Unit] =
     put(tasks, Task("t1", "write docs", done = false, priority = 1)).where(Task.id.attributeNotExists)
 
-  val getQuery: DynamoDBQuery[Task, Option[Either[DynamoDBError.ItemError.DecodingError, Task]]] =
+  val getQuery: DynamoDBQuery[Task, Option[Either[DynamoDBError.DecodingError, Task]]] =
     get(tasks)(Task.id.partitionKey === "t1")
 
   val deleteQuery: DynamoDBQuery[Task, Unit] =
@@ -62,12 +62,12 @@ object CrudBuilders {
 
   // sortOrder is a method on DynamoDBQuery itself, not on the builder, so the builder converts
   // to a DynamoDBQuery implicitly at that point in the chain.
-  val queryQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.ItemError.DecodingError, Task]]] =
+  val queryQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.DecodingError, Task]]] =
     query(tasks, limit = 20)
       .whereKey(Task.id.partitionKey === "t1")
       .filter(Task.priority > 0)
       .sortOrder(ascending = false)
 
-  val scanQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.ItemError.DecodingError, Task]]] =
+  val scanQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.DecodingError, Task]]] =
     scan(tasks, limit = 20).filter(Task.done === false)
 }

@@ -17,17 +17,16 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 
 object PageSpec extends ZIOSpecDefault {
 
   def spec = suite("Page")(
-    test("is covariant: a page of DecodingErrors is also a page of ItemErrors") {
+    test("is covariant: a page of DecodingErrors is also a page of DynamoDBErrors") {
       val failure                                   = DecodingError.failure("bad item")
       val decoded: Page[Either[DecodingError, Int]] = Page(Chunk(Right(1), Left(failure)), None, 2, 2)
-      val widened: Page[Either[ItemError, Int]]     = decoded // compiles only because Page is covariant
+      val widened: Page[Either[DynamoDBError, Int]] = decoded // compiles only because Page is covariant
       assertTrue(widened.items == Chunk(Right(1), Left(failure)))
     }
   )

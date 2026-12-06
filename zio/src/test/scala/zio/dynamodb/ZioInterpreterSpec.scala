@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import software.amazon.awssdk.services.dynamodb.model._
 import zio._
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 import zio.test.Assertion._
 
@@ -47,14 +47,14 @@ object ZioInterpreterSpec extends ZIOSpecDefault {
 
   def spec = suite("ZioInterpreter error wrapping")(
     test("fail raises DynamoDBError directly, not wrapped in RuntimeException") {
-      val error = ItemError.DecodingError("missing")
+      val error = DynamoDBError.DecodingError("missing")
       for {
         exit <- interp.run(DynamoDBQuery.fail(error)).exit
       } yield assert(exit)(fails(isSubtype[DynamoDBError](anything)))
     },
     test("absolve on Left raises DynamoDBError directly, not wrapped in RuntimeException") {
-      val error = ItemError.DecodingError("missing")
-      val q     = DynamoDBQuery.Absolve(DynamoDBQuery(Left(error): Either[ItemError, Int]))
+      val error = DynamoDBError.DecodingError("missing")
+      val q     = DynamoDBQuery.Absolve(DynamoDBQuery(Left(error): Either[DecodingError, Int]))
       for {
         exit <- interp.run(q).exit
       } yield assert(exit)(fails(isSubtype[DynamoDBError](anything)))

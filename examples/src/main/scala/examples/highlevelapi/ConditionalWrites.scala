@@ -28,7 +28,7 @@ import zio.dynamodb.{
   ReturnValues
 }
 import zio.dynamodb.DynamoDBError.CancellationCode
-import zio.dynamodb.DynamoDBError.ItemError.ConditionFailed
+import zio.dynamodb.DynamoDBError.ConditionFailed
 import zio.dynamodb.DynamoDBError.TransactionCancelled
 import zio.dynamodb.ExecuteSyntax._
 import zio.dynamodb.blocks.schema.ddbexpr.dsl._
@@ -59,7 +59,7 @@ object ConditionalWrites {
 
   val accounts: Table[Account] = Table[Account]("accounts")
 
-  private type MaybeErrorOrAccount = Option[Either[DynamoDBError.ItemError.DecodingError, Account]]
+  private type MaybeErrorOrAccount = Option[Either[DynamoDBError.DecodingError, Account]]
 
   // -- conditions ---------------------------------------------------------
 

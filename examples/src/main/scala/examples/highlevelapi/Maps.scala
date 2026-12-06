@@ -86,7 +86,7 @@ object Maps {
       Directory("d-1", Map("color" -> "blue"), Map("views" -> 1), Map("alice" -> Note("hi", 1)), Map.empty)
     )
 
-  val getQuery: DynamoDBQuery[Directory, Option[Either[DynamoDBError.ItemError.DecodingError, Directory]]] =
+  val getQuery: DynamoDBQuery[Directory, Option[Either[DynamoDBError.DecodingError, Directory]]] =
     get(directories)(Directory.id.partitionKey === "d-1")
 
   val updateQuery: DynamoDBQuery[Directory, Unit] =
@@ -95,9 +95,9 @@ object Maps {
   val deleteQuery: DynamoDBQuery[Directory, Unit] =
     deleteFrom(directories)(Directory.id.partitionKey === "d-1")
 
-  val queryQuery: DynamoDBQuery[Directory, Page[Either[DynamoDBError.ItemError.DecodingError, Directory]]] =
+  val queryQuery: DynamoDBQuery[Directory, Page[Either[DynamoDBError.DecodingError, Directory]]] =
     query(directories, limit = 20).whereKey(Directory.id.partitionKey === "d-1").filter(attrExists)
 
-  val scanQuery: DynamoDBQuery[Directory, Page[Either[DynamoDBError.ItemError.DecodingError, Directory]]] =
+  val scanQuery: DynamoDBQuery[Directory, Page[Either[DynamoDBError.DecodingError, Directory]]] =
     scan(directories, limit = 20).filter(countGt)
 }

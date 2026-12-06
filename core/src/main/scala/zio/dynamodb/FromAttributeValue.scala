@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 import Utils.ListUtils
 
 import java.time.Instant

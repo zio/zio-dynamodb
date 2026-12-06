@@ -362,7 +362,7 @@ class CEHighLevelSpec extends CatsEffectSuite:
     }
   }
 
-  // ---- modifier tests -------------------------------------------------------
+  // ---- request parameter tests -------------------------------------------------------
 
   test("@Modifier.fieldNaming snake_case: DynamoDB stores snake_case attribute keys") {
     singleKeyTable { tableName =>

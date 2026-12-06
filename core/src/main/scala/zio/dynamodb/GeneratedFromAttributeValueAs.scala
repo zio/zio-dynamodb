@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 private[dynamodb] trait GeneratedFromAttributeValueAs { this: AttrMap =>
 

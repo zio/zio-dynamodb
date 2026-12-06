@@ -216,7 +216,7 @@ import java.time.Instant
 import scala.util.Try
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.{ AttributeValue, Decoder, Encoder }
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 

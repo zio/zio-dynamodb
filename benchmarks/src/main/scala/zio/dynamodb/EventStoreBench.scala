@@ -28,7 +28,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model._
 import zio.blocks.schema.CompanionOptics
 import zio.dynamodb.BinaryBenchmarkDomain._
-import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExprApi, DdbKeyExpr }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
@@ -157,7 +156,7 @@ class EventStoreBench extends BaseBenchmark {
     IO.delay(scanamo.exec(scanamoTable.put(record))).unsafeRunSync()
 
   /** DdbExprApi: cached HL get — same Optic ergonomics; codec derived once per type. */
-  @Benchmark def blocksGet: Option[Either[ItemError.DecodingError, EventStoreRecord]] =
+  @Benchmark def blocksGet: Option[Either[DynamoDBError.DecodingError, EventStoreRecord]] =
     interpreter
       .run(
         DdbExprApi.get(ddbTable)(

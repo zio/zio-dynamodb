@@ -66,15 +66,14 @@ final class Table[From] private (val name: String, mkCodec: () => DynamoDBCodec[
   private[ddbexpr] lazy val exprCtx: ExprCtx = new ExprCtx(entry.codec)
 
   // Decodes the item a `.returning` write gets back; held here so building a write allocates no closure.
-  private[ddbexpr] lazy val decodeReturned
-    : Option[Item] => Option[Either[DynamoDBError.ItemError.DecodingError, From]] =
+  private[ddbexpr] lazy val decodeReturned: Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
     BuilderSupport.decodeReturned(this)
 
   /**
    * Decodes an [[Item]] — as returned by the Low-Level API (`DynamoDBQuery.getItem`,
    * `batchGetItem`, `transactGetItems`, …) — into `From` with this table's codec.
    */
-  def decode(item: Item): Either[DynamoDBError.ItemError.DecodingError, From] =
+  def decode(item: Item): Either[DynamoDBError.DecodingError, From] =
     entry.codec.fromItem(item)
 
   /**

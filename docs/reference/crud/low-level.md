@@ -62,7 +62,7 @@ to get an item back. A `Double` or `Float` that's `NaN` or infinite can't be sto
 
 `.where` makes a write conditional (see AWS's
 [`PutItem`](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html)
-reference). A failed condition fails the effect with `DynamoDBError.ItemError.ConditionFailed`;
+reference). A failed condition fails the effect with `DynamoDBError.ConditionFailed`;
 every other failure is the AWS SDK exception itself. `ConditionFailed.item` holds the item as it was:
 conditional writes send AWS's `ReturnValuesOnConditionCheckFailure=ALL_OLD` **by default** (no read capacity
 is consumed; only the failure response is larger). Turn it off with `.withoutItemOnConditionFailure`
@@ -78,13 +78,13 @@ def example(implicit interp: Interpreter[zio.Task]) =
     .putItem("orders", Item("customerId" -> "cust-42", "orderId" -> "ord-1", "status" -> "Shipped"))
     .where($("status") === "Pending")                           // existing item returned on failure by default
     .execute
-    .catchSome { case DynamoDBError.ItemError.ConditionFailed(_, existing) => zio.ZIO.debug(existing) }
+    .catchSome { case DynamoDBError.ConditionFailed(_, existing) => zio.ZIO.debug(existing) }
 ```
 
 `.capacity`, `.metrics` and `.withRetryPolicy` compose with `.where` and `.returning` in any order.
-A modifier applied to an operation it doesn't affect — `.consistency` on a `putItem`, `.segment`
-on a `query` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier`
-problem when it runs, naming the modifier and where it applies; on a `zipPar`, only the leg it doesn't apply to fails.
+A request parameter set on an operation it doesn't affect — `.consistency` on a `putItem`, `.segment`
+on a `query` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter`
+problem when it runs, naming the method and where it applies; on a `zipPar`, only the leg it doesn't apply to fails.
 The exception is `.withClientRequestToken`, which fails on any `zipPar`: a token names a single
 transaction, so set one on each `transactWriteItems`.
 

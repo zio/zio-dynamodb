@@ -38,21 +38,21 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
   private def runFailure(q: DynamoDBQuery[_, _]): Throwable =
     scala.util.Try(DummyIOInterpreter.run(q).unsafeRun()).failed.get
 
-  private def failsAsUnsupported(modifier: String): Assertion[Any] =
+  private def failsAsUnsupported(parameter: String): Assertion[Any] =
     isSubtype[DynamoDBQuery.Fail](
       hasField(
         "error",
         _.error(),
-        hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
-          hasField("message", _.message, containsString(s"'.$modifier' has no effect on"))
+        hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
+          hasField("message", _.message, containsString(s"'.$parameter' has no effect on"))
         )
       )
     )
 
-  private val unsupportedModifierSuite = suite("unsupported modifiers")(
+  private val unsupportedRequestParameterSuite = suite("unsupported request parameters")(
     test("an existing Fail keeps its own error") {
       val first: DynamoDBError =
-        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedModifier("first"))
+        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedRequestParameter("first"))
       assert(DynamoDBQuery.fail(first).capacity(total).withRetryPolicy(RetryPolicy.NoRetry))(
         isSubtype[DynamoDBQuery.Fail](hasField[DynamoDBQuery.Fail, DynamoDBError]("error", _.error(), equalTo(first)))
       )
@@ -61,7 +61,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       val q = DynamoDBQuery.succeed(1)
       assertTrue(q.capacity(total) eq q)
     },
-    test("on a zipPar, only the leg the modifier doesn't apply to fails") {
+    test("on a zipPar, only the leg the request parameter doesn't apply to fails") {
       val createTable =
         DynamoDBQuery.createTable(table1, KeySchema("id"), AttributeDefinition.attrDefnString("id"))(
           BillingMode.PayPerRequest
@@ -97,20 +97,20 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
           hasField(
             "error",
             _.error(),
-            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
               hasField("message", _.message, containsString("a token identifies a single transaction"))
             )
           )
         )
       )
     },
-    test("withClientRequestToken fails with UnsupportedModifier outside a transaction") {
+    test("withClientRequestToken fails with UnsupportedRequestParameter outside a transaction") {
       assert(GetItem(table1, pk).withClientRequestToken("tok"))(failsAsUnsupported("withClientRequestToken"))
     },
-    test("batchGetItem builds, then fails when run, for a get with a modifier it doesn't support") {
+    test("batchGetItem builds, then fails when run, for a get with a request parameter it doesn't support") {
       val batch =
         DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))
-      assert(runFailure(batch))(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+      assert(runFailure(batch))(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
     },
     test("batchGetItem fails with UnbatchableQuery when run, for a callback that doesn't return a getItem") {
       val batch =
@@ -125,14 +125,14 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     },
     test("an item's capacity, metrics or retry policy inside batchWriteItem fails the batch when run") {
       def failsOn(
-        modifier: String
+        parameter: String
       )(f: ItemWriteBuilder[Any, Unit, WriteOp.Put] => ItemWriteBuilder[Any, Unit, WriteOp.Put]) =
         assert(runFailure(DynamoDBQuery.batchWriteItem(List(item1))(i => f(DynamoDBQuery.putItem(table1, i)))))(
-          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
             hasField(
               "message",
               _.message,
-              containsString(s"'.$modifier' has no effect on an item inside batchWriteItem")
+              containsString(s"'.$parameter' has no effect on an item inside batchWriteItem")
             )
           )
         )
@@ -141,10 +141,14 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       failsOn("withRetryPolicy")(_.withRetryPolicy(RetryPolicy.NoRetry))
     },
     test("an item's capacity or retry policy inside batchGetItem fails the batch when run") {
-      def failsOn(modifier: String)(f: GetItem => GetItem) =
+      def failsOn(parameter: String)(f: GetItem => GetItem) =
         assert(runFailure(DynamoDBQuery.batchGetItem(List("a"))(id => f(GetItem(table1, PrimaryKey("id" -> id))))))(
-          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
-            hasField("message", _.message, containsString(s"'.$modifier' has no effect on an item inside batchGetItem"))
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
+            hasField(
+              "message",
+              _.message,
+              containsString(s"'.$parameter' has no effect on an item inside batchGetItem")
+            )
           )
         )
       failsOn("capacity")(_.copy(capacity = total)) &&
@@ -190,15 +194,15 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       )
       assert(runFailure(write))(
         hasProblemKinds(
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter]
         )
       ) &&
       assert(runFailure(get))(
         hasProblemKinds(
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter]
         )
       )
     },
@@ -209,8 +213,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       }
       assert(runFailure(batch))(
         hasProblemKinds(
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier],
-          classOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter]
         ) && hasField("message", _.getMessage, containsString("'.metrics'") && containsString("'.capacity'"))
       )
     },
@@ -253,7 +257,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
   )
 
   def spec = suite("DynamoDBQuerySpec")(
-    unsupportedModifierSuite,
+    unsupportedRequestParameterSuite,
     batchingSuite,
     capacitySuite,
     consistencySuite,
@@ -475,7 +479,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("capacity fails with UnsupportedModifier on constructors without a capacity field") {
+    test("capacity fails with UnsupportedRequestParameter on constructors without a capacity field") {
       val q = DynamoDBQuery.createTable(
         table1,
         KeySchema("id"),
@@ -535,7 +539,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("consistency fails with UnsupportedModifier on constructors without a consistency field") {
+    test("consistency fails with UnsupportedRequestParameter on constructors without a consistency field") {
       val q = PutItem(table1, item1)
       assert(q.consistency(strong))(failsAsUnsupported("consistency"))
     }
@@ -579,7 +583,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("returns fails with UnsupportedModifier on constructors without a returnValues field") {
+    test("returns fails with UnsupportedRequestParameter on constructors without a returnValues field") {
       val q = GetItem(table1, pk)
       assert(q.returns(allOld))(failsAsUnsupported("returns"))
     }
@@ -636,7 +640,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("metrics fails with UnsupportedModifier on constructors without an itemMetrics field") {
+    test("metrics fails with UnsupportedRequestParameter on constructors without an itemMetrics field") {
       val q = GetItem(table1, pk)
       assert(q.metrics(sizeMetrics))(failsAsUnsupported("metrics"))
     }
@@ -705,7 +709,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("startKey fails with UnsupportedModifier on constructors without an exclusiveStartKey field") {
+    test("startKey fails with UnsupportedRequestParameter on constructors without an exclusiveStartKey field") {
       val q = GetItem(table1, pk)
       assert(q.startKey(someKey))(failsAsUnsupported("startKey"))
     }
@@ -774,7 +778,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("select fails with UnsupportedModifier on non-scan/query constructors, naming the method called") {
+    test("select fails with UnsupportedRequestParameter on non-scan/query constructors, naming the method called") {
       val q = GetItem(table1, key1)
       assert(q.selectCount)(failsAsUnsupported("selectCount"))
     }
@@ -817,7 +821,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         isSubtype[CreateTable](hasField("globalSecondaryIndexes", _.globalSecondaryIndexes.size, equalTo(2)))
       )
     },
-    test("gsi fails with UnsupportedModifier on non-CreateTable queries") {
+    test("gsi fails with UnsupportedRequestParameter on non-CreateTable queries") {
       val q = GetItem(table1, key1)
       assert(q.gsi("score-index", KeySchema("score"), ProjectionType.All))(failsAsUnsupported("gsi"))
     }
@@ -844,7 +848,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         isSubtype[CreateTable](hasField("localSecondaryIndexes", _.localSecondaryIndexes.size, equalTo(2)))
       )
     },
-    test("lsi fails with UnsupportedModifier on non-CreateTable queries") {
+    test("lsi fails with UnsupportedRequestParameter on non-CreateTable queries") {
       val q = GetItem(table1, key1)
       assert(q.lsi("score-index", KeySchema("id", "score")))(failsAsUnsupported("lsi"))
     }
@@ -949,7 +953,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     },
     test("propagates through Absolve") {
       val inner   = PutItem(table1, item1)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.ItemError, Option[Item]]))
+      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
       val q       = absolve.returnValuesOnConditionCheckFailure(allOldRVOCCF)
       assert(q)(
         isSubtype[DynamoDBQuery.Absolve[_, _]](
@@ -973,7 +977,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("fails with UnsupportedModifier on constructors without the field") {
+    test("fails with UnsupportedRequestParameter on constructors without the field") {
       val q = GetItem(table1, key1)
       assert(q.returnValuesOnConditionCheckFailure(allOldRVOCCF))(
         failsAsUnsupported("returnValuesOnConditionCheckFailure")
@@ -1062,7 +1066,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     },
     test("propagates through Absolve") {
       val inner   = GetItem(table1, pk)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.ItemError, Option[Item]]))
+      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
       val q       = absolve.withRetryPolicy(RetryPolicy.NoRetry)
       assert(q)(
         isSubtype[DynamoDBQuery.Absolve[_, _]](
@@ -1082,7 +1086,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("fails with UnsupportedModifier on constructors without a retryPolicy field") {
+    test("fails with UnsupportedRequestParameter on constructors without a retryPolicy field") {
       val q = DynamoDBQuery.createTable(
         table1,
         KeySchema("id"),
@@ -1195,7 +1199,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("fails with UnsupportedModifier on constructors without an unprocessedRetryPolicy field") {
+    test("fails with UnsupportedRequestParameter on constructors without an unprocessedRetryPolicy field") {
       val q = GetItem(table1, pk)
       assert(q.withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry))(
         failsAsUnsupported("withBatchUnprocessedRetryPolicy")

@@ -29,8 +29,8 @@ import zio.blocks.chunk.Chunk
  *                         `scannedCount > count` indicates a filter-heavy query that reads
  *                         more items than it returns.
  *
- * Covariant, so a `Page[Either[DynamoDBError.ItemError.DecodingError, A]]` is also a
- * `Page[Either[DynamoDBError.ItemError, A]]`.
+ * Covariant, so a `Page[Either[DynamoDBError.DecodingError, A]]` is also a
+ * `Page[Either[DynamoDBError, A]]`.
  */
 final case class Page[+A](
   items: Chunk[A],

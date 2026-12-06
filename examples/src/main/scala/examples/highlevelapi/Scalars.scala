@@ -71,7 +71,7 @@ object Scalars {
   val putQuery: DynamoDBQuery[Widget, Unit] =
     put(widgets, Widget("w-1", 10, 9.99, active = true, Chunk[Byte](1, 2, 3)))
 
-  val getQuery: DynamoDBQuery[Widget, Option[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val getQuery: DynamoDBQuery[Widget, Option[Either[DynamoDBError.DecodingError, Widget]]] =
     get(widgets)(Widget.id.partitionKey === "w-1")
 
   val updateQuery: DynamoDBQuery[Widget, Unit] =
@@ -80,9 +80,9 @@ object Scalars {
   val deleteQuery: DynamoDBQuery[Widget, Unit] =
     deleteFrom(widgets)(Widget.id.partitionKey === "w-1")
 
-  val queryQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val queryQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.DecodingError, Widget]]] =
     query(widgets, limit = 20).whereKey(Widget.id.partitionKey === "w-1").filter(nGte)
 
-  val scanQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val scanQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.DecodingError, Widget]]] =
     scan(widgets, limit = 20).filter(sBetween && nLte)
 }

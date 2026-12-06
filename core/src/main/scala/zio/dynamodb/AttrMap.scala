@@ -16,8 +16,7 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 import Utils.ListUtils
 
 import java.util.{ HashMap => JHashMap }
@@ -62,20 +61,20 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
   /** Like [[getItem]], but `Right(None)` when the field is missing or isn't a map. */
   def getOptionalItem[A](
     field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[ItemError, Option[A]] =
-    getOption[Item](field).fold[Either[ItemError, Option[A]]](Right(None))(item => f(item).map(Some(_)))
+  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[A]] =
+    getOption[Item](field).fold[Either[DecodingError, Option[A]]](Right(None))(item => f(item).map(Some(_)))
 
   /** Decodes each map in the list at `field` with `f`. */
   def getIterableItem[A](
     field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[ItemError, Iterable[A]] =
+  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Iterable[A]] =
     get[Iterable[Item]](field).flatMap[DecodingError, Iterable[A]](xs => xs.forEach(f))
 
   /** Like [[getIterableItem]], but `Right(None)` when the field is missing or isn't a list of maps. */
   def getOptionalIterableItem[A](
     field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[ItemError, Option[Iterable[A]]] = {
-    def maybeTransform(maybeItems: Option[Iterable[Item]]): Either[ItemError, Option[Iterable[A]]] =
+  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[Iterable[A]]] = {
+    def maybeTransform(maybeItems: Option[Iterable[Item]]): Either[DecodingError, Option[Iterable[A]]] =
       maybeItems match {
         case None     => Right(None)
         case Some(xs) => xs.forEach(f).map(Some(_))

@@ -61,7 +61,7 @@ object TableSpec extends ZIOSpecDefault {
       test("decode surfaces a DecodingError for a malformed item rather than throwing") {
         val people = Table[Person]("people")
         val broken = Item("firstName" -> "Ada") // missing lastName / age
-        assert(people.decode(broken))(isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+        assert(people.decode(broken))(isLeft(isSubtype[DynamoDBError.DecodingError](anything)))
       }
     ),
     suite("a codec that does not encode to a map")(

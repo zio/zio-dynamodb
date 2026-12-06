@@ -27,8 +27,9 @@ import scala.util.control.NoStackTrace
  * rather than exceptional JVM conditions — a stack trace would be noise, not signal.
  *
  * Cases: [[DynamoDBError.QueryBuilderError]] (the query was built wrongly; raised before the
- * request is sent), [[DynamoDBError.ItemError]] (a failed condition, or an item that doesn't
- * decode) and [[DynamoDBError.TransactionCancelled]] (DynamoDB cancelled a transaction). Batch
+ * request is sent), [[DynamoDBError.ConditionFailed]] (a write's condition was false),
+ * [[DynamoDBError.DecodingError]] (a stored item doesn't decode) and
+ * [[DynamoDBError.TransactionCancelled]] (DynamoDB cancelled a transaction). Batch
  * operations deliberately don't raise `DynamoDBError` for partial failure — see
  * `Batch.GetResult`/`Batch.WriteResult`'s errors-as-values design instead.
  */
@@ -41,8 +42,6 @@ sealed trait DynamoDBError extends RuntimeException with NoStackTrace with Produ
  * The [[DynamoDBError]] cases and the types they hold.
  */
 object DynamoDBError {
-
-  sealed trait ItemError extends DynamoDBError
 
   /**
    * The query was built wrongly. The query still builds; this is raised when it's run, before that
@@ -81,8 +80,8 @@ object DynamoDBError {
       override def toString: String           = s"${getClass.getSimpleName}($message)"
     }
 
-    /** A modifier set on an operation it has no effect on, e.g. `.where` on a `scan`. */
-    final class UnsupportedModifier private[dynamodb] (message: String) extends Problem(message)
+    /** A request parameter set on an operation it has no effect on, e.g. `.where` on a `scan`. */
+    final class UnsupportedRequestParameter private[dynamodb] (message: String) extends Problem(message)
 
     /** A `query` with no `.whereKey`. */
     final class MissingKeyCondition private[dynamodb] (message: String) extends Problem(message)
@@ -164,91 +163,88 @@ object DynamoDBError {
     def fromString(code: String): CancellationCode = known.getOrElse(code, Other(code))
   }
 
-  object ItemError {
+  /**
+   * A write's condition expression evaluated to false. `item` holds the item as it was when
+   * the write asked for it, which conditional writes do by default. When raised by the
+   * library, the inherited `getCause` is the AWS SDK `ConditionalCheckFailedException` it was
+   * translated from.
+   */
+  final case class ConditionFailed(message: String, item: Option[Item]) extends DynamoDBError
 
-    /**
-     * A write's condition expression evaluated to false. `item` holds the item as it was when
-     * the write asked for it, which conditional writes do by default. When raised by the
-     * library, the inherited `getCause` is the AWS SDK `ConditionalCheckFailedException` it was
-     * translated from.
-     */
-    final case class ConditionFailed(message: String, item: Option[Item]) extends ItemError
+  /**
+   * Composite decoding failure: one or more [[DecodingError.Cause]] entries.
+   *
+   *  Backed by `Array[Cause]` so the codec deriver can convert an
+   *  `ArrayBuffer[Cause]` to a `DecodingError` with a single `toArray` call
+   *  and no cons-cell allocation.  Use `++` to merge two errors; use the
+   *  companion factory methods to construct single-failure instances.
+   */
+  final class DecodingError private ( // TODO: should this be public????
+    private[dynamodb] val underlying: Array[DecodingError.Cause]
+  ) extends DynamoDBError
+      with Product
+      with Serializable {
 
-    /**
-     * Composite decoding failure: one or more [[DecodingError.Cause]] entries.
-     *
-     *  Backed by `Array[Cause]` so the codec deriver can convert an
-     *  `ArrayBuffer[Cause]` to a `DecodingError` with a single `toArray` call
-     *  and no cons-cell allocation.  Use `++` to merge two errors; use the
-     *  companion factory methods to construct single-failure instances.
-     */
-    final class DecodingError private ( // TODO: should this be public????
-      private[dynamodb] val underlying: Array[DecodingError.Cause]
-    ) extends ItemError
-        with Product
-        with Serializable {
+    def causes: Chunk[DecodingError.Cause] = Chunk.fromArray(underlying)
 
-      def causes: Chunk[DecodingError.Cause] = Chunk.fromArray(underlying)
+    def message: String = underlying.iterator.map(_.message).mkString("; ")
 
-      def message: String = underlying.iterator.map(_.message).mkString("; ")
+    def ++(other: DecodingError): DecodingError =
+      new DecodingError(underlying ++ other.underlying)
 
-      def ++(other: DecodingError): DecodingError =
-        new DecodingError(underlying ++ other.underlying)
+    // Product — required because DynamoDBError extends Product
+    def canEqual(other: Any): Boolean  = other.isInstanceOf[DecodingError]
+    def productArity: Int              = 1
+    def productElement(n: Int): Any    = n match {
+      case 0 => causes
+      case _ => throw new IndexOutOfBoundsException(n.toString)
+    }
+    override def productPrefix: String = "DecodingError"
+    override def toString: String      = s"DecodingError($message)"
+  }
 
-      // Product — required because DynamoDBError extends Product
-      def canEqual(other: Any): Boolean  = other.isInstanceOf[DecodingError]
-      def productArity: Int              = 1
-      def productElement(n: Int): Any    = n match {
-        case 0 => causes
-        case _ => throw new IndexOutOfBoundsException(n.toString)
-      }
-      override def productPrefix: String = "DecodingError"
-      override def toString: String      = s"DecodingError($message)"
+  object DecodingError {
+
+    /** One contributing cause within a composite [[DecodingError]]. */
+    sealed trait Cause { def message: String }
+
+    /** A required field was absent from the DynamoDB item map. */
+    final case class MissingField(field: String) extends Cause {
+      def message: String = s"missing field '$field'"
     }
 
-    object DecodingError {
-
-      /** One contributing cause within a composite [[DecodingError]]. */
-      sealed trait Cause { def message: String }
-
-      /** A required field was absent from the DynamoDB item map. */
-      final case class MissingField(field: String) extends Cause {
-        def message: String = s"missing field '$field'"
-      }
-
-      /** An attribute value had the wrong DynamoDB type. */
-      final case class TypeMismatch(field: String, expected: String, got: String) extends Cause {
-        def message: String = s"field '$field': expected $expected, got $got"
-      }
-
-      /** General decode failure (catch-all for errors without a dedicated type). */
-      final case class Failure(message: String) extends Cause
-
-      // -- Factories ---------------------------------------------------------
-
-      /** Single free-form message — used by LL codecs and backward-compat sites. */
-      def apply(message: String): DecodingError =
-        new DecodingError(Array(Failure(message)))
-
-      /**
-       * Build from a pre-populated array — used by the codec deriver to finalize
-       *  an `ArrayBuffer[Cause]` in one `toArray` call.
-       */
-      private[dynamodb] def apply(causes: Array[Cause]): DecodingError =
-        new DecodingError(causes)
-
-      def failure(detail: String): DecodingError =
-        new DecodingError(Array(Failure(detail)))
-
-      def missingField(field: String): DecodingError =
-        new DecodingError(Array(MissingField(field)))
-
-      def typeMismatch(
-        field: String,
-        expected: String,
-        got: String
-      ): DecodingError =
-        new DecodingError(Array(TypeMismatch(field, expected, got)))
+    /** An attribute value had the wrong DynamoDB type. */
+    final case class TypeMismatch(field: String, expected: String, got: String) extends Cause {
+      def message: String = s"field '$field': expected $expected, got $got"
     }
+
+    /** General decode failure (catch-all for errors without a dedicated type). */
+    final case class Failure(message: String) extends Cause
+
+    // -- Factories ---------------------------------------------------------
+
+    /** Single free-form message — used by LL codecs and backward-compat sites. */
+    def apply(message: String): DecodingError =
+      new DecodingError(Array(Failure(message)))
+
+    /**
+     * Build from a pre-populated array — used by the codec deriver to finalize
+     *  an `ArrayBuffer[Cause]` in one `toArray` call.
+     */
+    private[dynamodb] def apply(causes: Array[Cause]): DecodingError =
+      new DecodingError(causes)
+
+    def failure(detail: String): DecodingError =
+      new DecodingError(Array(Failure(detail)))
+
+    def missingField(field: String): DecodingError =
+      new DecodingError(Array(MissingField(field)))
+
+    def typeMismatch(
+      field: String,
+      expected: String,
+      got: String
+    ): DecodingError =
+      new DecodingError(Array(TypeMismatch(field, expected, got)))
   }
 }

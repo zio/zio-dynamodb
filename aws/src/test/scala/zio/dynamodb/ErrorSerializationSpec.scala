@@ -68,7 +68,7 @@ object ErrorSerializationSpec extends ZIOSpecDefault {
   private val details =
     AwsErrorDetails.builder().errorCode("ConditionalCheckFailedException").serviceName("DynamoDb").build()
 
-  private val conditionFailed: DynamoDBError.ItemError.ConditionFailed =
+  private val conditionFailed: DynamoDBError.ConditionFailed =
     AwsCodecs.fromConditionalCheckFailedException(
       ConditionalCheckFailedException
         .builder()
@@ -129,7 +129,7 @@ object ErrorSerializationSpec extends ZIOSpecDefault {
     },
     test("QueryBuilderError round-trips with every problem") {
       val error = DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.InvalidPath("a..b")) ++
-        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedModifier("'.where'"))
+        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedRequestParameter("'.where'"))
       assertTrue(roundTrip(error) == Right(error))
     },
     test("TransactionCancelled round-trips, reasons' items and AWS cause included") {

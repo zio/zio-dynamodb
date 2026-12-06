@@ -251,7 +251,7 @@ object CodecPathSpec extends ZIOSpecDefault {
       val weirdTypeId                      = summon[Schema[Weird]].reflect.typeId
       val dummyCodec: DynamoDBCodec[Weird] = new DynamoDBCodec[Weird] {
         def encoder: Encoder[Weird] = _ => AttributeValue.Null
-        def decoder: Decoder[Weird] = _ => Left(DynamoDBError.ItemError.DecodingError.failure("dummy"))
+        def decoder: Decoder[Weird] = _ => Left(DynamoDBError.DecodingError.failure("dummy"))
       }
       val cfg                              = DynamoDBCodecDeriver.withInstance(dummyCodec)(weirdTypeId)
       val root                             = summon[Schema[Holder]].deriving(cfg).derive

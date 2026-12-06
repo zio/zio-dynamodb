@@ -122,7 +122,7 @@ object OopModelLowLevelApiSpec extends DynamoDBLocalSpec {
             decoded = page.items.map(codec.fromItem).toSet
           } yield assertTrue(
             page.items.length == 2,
-            decoded == Set[Either[DynamoDBError.ItemError.DecodingError, OopInvoice]](
+            decoded == Set[Either[DynamoDBError.DecodingError, OopInvoice]](
               Right(OopBilledMonthly(1, 42.0, 3)),
               Right(OopBilledYearly(2, 42.0, 2024))
             )

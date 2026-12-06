@@ -49,7 +49,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
   UpdateItemRequest,
   UpdateItemResponse
 }
-import zio.dynamodb.DynamoDBError.ItemError.ConditionFailed
+import zio.dynamodb.DynamoDBError.ConditionFailed
 import zio.dynamodb.ProjectionExpression.$
 import zio.test.Assertion._
 import zio.test._
@@ -108,7 +108,7 @@ object ConditionFailedTranslationSpec extends ZIOSpecDefault {
       .build()
       .asInstanceOf[ProvisionedThroughputExceededException]
 
-  def spec = suite("ConditionalCheckFailedException → ItemError.ConditionFailed (single-item writes)")(
+  def spec = suite("ConditionalCheckFailedException → DynamoDBError.ConditionFailed (single-item writes)")(
     test("conditional put: translated, with the existing item decoded") {
       val (client, _) = writeClient(ccfeWithItem)
       assert(run(client, conditionalPut))(

@@ -93,7 +93,7 @@ object Lists {
   val putQuery: DynamoDBQuery[Catalog, Unit] =
     put(catalogs, Catalog("c-1", List("x"), Vector(1), List(LineItem("sku-1", 1)), List(Shape.Circle(1.0))))
 
-  val getQuery: DynamoDBQuery[Catalog, Option[Either[DynamoDBError.ItemError.DecodingError, Catalog]]] =
+  val getQuery: DynamoDBQuery[Catalog, Option[Either[DynamoDBError.DecodingError, Catalog]]] =
     get(catalogs)(Catalog.id.partitionKey === "c-1")
 
   val updateQuery: DynamoDBQuery[Catalog, Unit] =
@@ -102,9 +102,9 @@ object Lists {
   val deleteQuery: DynamoDBQuery[Catalog, Unit] =
     deleteFrom(catalogs)(Catalog.id.partitionKey === "c-1")
 
-  val queryQuery: DynamoDBQuery[Catalog, Page[Either[DynamoDBError.ItemError.DecodingError, Catalog]]] =
+  val queryQuery: DynamoDBQuery[Catalog, Page[Either[DynamoDBError.DecodingError, Catalog]]] =
     query(catalogs, limit = 20).whereKey(Catalog.id.partitionKey === "c-1").filter(nameExists)
 
-  val scanQuery: DynamoDBQuery[Catalog, Page[Either[DynamoDBError.ItemError.DecodingError, Catalog]]] =
+  val scanQuery: DynamoDBQuery[Catalog, Page[Either[DynamoDBError.DecodingError, Catalog]]] =
     scan(catalogs, limit = 20).filter(itemQtyGt)
 }

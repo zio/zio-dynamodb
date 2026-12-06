@@ -86,7 +86,6 @@ import software.amazon.awssdk.services.dynamodb.model.{
   WriteRequest
 }
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
 
 import java.util.{ HashMap => JHashMap, Map => JMap }
 import scala.collection.JavaConverters._
@@ -821,9 +820,9 @@ private[dynamodb] object AwsCodecs {
     error
   }
 
-  def fromConditionalCheckFailedException(e: ConditionalCheckFailedException): DynamoDBError.ItemError.ConditionFailed =
+  def fromConditionalCheckFailedException(e: ConditionalCheckFailedException): DynamoDBError.ConditionFailed =
     withCause(
-      DynamoDBError.ItemError.ConditionFailed(
+      DynamoDBError.ConditionFailed(
         Option(e.getMessage).getOrElse("The conditional request failed"),
         if (e.hasItem && !e.item.isEmpty) Some(fromAwsItem(e.item)) else None
       ),

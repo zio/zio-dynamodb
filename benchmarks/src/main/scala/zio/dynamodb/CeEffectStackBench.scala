@@ -26,7 +26,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model._
 import zio.blocks.schema.{ CompanionOptics, NameMapper }
 import zio.dynamodb.BenchmarkDomain._
-import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExprApi, DdbKeyExpr }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
@@ -290,14 +289,14 @@ class CeEffectStackBench extends BaseBenchmark {
 
   // ── Step 2: pre-built queries (set in @Setup) ───────────────────────────
 
-  private var prebuiltGetQuery: DynamoDBQuery[Person, Option[Either[ItemError.DecodingError, Person]]]          = uninitialized
+  private var prebuiltGetQuery: DynamoDBQuery[Person, Option[Either[DynamoDBError.DecodingError, Person]]]          = uninitialized
   private var prebuiltPutQuery: DynamoDBQuery[Person, Unit]                     = uninitialized
   private var prebuiltUpdateQuery: DynamoDBQuery[Person, Unit]                  = uninitialized
   // UpdateItem never falls back to defaultRetryPolicy (Interpreter.withExplicitRetryOnly) —
   // the only way it ever retries is an explicit request-level policy, so that's what this
   // isolates, unlike Get/Put's interpreterWithRetryPolicy counterparts below.
   private var prebuiltUpdateQueryWithRetryPolicy: DynamoDBQuery[Person, Unit]   = uninitialized
-  private var prebuiltBigGetQuery: DynamoDBQuery[BigRecord, Option[Either[ItemError.DecodingError, BigRecord]]] = uninitialized
+  private var prebuiltBigGetQuery: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] = uninitialized
   private var prebuiltBigPutQuery: DynamoDBQuery[BigRecord, Unit]            = uninitialized
 
   @Setup def setup(): Unit = {
@@ -324,7 +323,7 @@ class CeEffectStackBench extends BaseBenchmark {
   // ── Benchmarks ──────────────────────────────────────────────────────────
 
   /** blocks-dynamodb: typed HL get via CE interpreter with canned response. */
-  @Benchmark def blocksGet: Option[Either[ItemError.DecodingError, Person]] =
+  @Benchmark def blocksGet: Option[Either[DynamoDBError.DecodingError, Person]] =
     interpreter
       .run(DdbExprApi.get(personDdbTable)(PersonOps.id.partitionKey === personId))
       .unsafeRunSync()
@@ -346,11 +345,11 @@ class CeEffectStackBench extends BaseBenchmark {
   // ── Step 2: pre-built ───────────────────────────────────────────────────
 
   /** Step 2: query pre-built in Setup — only IO + interpreter overhead per call. */
-  @Benchmark def blocksGetPrebuilt: Option[Either[ItemError.DecodingError, Person]] =
+  @Benchmark def blocksGetPrebuilt: Option[Either[DynamoDBError.DecodingError, Person]] =
     interpreter.run(prebuiltGetQuery).unsafeRunSync()
 
   /** Same as blocksGetPrebuilt, but with an active defaultRetryPolicy — see interpreterWithRetryPolicy. */
-  @Benchmark def blocksGetPrebuiltWithRetryPolicy: Option[Either[ItemError.DecodingError, Person]] =
+  @Benchmark def blocksGetPrebuiltWithRetryPolicy: Option[Either[DynamoDBError.DecodingError, Person]] =
     interpreterWithRetryPolicy.run(prebuiltGetQuery).unsafeRunSync()
 
   /** Step 2: query pre-built in Setup — only IO + interpreter overhead per call. */
@@ -364,7 +363,7 @@ class CeEffectStackBench extends BaseBenchmark {
   // ── Construction-only (no run) — isolates DdbExprApi.get/put allocation ────
 
   /** Construction only: DdbExprApi.get, never interpreted/run. Isolates query-building cost. */
-  @Benchmark def blocksGetConstructOnly: DynamoDBQuery[Person, Option[Either[ItemError.DecodingError, Person]]] =
+  @Benchmark def blocksGetConstructOnly: DynamoDBQuery[Person, Option[Either[DynamoDBError.DecodingError, Person]]] =
     DdbExprApi.get(personDdbTable)(PersonOps.id.partitionKey === personId)
 
   /** Construction only: DdbExprApi.put, never interpreted/run. Isolates query-building cost. */
@@ -402,7 +401,7 @@ class CeEffectStackBench extends BaseBenchmark {
   //    and decodes the updated item, so blocksUpdateBig12 asks for ALL_NEW too; NoReturn is the
   //    default blocks update, and ConstructOnly isolates path resolution + literal encoding.
 
-  @Benchmark def blocksUpdateBig12: Option[Either[ItemError.DecodingError, BigRecord]] =
+  @Benchmark def blocksUpdateBig12: Option[Either[DynamoDBError.DecodingError, BigRecord]] =
     interpreter
       .run(
         DdbExprApi
@@ -450,7 +449,7 @@ class CeEffectStackBench extends BaseBenchmark {
 
   // ── BigRecord (~26 fields, nested + sum types) — realistic-payload variants ─
 
-  @Benchmark def blocksGetBig: Option[Either[ItemError.DecodingError, BigRecord]] =
+  @Benchmark def blocksGetBig: Option[Either[DynamoDBError.DecodingError, BigRecord]] =
     interpreter
       .run(DdbExprApi.get(bigDdbTable)(BigRecordOps.id.partitionKey === bigId))
       .unsafeRunSync()
@@ -466,13 +465,13 @@ class CeEffectStackBench extends BaseBenchmark {
   @Benchmark def scanamoPutBig: Unit =
     IO.delay(scanamo.exec(bigScanamoTable.put(bigRecord))).unsafeRunSync()
 
-  @Benchmark def blocksGetBigPrebuilt: Option[Either[ItemError.DecodingError, BigRecord]] =
+  @Benchmark def blocksGetBigPrebuilt: Option[Either[DynamoDBError.DecodingError, BigRecord]] =
     interpreter.run(prebuiltBigGetQuery).unsafeRunSync()
 
   @Benchmark def blocksPutBigPrebuilt: Unit =
     interpreter.run(prebuiltBigPutQuery).unsafeRunSync()
 
-  @Benchmark def blocksGetBigConstructOnly: DynamoDBQuery[BigRecord, Option[Either[ItemError.DecodingError, BigRecord]]] =
+  @Benchmark def blocksGetBigConstructOnly: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] =
     DdbExprApi.get(bigDdbTable)(BigRecordOps.id.partitionKey === bigId)
 
   @Benchmark def blocksPutBigConstructOnly: DynamoDBQuery[BigRecord, Unit] =
@@ -501,7 +500,7 @@ class CeEffectStackBench extends BaseBenchmark {
       .where(BigRecordOps.priceMinor > 0L)
 
   /** Construction only: scan + a 2-segment nested-field `.filter`, default config. */
-  @Benchmark def blocksScanBigNestedFilterConstructOnly: DynamoDBQuery[BigRecord, Page[Either[ItemError.DecodingError, BigRecord]]] =
+  @Benchmark def blocksScanBigNestedFilterConstructOnly: DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]] =
     DdbExprApi.scan(bigDdbTable, 20).filter(BigRecordOps.auditVersion > 0)
 
 }

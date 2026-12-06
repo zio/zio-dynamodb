@@ -67,7 +67,7 @@ object NestedRecords {
   val putQuery: DynamoDBQuery[Order, Unit] =
     put(orders, Order("o-1", Address("Main St", GeoPoint(51.5, -0.1))))
 
-  val getQuery: DynamoDBQuery[Order, Option[Either[DynamoDBError.ItemError.DecodingError, Order]]] =
+  val getQuery: DynamoDBQuery[Order, Option[Either[DynamoDBError.DecodingError, Order]]] =
     get(orders)(Order.id.partitionKey === "o-1")
 
   val updateQuery: DynamoDBQuery[Order, Unit] =
@@ -76,9 +76,9 @@ object NestedRecords {
   val deleteQuery: DynamoDBQuery[Order, Unit] =
     deleteFrom(orders)(Order.id.partitionKey === "o-1")
 
-  val queryQuery: DynamoDBQuery[Order, Page[Either[DynamoDBError.ItemError.DecodingError, Order]]] =
+  val queryQuery: DynamoDBQuery[Order, Page[Either[DynamoDBError.DecodingError, Order]]] =
     query(orders, limit = 20).whereKey(Order.id.partitionKey === "o-1").filter(latGt)
 
-  val scanQuery: DynamoDBQuery[Order, Page[Either[DynamoDBError.ItemError.DecodingError, Order]]] =
+  val scanQuery: DynamoDBQuery[Order, Page[Either[DynamoDBError.DecodingError, Order]]] =
     scan(orders, limit = 20).filter(inBothHemispheres)
 }

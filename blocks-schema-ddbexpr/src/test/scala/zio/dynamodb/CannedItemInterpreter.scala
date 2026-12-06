@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -38,7 +38,7 @@ final class CannedItemInterpreter(item: Option[Item]) extends AbstractInterprete
     DummyIO(() => (fa.unsafeRun(), fb.unsafeRun()))
   protected def productPar[A, B](fa: DummyIO[A], fb: DummyIO[B]): DummyIO[(A, B)]     = product(fa, fb)
   protected def fail[A](e: DynamoDBError): DummyIO[A]                                 = DummyIO(() => throw e)
-  protected def absolve[A](fa: DummyIO[Either[ItemError, A]]): DummyIO[A]             =
+  protected def absolve[A](fa: DummyIO[Either[DecodingError, A]]): DummyIO[A]         =
     fa.map(_.fold(e => throw e, identity))
   private[dynamodb] def sleep(d: FiniteDuration): DummyIO[Unit]                       = DummyIO.succeed(())
   private[dynamodb] def attempt[A](fa: DummyIO[A]): DummyIO[Either[Throwable, A]]     =

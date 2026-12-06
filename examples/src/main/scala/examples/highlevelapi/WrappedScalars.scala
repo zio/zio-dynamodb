@@ -65,7 +65,7 @@ object WrappedScalars {
   val putQuery: DynamoDBQuery[Widget, Unit] =
     put(widgets, Widget(Sku("SKU-1"), Weight(10)))
 
-  val getQuery: DynamoDBQuery[Widget, Option[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val getQuery: DynamoDBQuery[Widget, Option[Either[DynamoDBError.DecodingError, Widget]]] =
     get(widgets)(Widget.sku.partitionKey === Sku("SKU-1"))
 
   val updateQuery: DynamoDBQuery[Widget, Unit] =
@@ -74,9 +74,9 @@ object WrappedScalars {
   val deleteQuery: DynamoDBQuery[Widget, Unit] =
     deleteFrom(widgets)(Widget.sku.partitionKey === Sku("SKU-1"))
 
-  val queryQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val queryQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.DecodingError, Widget]]] =
     query(widgets, limit = 20).whereKey(Widget.sku.partitionKey === Sku("SKU-1")).filter(weightGt)
 
-  val scanQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.ItemError.DecodingError, Widget]]] =
+  val scanQuery: DynamoDBQuery[Widget, Page[Either[DynamoDBError.DecodingError, Widget]]] =
     scan(widgets, limit = 20).filter(skuEq)
 }

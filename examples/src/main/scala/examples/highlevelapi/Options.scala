@@ -90,7 +90,7 @@ object Options {
   val putQuery: DynamoDBQuery[Profile, Unit] =
     put(profiles, Profile("alice", Some(1), Some(List("x")), Some(Map("views" -> 1)), None, Some(Status.Active)))
 
-  val getQuery: DynamoDBQuery[Profile, Option[Either[DynamoDBError.ItemError.DecodingError, Profile]]] =
+  val getQuery: DynamoDBQuery[Profile, Option[Either[DynamoDBError.DecodingError, Profile]]] =
     get(profiles)(Profile.name.partitionKey === "alice")
 
   val updateQuery: DynamoDBQuery[Profile, Unit] =
@@ -99,9 +99,9 @@ object Options {
   val deleteQuery: DynamoDBQuery[Profile, Unit] =
     deleteFrom(profiles)(Profile.name.partitionKey === "alice")
 
-  val queryQuery: DynamoDBQuery[Profile, Page[Either[DynamoDBError.ItemError.DecodingError, Profile]]] =
+  val queryQuery: DynamoDBQuery[Profile, Page[Either[DynamoDBError.DecodingError, Profile]]] =
     query(profiles, limit = 20).whereKey(Profile.name.partitionKey === "alice").filter(hasScore)
 
-  val scanQuery: DynamoDBQuery[Profile, Page[Either[DynamoDBError.ItemError.DecodingError, Profile]]] =
+  val scanQuery: DynamoDBQuery[Profile, Page[Either[DynamoDBError.DecodingError, Profile]]] =
     scan(profiles, limit = 20).filter(tagExists)
 }

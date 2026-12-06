@@ -2870,11 +2870,11 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   private def holderWith(levels: AttributeValue): AttributeValue =
     AttributeValue.Map(Map(AttributeValue.String("levels") -> levels))
 
-  private val oneTwo: Set[Byte]                                                                        = Set(1.toByte, 2.toByte)
-  private val oneTwoNumbers: AttributeValue                                                            = AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(2)))
-  private val oneTwoLegacyList: AttributeValue                                                         =
+  private val oneTwo: Set[Byte]                                                              = Set(1.toByte, 2.toByte)
+  private val oneTwoNumbers: AttributeValue                                                  = AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(2)))
+  private val oneTwoLegacyList: AttributeValue                                               =
     AttributeValue.List(List(AttributeValue.Binary(Array(1.toByte)), AttributeValue.Binary(Array(2.toByte))))
-  private val decodedOneTwo: Either[zio.dynamodb.DynamoDBError.ItemError.DecodingError, ByteSetHolder] =
+  private val decodedOneTwo: Either[zio.dynamodb.DynamoDBError.DecodingError, ByteSetHolder] =
     Right(ByteSetHolder(oneTwo))
 
   private def legacyBytes(av: Option[AttributeValue]): Option[Set[List[Byte]]] = av match {

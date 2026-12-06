@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,7 +45,7 @@ object FutureRetryPolicySpec extends ZIOSpecDefault {
       protected def product[A, B](fa: Future[A], fb: Future[B]): Future[(A, B)]        = fa.zip(fb)
       protected def productPar[A, B](fa: Future[A], fb: Future[B]): Future[(A, B)]     = fa.zip(fb)
       protected def fail[A](e: DynamoDBError): Future[A]                               = Future.failed(e)
-      protected def absolve[A](fa: Future[Either[ItemError, A]]): Future[A]            =
+      protected def absolve[A](fa: Future[Either[DecodingError, A]]): Future[A]        =
         fa.flatMap {
           case Right(a) => Future.successful(a)
           case Left(e)  => Future.failed(e)

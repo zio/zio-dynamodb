@@ -19,7 +19,7 @@ package zio.dynamodb
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ ItemError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.{ DecodingError, QueryBuilderError }
 import zio.dynamodb.DynamoDBError.QueryBuilderError.Problem
 
 // -- Base trait ----------------------------------------------------------
@@ -57,7 +57,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   protected def product[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def productPar[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def fail[A](e: DynamoDBError): F[A]
-  protected def absolve[A](fa: F[Either[ItemError, A]]): F[A]
+  protected def absolve[A](fa: F[Either[DecodingError, A]]): F[A]
 
   // Retry primitives — also private[dynamodb] for the same reason.
   private[dynamodb] def sleep(d: FiniteDuration): F[Unit]
@@ -445,7 +445,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
     if (withReturnValues.isEmpty) Nil
     else
       List(
-        new QueryBuilderError.UnsupportedModifier(
+        new QueryBuilderError.UnsupportedRequestParameter(
           "transactWriteItems returns no items, so ReturnValues (.returning) is not supported " +
             s"inside a transaction; got it on: ${withReturnValues.mkString(", ")}"
         )
@@ -455,7 +455,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   // A transaction runs as one request and encodes only each item's target, expressions and
   // returnValuesOnConditionCheckFailure; capacity and metrics are set on the transaction itself.
   // A get item's consistency isn't checked: transactional reads are serializable, which satisfies it.
-  private def validateTransactItemModifiers(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] = {
+  private def validateTransactItemParameters(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] = {
     def write(
       name: String,
       retryPolicy: Option[RetryPolicy],
@@ -483,8 +483,8 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
           (if (hasRetry) List("zio-dynamodb doesn't retry transactions (the AWS SDK's own retries still apply)")
            else Nil)
       List(
-        new QueryBuilderError.UnsupportedModifier(
-          s"a transaction runs as one request, so these item-level modifiers have no effect: ${ignored.mkString(", ")}" +
+        new QueryBuilderError.UnsupportedRequestParameter(
+          s"a transaction runs as one request, so these item-level request parameters have no effect: ${ignored.mkString(", ")}" +
             s"; ${remedies.mkString("; ")}"
         )
       )
@@ -565,7 +565,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
         }
       case q: DynamoDBQuery.TransactGetItems   =>
         failOrRun(
-          pathProblems ::: validateTransactionSize(q.getItems.length) ::: validateTransactItemModifiers(q.getItems)
+          pathProblems ::: validateTransactionSize(q.getItems.length) ::: validateTransactItemParameters(q.getItems)
         )(runTransactGetItems(q).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.TransactWriteItems =>
         // Items are independent, so every item that failed while building is reported, with the
@@ -580,7 +580,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
         }
         val problems                               =
           pathProblems ::: validateTransactionSize(q.writeItems.length) ::: validateTransactWriteItems(leaves) :::
-            validateTransactWriteReturnValues(leaves) ::: validateTransactItemModifiers(leaves) :::
+            validateTransactWriteReturnValues(leaves) ::: validateTransactItemParameters(leaves) :::
             validateTransactWriteItemsFailures(leaves)
         withProblems(failed, problems) match {
           case Some(err) => fail(err)
@@ -611,7 +611,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case DynamoDBQuery.Succeed(v)            => pure(v())
       case DynamoDBQuery.Fail(e)               => fail(e())
       case a: DynamoDBQuery.Absolve[_, _]      =>
-        absolve(runAny(a.query).asInstanceOf[F[Either[ItemError, Any]]])
+        absolve(runAny(a.query).asInstanceOf[F[Either[DecodingError, Any]]])
     }
 
   // Drives both the effect-level retry (transient failures, via withOptionalRetryTracked) and

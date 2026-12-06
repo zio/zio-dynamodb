@@ -193,7 +193,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             _      <- interpreter.run(DdbExprApi.put(table, Score("alice", 42)))
             result <-
               interpreter.run(DdbExprApi.put(table, Score("alice", 99)).where(Score.id.attributeNotExists)).either
-          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       },
       test("put with between condition succeeds when existing value is in range") {
@@ -227,7 +227,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             _      <- interpreter.run(DdbExprApi.put(table, Score("alice", 42)))
             result <-
               interpreter.run(DdbExprApi.put(table, Score("alice", 99)).where(Score.score.between(50, 100))).either
-          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       },
       test("put with in condition succeeds when existing value matches") {
@@ -539,7 +539,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                             .where(Score.score.between(50, 100))
                         )
                         .either
-          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       }
     )
@@ -624,7 +624,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                             .where(Score.score.between(50, 100))
                         )
                         .either
-          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+          } yield assert(result)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       }
     )
@@ -776,7 +776,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                          )
                          .either
             rawItem <- interpreter.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "r1")))
-          } yield assert(missed)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything))) &&
+          } yield assert(missed)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything))) &&
             assertTrue(
               rawItem.flatMap(_.map.get("sensor")).contains(storedSensor("probe-2"))
             )
@@ -882,10 +882,10 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
 
   private val existingItem: Item = Item("id" -> "alice", "score" -> 42)
 
-  // A failed condition fails the effect with ItemError.ConditionFailed - typed, but in F like every
+  // A failed condition fails the effect with DynamoDBError.ConditionFailed - typed, but in F like every
   // other failure; `item` carries the raw existing item when AllOld is requested.
   private def conditionFailedWithItem(item: Option[Item]): Assertion[Either[Throwable, Any]] =
-    isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](hasField("item", _.item, equalTo(item))))
+    isLeft(isSubtype[DynamoDBError.ConditionFailed](hasField("item", _.item, equalTo(item))))
 
   private val conditionalWriteTests: Spec[DynamoDBEnv, Throwable] =
     suite("conditional writes: a failed condition fails F with ConditionFailed")(
@@ -1024,7 +1024,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
       }
     )
 
-  private type Returned = Option[Either[DynamoDBError.ItemError.DecodingError, Score]]
+  private type Returned = Option[Either[DynamoDBError.DecodingError, Score]]
 
   // .returning(...) asks DynamoDB for an item back, and the type says so: None = nothing returned,
   // Left = it didn't decode.
@@ -1067,7 +1067,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(tableName, Item("id" -> "alice", "score" -> "not-a-number")))
             result <- DdbExprApi.put(table, Score("alice", 99)).returning(ReturnValues.AllOld).execute(interpreter)
-          } yield assert(result)(isSome(isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything))))
+          } yield assert(result)(isSome(isLeft(isSubtype[DynamoDBError.DecodingError](anything))))
         }
       },
       test("conditional + returning: condition holds -> Some(Right(old)); fails -> ConditionFailed in F") {
@@ -1084,7 +1084,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             holds <- write(42)
             fails <- write(42).either
           } yield assertTrue(holds.contains(Right(Score("alice", 42)))) &&
-            assert(fails)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+            assert(fails)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       }
     )

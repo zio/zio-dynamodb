@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.dynamodb.QueryBuilderErrorAssertions._
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand.ValueOperand
@@ -85,7 +85,7 @@ object InterpreterSpec extends ZIOSpecDefault {
 
     suite("Fail law")(
       test("propagates DynamoDBError directly as the thrown exception") {
-        val error   = ItemError.DecodingError("not found")
+        val error   = DynamoDBError.DecodingError("not found")
         val attempt = scala.util.Try(eval(DynamoDBQuery.Fail(() => error)))
         assert(attempt.failed.get)(isSubtype[DynamoDBError](anything))
       }
@@ -93,12 +93,12 @@ object InterpreterSpec extends ZIOSpecDefault {
 
     suite("Absolve law")(
       test("Right unwraps the value") {
-        val q = DynamoDBQuery(Right(42): Either[ItemError, Int])
+        val q = DynamoDBQuery(Right(42): Either[DecodingError, Int])
         assertTrue(eval(DynamoDBQuery.Absolve(q)) == 42)
       },
       test("Left propagates DynamoDBError directly as the thrown exception") {
-        val error   = ItemError.DecodingError("missing")
-        val q       = DynamoDBQuery(Left(error): Either[ItemError, Int])
+        val error   = DynamoDBError.DecodingError("missing")
+        val q       = DynamoDBQuery(Left(error): Either[DecodingError, Int])
         val attempt = scala.util.Try(eval(DynamoDBQuery.Absolve(q)))
         assert(attempt.failed.get)(isSubtype[DynamoDBError](anything))
       }
@@ -178,7 +178,7 @@ object InterpreterSpec extends ZIOSpecDefault {
         assertTrue(eval(DynamoDBQuery.succeed(99)) == 99)
       },
       test("fail constructs a Fail query that throws a DynamoDBError on run") {
-        val error   = DynamoDBError.ItemError.DecodingError("oops")
+        val error   = DynamoDBError.DecodingError("oops")
         val q       = DynamoDBQuery.fail(error)
         val attempt = scala.util.Try(eval(q))
         assert(attempt.failed.get)(isSubtype[DynamoDBError](anything))

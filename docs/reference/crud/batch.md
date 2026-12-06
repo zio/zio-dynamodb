@@ -27,7 +27,7 @@ even with the SDK client's own retries left on.
 AWS takes capacity and item collection metrics only for the whole batch: an entry in a batch write
 is just an item (put) or a key (delete), and a batch get lists keys per table. So set `.capacity`,
 `.metrics` and `.withRetryPolicy` on the batch; the same settings on an individual item fail the
-batch with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier` problem for each such item
+batch with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter` problem for each such item
 when it runs, before any request is sent.
 
 A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `ConsistentRead`, so every
