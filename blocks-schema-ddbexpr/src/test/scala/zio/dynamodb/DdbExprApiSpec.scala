@@ -98,7 +98,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       // Range expressions (sk > / between / beginsWith) on get are now a compile-time error:
       // DdbExprApi.get takes DdbKeyExpr.PrimaryKey, which KeyRange does not satisfy.
     ),
-    suite("write modifiers")(
+    suite("write request parameters")(
       test("capacity / metrics / withRetryPolicy compose in any order with .where / .returning") {
         val total: ReturnConsumedCapacity                                             = ReturnConsumedCapacity.Total
         val size: ReturnItemCollectionMetrics                                         = ReturnItemCollectionMetrics.Size
@@ -168,7 +168,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
           DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).returning(ReturnValues.AllOld)
         )
         assert(scala.util.Try(run(q)).toEither)(
-          isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
         )
       },
       test("accepts plain and conditional writes") {

@@ -54,7 +54,7 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
   def spec = suite("QueryBuilderError")(
     suite("the composite")(
       test("message joins every problem's message, in order") {
-        val e = QueryBuilderError(new InvalidPath("a")) ++ QueryBuilderError(new UnsupportedModifier("b"))
+        val e = QueryBuilderError(new InvalidPath("a")) ++ QueryBuilderError(new UnsupportedRequestParameter("b"))
         assertTrue(e.message == "a; b", e.getMessage == "a; b", e.problems.map(_.message) == List("a", "b"))
       },
       test("problems are equal when their kind and message are") {
@@ -69,9 +69,9 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
       test("combine keeps every problem of two QueryBuilderErrors") {
         val combined = DynamoDBError.combine(
           QueryBuilderError(new InvalidPath("a")),
-          QueryBuilderError(new UnsupportedModifier("b"))
+          QueryBuilderError(new UnsupportedRequestParameter("b"))
         )
-        assert(combined)(hasProblemKinds(classOf[InvalidPath], classOf[UnsupportedModifier]))
+        assert(combined)(hasProblemKinds(classOf[InvalidPath], classOf[UnsupportedRequestParameter]))
       },
       test("combine raises any other error as it is, whichever comes first") {
         val other = DynamoDBError.DecodingError("not a map")
@@ -92,7 +92,7 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
       },
       test("a transaction with an item it can't hold and a write with .returning") {
         assert(runFailure(transactionWithBadItemAndReturning))(
-          hasProblemKinds(classOf[InvalidTransaction], classOf[UnsupportedModifier])
+          hasProblemKinds(classOf[InvalidTransaction], classOf[UnsupportedRequestParameter])
         )
       },
       test("a transaction reports every item that failed while building") {
@@ -114,11 +114,11 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
     ),
     test("a .where after the query has failed still reports the condition's problems") {
       val q = DynamoDBQuery.putItem(table, item).toQuery.indexName("i").where($("a..b") === 1)
-      assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedModifier], classOf[InvalidPath]))
+      assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedRequestParameter], classOf[InvalidPath]))
     },
-    test("after an unsupported modifier, later modifiers are not reported: the operation is gone") {
+    test("after an unsupported request parameter, later request parameters are not reported: the operation is gone") {
       val q = DynamoDBQuery.getItem(table, pk).indexName("i").withRetryPolicy(RetryPolicy.NoRetry)
-      assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedModifier]))
+      assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedRequestParameter]))
     }
   )
 }

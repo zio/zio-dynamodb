@@ -77,11 +77,15 @@ object ScanSegmentSpec extends ZIOSpecDefault {
       assert(q)(isSubtype[DynamoDBQuery.Scan](hasField("segment", _.segment, equalTo(seg)))) &&
       assert(q)(isSubtype[DynamoDBQuery.Scan](hasField("totalSegments", _.totalSegments, equalTo(tot))))
     },
-    test("fails with UnsupportedModifier on non-Scan queries") {
+    test("fails with UnsupportedRequestParameter on non-Scan queries") {
       val base = DynamoDBQuery.getItem(table, PrimaryKey("id" -> "x"))
       assert(base.segment(1, 4))(
         isSubtype[DynamoDBQuery.Fail](
-          hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          hasField(
+            "error",
+            _.error(),
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)
+          )
         )
       )
     },

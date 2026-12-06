@@ -211,9 +211,9 @@ def example(implicit interp: Interpreter[zio.Task]) =
     .catchSome { case DynamoDBError.ConditionFailed(_, existing) => zio.ZIO.debug(existing) }
 ```
 
-A modifier applied to an operation it doesn't affect — `.consistency` on a `put`, `.segment` on a
-`get` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier` problem
-when it runs, naming the modifier and where it applies.
+A request parameter set on an operation it doesn't affect — `.consistency` on a `put`, `.segment` on a
+`get` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter` problem
+when it runs, naming the method and where it applies.
 
 ## Query
 

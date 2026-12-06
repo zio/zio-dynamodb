@@ -459,11 +459,11 @@ object TransactionSpec extends ZIOSpecDefault {
       val result = run(DynamoDBQuery.transactWriteItems(writes: _*))
       assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.InvalidTransaction](anything))
     },
-    test("a retry policy on an item inside transactWriteItems fails with UnsupportedModifier") {
+    test("a retry policy on an item inside transactWriteItems fails with UnsupportedRequestParameter") {
       val result = run(
         DynamoDBQuery.transactWriteItems(DynamoDBQuery.putItem(table, item).withRetryPolicy(RetryPolicy.NoRetry))
       )
-      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything)) &&
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)) &&
       assertTrue(
         result.failed.get.getMessage.contains("putItem.withRetryPolicy"),
         result.failed.get.getMessage.contains("doesn't retry transactions"),
@@ -485,7 +485,7 @@ object TransactionSpec extends ZIOSpecDefault {
         captured.returnItemCollectionMetricsAsString() == "SIZE"
       )
     },
-    test("capacity and metrics on an item inside transactWriteItems fail with UnsupportedModifier") {
+    test("capacity and metrics on an item inside transactWriteItems fail with UnsupportedRequestParameter") {
       val result = run(
         DynamoDBQuery.transactWriteItems(
           DynamoDBQuery
@@ -494,7 +494,7 @@ object TransactionSpec extends ZIOSpecDefault {
             .metrics(ReturnItemCollectionMetrics.Size)
         )
       )
-      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything)) &&
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)) &&
       assertTrue(
         result.failed.get.getMessage.contains("putItem.capacity"),
         result.failed.get.getMessage.contains("putItem.metrics"),
@@ -502,18 +502,18 @@ object TransactionSpec extends ZIOSpecDefault {
         !result.failed.get.getMessage.contains("doesn't retry transactions")
       )
     },
-    test("a retry policy on an item inside transactGetItems fails with UnsupportedModifier") {
+    test("a retry policy on an item inside transactGetItems fails with UnsupportedRequestParameter") {
       val result = run(
         DynamoDBQuery.transactGetItems(DynamoDBQuery.GetItem(table, pk).copy(retryPolicy = Some(RetryPolicy.NoRetry)))
       )
-      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
     },
-    test("a retry policy on a condition check inside transactWriteItems fails with UnsupportedModifier") {
+    test("a retry policy on a condition check inside transactWriteItems fails with UnsupportedRequestParameter") {
       val check  = DynamoDBQuery
         .conditionCheck(table, pk)($("score") === 42)
         .withRetryPolicy(RetryPolicy.NoRetry)
       val result = run(DynamoDBQuery.transactWriteItems(check, DynamoDBQuery.putItem(table, item)))
-      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
     },
     test("transactGetItems with 1 item succeeds") {
       val result = run(
@@ -529,7 +529,7 @@ object TransactionSpec extends ZIOSpecDefault {
       )
       assertTrue(result.isSuccess)
     },
-    test("transactWriteItems with a ReturnValues write fails with UnsupportedModifier") {
+    test("transactWriteItems with a ReturnValues write fails with UnsupportedRequestParameter") {
       val result = run(
         DynamoDBQuery.transactWriteItems(
           DynamoDBQuery.putItem(table, item),
@@ -537,7 +537,7 @@ object TransactionSpec extends ZIOSpecDefault {
         ),
         txStub()
       )
-      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything)) &&
+      assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)) &&
       assertTrue(result.failed.get.getMessage.contains("got it on: updateItem"))
     },
     test("ConditionCheck as standalone query fails with InvalidTransaction") {
@@ -605,11 +605,15 @@ object TransactionSpec extends ZIOSpecDefault {
           )
         )
       },
-      test("fails with UnsupportedModifier on a non-TransactWriteItems query") {
+      test("fails with UnsupportedRequestParameter on a non-TransactWriteItems query") {
         val base = DynamoDBQuery.getItem(table, pk)
         assert(base.withClientRequestToken("tok"))(
           isSubtype[DynamoDBQuery.Fail](
-            hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+            hasField(
+              "error",
+              _.error(),
+              hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)
+            )
           )
         )
       }

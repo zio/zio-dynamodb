@@ -66,7 +66,7 @@ transaction), so one run reports them all. Each side of a `zipPar` is checked on
 
 | Problem | For example |
 |---|---|
-| `UnsupportedModifier` | `.consistency` on a put, `.segment` on a query, `.returning` on a write inside a transaction |
+| `UnsupportedRequestParameter` | `.consistency` on a put, `.segment` on a query, `.returning` on a write inside a transaction |
 | `MissingKeyCondition` | A `query` without `.whereKey` |
 | `UnbatchableQuery` | A batch callback that doesn't return a get (or a put / delete); gets on one table with different consistency |
 | `InvalidPath` | An invalid `$` path or key name; a High-Level path the table's codec can't resolve |

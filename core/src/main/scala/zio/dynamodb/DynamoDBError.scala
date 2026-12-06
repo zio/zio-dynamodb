@@ -80,8 +80,8 @@ object DynamoDBError {
       override def toString: String           = s"${getClass.getSimpleName}($message)"
     }
 
-    /** A modifier set on an operation it has no effect on, e.g. `.where` on a `scan`. */
-    final class UnsupportedModifier private[dynamodb] (message: String) extends Problem(message)
+    /** A request parameter set on an operation it has no effect on, e.g. `.where` on a `scan`. */
+    final class UnsupportedRequestParameter private[dynamodb] (message: String) extends Problem(message)
 
     /** A `query` with no `.whereKey`. */
     final class MissingKeyCondition private[dynamodb] (message: String) extends Problem(message)

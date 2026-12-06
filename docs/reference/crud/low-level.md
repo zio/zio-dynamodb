@@ -82,9 +82,9 @@ def example(implicit interp: Interpreter[zio.Task]) =
 ```
 
 `.capacity`, `.metrics` and `.withRetryPolicy` compose with `.where` and `.returning` in any order.
-A modifier applied to an operation it doesn't affect — `.consistency` on a `putItem`, `.segment`
-on a `query` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier`
-problem when it runs, naming the modifier and where it applies; on a `zipPar`, only the leg it doesn't apply to fails.
+A request parameter set on an operation it doesn't affect — `.consistency` on a `putItem`, `.segment`
+on a `query` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter`
+problem when it runs, naming the method and where it applies; on a `zipPar`, only the leg it doesn't apply to fails.
 The exception is `.withClientRequestToken`, which fails on any `zipPar`: a token names a single
 transaction, so set one on each `transactWriteItems`.
 

@@ -39,11 +39,11 @@ import scala.+:
  * anything — an interpreter (`ZioInterpreter`/`CEInterpreter`/`FutureInterpreter`, all
  * extending [[AbstractInterpreter]]) walks the ADT and issues the real AWS SDK calls.
  *
- * Modifiers (`capacity`, `withRetryPolicy`, `indexName`, ...) apply to each leg of a `zipPar`,
- * except [[withClientRequestToken]], which fails on a whole `zipPar` because a token names a
- * single transaction. On an operation a modifier doesn't affect, the query fails when run with
- * [[DynamoDBError.QueryBuilderError.UnsupportedModifier]], naming the modifier and where it
- * applies - it is never silently dropped.
+ * Methods that set a request parameter (`capacity`, `withRetryPolicy`, `indexName`, ...) apply to
+ * each leg of a `zipPar`, except [[withClientRequestToken]], which fails on a whole `zipPar` because
+ * a token names a single transaction. On an operation a request parameter doesn't affect, the query
+ * fails when run with [[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter]], naming the
+ * method and where it applies - it is never silently dropped.
  */
 sealed trait DynamoDBQuery[-In, +Out] { self =>
 
@@ -126,7 +126,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case d: DynamoDBQuery.DeleteItem      =>
         d.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
       // The query already failed (e.g. its key couldn't be built). A condition's problems don't depend on the
-      // operation, so they are added to the error rather than dropped; other modifiers on a Fail are ignored.
+      // operation, so they are added to the error rather than dropped; other request parameters on a Fail are ignored.
       case f: DynamoDBQuery.Fail            =>
         QueryBuilderError.fromList(InvalidPaths.inCondition(conditionExpression)) match {
           case None       => self
@@ -188,12 +188,12 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case c: DynamoDBQuery.ConditionCheck  =>
         c.copy(returnValuesOnConditionCheckFailure = Some(rv)).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                =>
-        unsupportedModifier("returnValuesOnConditionCheckFailure", "putItem/updateItem/deleteItem/conditionCheck")
+        unsupportedParameter("returnValuesOnConditionCheckFailure", "putItem/updateItem/deleteItem/conditionCheck")
     }
 
   /**
    * Makes a `transactWriteItems` idempotent: a repeat with the same token returns the original
-   * result instead of applying the writes again. Unlike other modifiers it fails on a whole
+   * result instead of applying the writes again. Unlike other request parameters it fails on a whole
    * `zipPar`, since a token names a single transaction - set one on each `transactWriteItems`.
    */
   final def withClientRequestToken(token: String): DynamoDBQuery[In, Out] =
@@ -208,7 +208,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case DynamoDBQuery.Absolve(query)         => DynamoDBQuery.Absolve(query.withClientRequestToken(token))
       case tw: DynamoDBQuery.TransactWriteItems =>
         tw.copy(clientRequestToken = Some(token)).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                    => unsupportedModifier("withClientRequestToken", "transactWriteItems")
+      case _                                    => unsupportedParameter("withClientRequestToken", "transactWriteItems")
     }
 
   /**
@@ -235,7 +235,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case s: DynamoDBQuery.Scan                  => s.copy(retryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query                 => q.copy(retryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                      =>
-        unsupportedModifier(
+        unsupportedParameter(
           "withRetryPolicy",
           "getItem/putItem/updateItem/deleteItem/query/scan/batchGetItem/batchWriteItem"
         )
@@ -245,7 +245,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
    * Sets the retry policy governing only the resubmission of `BatchGetItem` / `BatchWriteItem`'s
    * unprocessed keys / items, independent of `.withRetryPolicy`'s effect-level retry. Overrides
    * the interpreter's `defaultBatchUnprocessedRetryPolicy`; `RetryPolicy.NoRetry` turns the
-   * resubmission off for this call. Fails with `UnsupportedModifier` on every other operation,
+   * resubmission off for this call. Fails with `UnsupportedRequestParameter` on every other operation,
    * since only batch operations have unprocessed keys / items. See `docs/reference/retries.md`.
    */
   final def withBatchUnprocessedRetryPolicy(policy: RetryPolicy): DynamoDBQuery[In, Out] =
@@ -262,7 +262,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         bw.copy(unprocessedRetryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case bg: DynamoDBQuery.BatchGetItem   =>
         bg.copy(unprocessedRetryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedModifier("withBatchUnprocessedRetryPolicy", "batchGetItem/batchWriteItem")
+      case _                                => unsupportedParameter("withBatchUnprocessedRetryPolicy", "batchGetItem/batchWriteItem")
     }
 
   /**
@@ -305,7 +305,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         q.copy(indexName = Some(indexName)).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
         q.copy(indexName = Some(indexName)).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedModifier("indexName", "query/scan")
+      case _                                => unsupportedParameter("indexName", "query/scan")
     }
 
   def capacity(capacity: ReturnConsumedCapacity): DynamoDBQuery[In, Out] =
@@ -338,7 +338,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case tw: DynamoDBQuery.TransactWriteItems =>
         tw.copy(capacity = capacity).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                    =>
-        unsupportedModifier(
+        unsupportedParameter(
           "capacity",
           "getItem/putItem/updateItem/deleteItem/query/scan/batchGetItem/batchWriteItem/transactGetItems/transactWriteItems"
         )
@@ -359,7 +359,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         s.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
         q.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedModifier("consistency", "getItem/query/scan")
+      case _                                => unsupportedParameter("consistency", "getItem/query/scan")
     }
 
   private[dynamodb] final def returns(returnValues: ReturnValues): DynamoDBQuery[In, Out] =
@@ -377,7 +377,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         u.copy(returnValues = returnValues).asInstanceOf[DynamoDBQuery[In, Out]]
       case d: DynamoDBQuery.DeleteItem      =>
         d.copy(returnValues = returnValues).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedModifier("returns", "putItem/updateItem/deleteItem")
+      case _                                => unsupportedParameter("returns", "putItem/updateItem/deleteItem")
     }
 
   def metrics(itemMetrics: ReturnItemCollectionMetrics): DynamoDBQuery[In, Out] =
@@ -399,7 +399,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         bw.copy(itemMetrics = itemMetrics).asInstanceOf[DynamoDBQuery[In, Out]]
       case tw: DynamoDBQuery.TransactWriteItems =>
         tw.copy(itemMetrics = itemMetrics).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                    => unsupportedModifier("metrics", "putItem/updateItem/deleteItem/batchWriteItem/transactWriteItems")
+      case _                                    => unsupportedParameter("metrics", "putItem/updateItem/deleteItem/batchWriteItem/transactWriteItems")
     }
 
   /** Resumes a query / scan after a previous page: pass that page's `lastEvaluatedKey` (`None` starts at the beginning). */
@@ -414,7 +414,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         s.copy(exclusiveStartKey = exclusiveStartKey).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Query                      =>
         s.copy(exclusiveStartKey = exclusiveStartKey).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                           => unsupportedModifier("startKey", "query/scan")
+      case _                                           => unsupportedParameter("startKey", "query/scan")
     }
 
   def sortOrder(ascending: Boolean): DynamoDBQuery[In, Out] =
@@ -424,7 +424,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].sortOrder(ascending)
       case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.sortOrder(ascending), mapper)
       case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.sortOrder(ascending))
-      case _                                => unsupportedModifier("sortOrder", "query")
+      case _                                => unsupportedParameter("sortOrder", "query")
     }
 
   /** For a parallel scan: this scan reads segment `index` (0-based) of `total`. */
@@ -436,7 +436,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.segment(index, total))
       case s: DynamoDBQuery.Scan            =>
         s.copy(segment = index, totalSegments = total).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedModifier("segment", "scan")
+      case _                                => unsupportedParameter("segment", "scan")
     }
 
   /** Adds a global secondary index with provisioned throughput to a `createTable`. */
@@ -472,7 +472,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
             Some(ProvisionedThroughput(readCapacityUnit, writeCapacityUnit))
           )
         ).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                           => unsupportedModifier("gsi", "createTable")
+      case _                                           => unsupportedParameter("gsi", "createTable")
     }
 
   /** Adds a global secondary index to a `createTable`; for a pay-per-request table, which takes no throughput. */
@@ -500,7 +500,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
             None
           )
         ).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                           => unsupportedModifier("gsi", "createTable")
+      case _                                           => unsupportedParameter("gsi", "createTable")
     }
 
   /** Adds a local secondary index to a `createTable`. */
@@ -527,7 +527,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
             projection
           )
         ).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                           => unsupportedModifier("lsi", "createTable")
+      case _                                           => unsupportedParameter("lsi", "createTable")
     }
 
   def selectAllAttributes: DynamoDBQuery[In, Out]          = select(Select.AllAttributes, "selectAllAttributes")
@@ -536,30 +536,30 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
   def selectSpecificAttributes: DynamoDBQuery[In, Out]     = select(Select.SpecificAttributes, "selectSpecificAttributes")
   def selectCount: DynamoDBQuery[In, Out]                  = select(Select.Count, "selectCount")
 
-  private def select(select: Select, modifier: String): DynamoDBQuery[In, Out] =
+  private def select(select: Select, method: String): DynamoDBQuery[In, Out] =
     self match {
       case DynamoDBQuery.ZipPar(left, right, zippable) =>
-        DynamoDBQuery.ZipPar(left.select(select, modifier), right.select(select, modifier), zippable)
-      case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].select(select, modifier)
-      case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.select(select, modifier), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.select(select, modifier))
+        DynamoDBQuery.ZipPar(left.select(select, method), right.select(select, method), zippable)
+      case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].select(select, method)
+      case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.select(select, method), mapper)
+      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.select(select, method))
       case s: DynamoDBQuery.Scan                       => s.copy(select = Some(select)).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Query                      => s.copy(select = Some(select)).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                           => unsupportedModifier(modifier, "query/scan")
+      case _                                           => unsupportedParameter(method, "query/scan")
     }
 
-  // A modifier on an operation it doesn't affect fails the query when it runs instead of being dropped.
-  // A Fail keeps its own error, and a Succeed sends no request for a modifier to affect.
+  // A request parameter on an operation it doesn't affect fails the query when it runs instead of being dropped.
+  // A Fail keeps its own error, and a Succeed sends no request for a parameter to affect.
   private def failUnsupported(message: => String): DynamoDBQuery[In, Out] =
     self match {
       case _: DynamoDBQuery.Fail | _: DynamoDBQuery.Succeed[_] => self
       case _                                                   =>
-        DynamoDBQuery.fail(QueryBuilderError(new QueryBuilderError.UnsupportedModifier(message)))
+        DynamoDBQuery.fail(QueryBuilderError(new QueryBuilderError.UnsupportedRequestParameter(message)))
     }
 
-  private def unsupportedModifier(modifier: String, supportedOn: String): DynamoDBQuery[In, Out] =
+  private def unsupportedParameter(method: String, supportedOn: String): DynamoDBQuery[In, Out] =
     failUnsupported(
-      s"'.$modifier' has no effect on ${self.getClass.getSimpleName}; it is only supported on $supportedOn"
+      s"'.$method' has no effect on ${self.getClass.getSimpleName}; it is only supported on $supportedOn"
     )
 
 }
@@ -612,7 +612,7 @@ object DynamoDBQuery {
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` must return a `getItem`:
    * anything else fails the batch when it runs, with that query's own error if it already
-   * failed (e.g. an unsupported modifier), otherwise with `UnbatchableQuery`. The batch is sent as
+   * failed (e.g. an unsupported request parameter), otherwise with `UnbatchableQuery`. The batch is sent as
    * one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
    */
   def batchGetItem[In, A, B](
@@ -869,11 +869,11 @@ object DynamoDBQuery {
           (if (g.capacity != ReturnConsumedCapacity.None) "capacity" :: Nil else Nil)
       )
 
-    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+    private def unsupported(parameters: List[String]): Option[DynamoDBError] =
       QueryBuilderError.fromList(
-        modifiers.map(m =>
-          new QueryBuilderError.UnsupportedModifier(
-            s"'.$m' has no effect on an item inside batchGetItem; set it on the batch"
+        parameters.map(p =>
+          new QueryBuilderError.UnsupportedRequestParameter(
+            s"'.$p' has no effect on an item inside batchGetItem; set it on the batch"
           )
         )
       )
@@ -987,11 +987,11 @@ object DynamoDBQuery {
           (if (itemMetrics != ReturnItemCollectionMetrics.None) "metrics" :: Nil else Nil)
       )
 
-    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+    private def unsupported(parameters: List[String]): Option[DynamoDBError] =
       QueryBuilderError.fromList(
-        modifiers.map(m =>
-          new QueryBuilderError.UnsupportedModifier(
-            s"'.$m' has no effect on an item inside batchWriteItem; set it on the batch"
+        parameters.map(p =>
+          new QueryBuilderError.UnsupportedRequestParameter(
+            s"'.$p' has no effect on an item inside batchWriteItem; set it on the batch"
           )
         )
       )
@@ -1141,8 +1141,8 @@ object DynamoDBQuery {
 
 // -- Builders ------------------------------------------------------------
 // Builders are themselves DynamoDBQuery cases, so they run and compose without a conversion. Each
-// has an equivalent plain query (`asQuery`) that the general DynamoDBQuery modifiers delegate to when
-// a builder is reached through one (e.g. nested in zipPar) and doesn't override the modifier itself.
+// has an equivalent plain query (`asQuery`) that DynamoDBQuery's request-parameter methods delegate to when
+// a builder is reached through one (e.g. nested in zipPar) and doesn't override the method itself.
 sealed abstract class BuilderNode[In, Out] extends DynamoDBQuery[In, Out] {
   private[dynamodb] def asQuery: DynamoDBQuery[In, Out]
 }
@@ -1162,7 +1162,7 @@ sealed abstract class WriteNode[In, Out] private[dynamodb] (
  * A put / update / delete that executes to `Out` - `Unit` unless the concrete builder's `.returning`
  * asks for the item DynamoDB sends back. `.where` makes it a
  * [[ConditionalWriteBuilder]]. Itself a [[DynamoDBQuery]], so it runs, composes (`zipPar`,
- * `transactWriteItems`) and takes the general modifiers directly; the concrete builders override
+ * `transactWriteItems`) and takes the general request-parameter methods directly; the concrete builders override
  * `capacity` / `metrics` / `withRetryPolicy` to keep the builder, so they compose with `.where` /
  * `.returning` in any order.
  */
@@ -1229,7 +1229,7 @@ abstract class ConditionalWriteBuilder[In, Out] private[dynamodb] (
 /**
  * Returned by `conditionCheck` (Low-Level and High-Level): a condition-only transaction action. A
  * failed check returns the item as it was on its `CancellationReason` by default;
- * `.withoutItemOnConditionFailure` turns that off. The general modifiers keep the builder, so the
+ * `.withoutItemOnConditionFailure` turns that off. The general request-parameter methods keep the builder, so the
  * opt-out is available in any order.
  */
 final class ConditionCheckBuilder[In] private[dynamodb] (private[dynamodb] val check: DynamoDBQuery[In, Unit])

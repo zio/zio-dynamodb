@@ -39,7 +39,7 @@ object ConditionsAndFiltersSpec extends ZIOSpecDefault {
       // Confirms the caveat documented on ConditionsAndFilters: an unpinned condition defeats
       // the compile-time CanFilter check, but every interpreter still rejects it at run time.
       val thrown = scala.util.Try(ConditionsAndFilters.naivelyMisusedFilter.execute.unsafeRun()).failed.toOption
-      assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything)))
+      assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)))
     }
   )
 }

@@ -190,7 +190,11 @@ object MiscSpec extends ZIOSpecDefault {
       val result = q.whereKey(pk === "val")
       assert(result)(
         isSubtype[DynamoDBQuery.Fail](
-          hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          hasField(
+            "error",
+            _.error(),
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)
+          )
         )
       )
     },
@@ -222,7 +226,11 @@ object MiscSpec extends ZIOSpecDefault {
       val result                         = q.where(cond)
       assert(result)(
         isSubtype[DynamoDBQuery.Fail](
-          hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          hasField(
+            "error",
+            _.error(),
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)
+          )
         )
       )
     },
@@ -235,7 +243,7 @@ object MiscSpec extends ZIOSpecDefault {
           hasField(
             "error",
             _.error(),
-            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
               hasField("message", _.message, containsString("'.filter'"))
             )
           )
@@ -256,7 +264,11 @@ object MiscSpec extends ZIOSpecDefault {
       val result                      = q.filter(filt)
       assert(result)(
         isSubtype[DynamoDBQuery.Fail](
-          hasField("error", _.error(), hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
+          hasField(
+            "error",
+            _.error(),
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything)
+          )
         )
       )
     },
@@ -269,7 +281,7 @@ object MiscSpec extends ZIOSpecDefault {
           hasField(
             "error",
             _.error(),
-            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+            hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
               hasField("message", _.message, containsString("'.where'"))
             )
           )

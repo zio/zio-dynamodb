@@ -104,7 +104,7 @@ object WriteBuilderSpec extends ZIOSpecDefault {
       ) &&
       assertTrue(returning.finish(item) == item)
     },
-    test("the general modifiers keep the builder, in any order with .where / .returning") {
+    test("the general request-parameter methods keep the builder, in any order with .where / .returning") {
       val b = put
         .capacity(total)
         .returning(ReturnValues.AllOld)
@@ -127,15 +127,17 @@ object WriteBuilderSpec extends ZIOSpecDefault {
       test(".withoutItemOnConditionFailure turns it off") {
         assert(check.withoutItemOnConditionFailure.check)(itemOnFailureIs(ReturnValuesOnConditionCheckFailure.None))
       },
-      test("general modifiers keep the builder type but fail, since a condition check has none of them") {
-        val afterModifiers: ConditionCheckBuilder[Any] =
+      test(
+        "general request-parameter methods keep the builder type but fail, since a condition check has none of them"
+      ) {
+        val afterParameters: ConditionCheckBuilder[Any] =
           check.capacity(total).metrics(size).withRetryPolicy(RetryPolicy.NoRetry).withoutItemOnConditionFailure
-        assert(afterModifiers.check)(
+        assert(afterParameters.check)(
           isSubtype[DynamoDBQuery.Fail](
             hasField(
               "error",
               _.error(),
-              hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](
+              hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](
                 hasField("message", _.message, containsString("'.capacity'"))
               )
             )
@@ -150,7 +152,7 @@ object WriteBuilderSpec extends ZIOSpecDefault {
     test("a builder is itself the query - no wrapper is allocated") {
       assertTrue(put.toQuery eq put)
     },
-    test("general modifiers reach builders nested in zipPar, and the pair still runs") {
+    test("general request-parameter methods reach builders nested in zipPar, and the pair still runs") {
       val pair: DynamoDBQuery[Any, Unit]                            =
         put
           .zipPar(DynamoDBQuery.deleteItem("t", PrimaryKey("id" -> "b")))
