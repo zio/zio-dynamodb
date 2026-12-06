@@ -119,13 +119,15 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
-          case (Right(p), Right(op)) =>
+          case (Right(p), Right(op))        =>
             SetAction(
               p.path.asInstanceOf[ProjectionExpression[From, Any]],
               SetOperand.PathOperand(op.path.asInstanceOf[ProjectionExpression[From, Any]])
             )
-          case (Left(msg), _)        => Action.Failure(new InvalidPath(msg))
-          case (_, Left(msg))        => Action.Failure(new InvalidPath(msg))
+          case (Left(target), Left(source)) =>
+            Action.Failure[From](::(new InvalidPath(target), new InvalidPath(source) :: Nil))
+          case (Left(msg), _)               => Action.Failure(new InvalidPath(msg))
+          case (_, Left(msg))               => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic)((p, c) => SetAction(p, SetOperand.IfNotExists(p, c.encoder(v))))

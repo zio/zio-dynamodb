@@ -239,6 +239,23 @@ object TableCodecSpec extends ZIOSpecDefault {
           )
         )
       },
+      test("a set from one invalid path to another reports both") {
+        val action = DdbUpdateExprInterpreter.toAction(Reading.celsius.set(Reading.celsius), handWritten)
+        assert(action)(
+          isSubtype[UpdateExpression.Action.Failure[_]](
+            hasField[UpdateExpression.Action.Failure[_], List[Class[_]]](
+              "problem kinds",
+              _.problems.map(_.getClass),
+              equalTo(
+                List(
+                  classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+                  classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+                )
+              )
+            )
+          )
+        )
+      },
       test("a comparison between two invalid paths reports both") {
         val q = scan(handWrittenReadings, limit = 10).filter(Reading.id === Reading.sensorName)
         assertZIO(run(q.toQuery).either)(
