@@ -186,6 +186,36 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
           )
         )
       },
+      test("an update whose key fails still reports its action's problems") {
+        val q = update(measures)(Measure.id.partitionKey === "m" && Measure.at.sortKey === Double.NaN)(
+          Measure.value.set(Double.PositiveInfinity)
+        )
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
+              hasField(
+                "message",
+                (e: Throwable) => e.getMessage,
+                containsString("key 'at'") && containsString("'value'")
+              )
+          )
+        )
+      },
+      test("a conditionCheck whose key fails still reports its condition's problems") {
+        val check = conditionCheck(measures)(Measure.id.partitionKey === "m" && Measure.at.sortKey === Double.NaN)(
+          Measure.value === Double.NaN
+        )
+        assert(Try(DummyIOInterpreter.run(DynamoDBQuery.transactWriteItems(check)).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
+              hasField(
+                "message",
+                (e: Throwable) => e.getMessage,
+                containsString("key 'at'") && containsString("'value'")
+              )
+          )
+        )
+      },
       test("get, query and deleteFrom, naming the key") {
         failsUnencodable(getNaNKey, "the value for key 'at' can't be stored", nan) &&
         failsUnencodable(queryNaNKey, "'at'", nan) &&
