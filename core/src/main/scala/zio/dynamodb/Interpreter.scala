@@ -375,14 +375,14 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
 
   private def validateKCE(kce: Option[KeyConditionExpr[_]]): List[Problem] =
     kce match {
-      case None                                    =>
+      case None                                  =>
         List(
           new QueryBuilderError.MissingKeyCondition(
             "'query' requires a key condition — did you forget '.whereKey(...)'?"
           )
         )
-      case Some(KeyConditionExpr.Failure(problem)) => List(problem)
-      case _                                       => Nil
+      case Some(KeyConditionExpr.Failure(error)) => error.problems
+      case _                                     => Nil
     }
 
   private def validateScanSegment(q: DynamoDBQuery.Scan): List[Problem] =

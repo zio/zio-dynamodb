@@ -424,15 +424,15 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     test("a range on a sort key stored as Binary fails; equality doesn't") {
       def key(
         sk: DdbKeyExpr.SortKeyRange[Numbers]
-      ): Either[DynamoDBError.QueryBuilderError.Problem, KeyConditionExpr[Numbers]]                          =
+      ): Either[DynamoDBError.QueryBuilderError, KeyConditionExpr[Numbers]]                          =
         DdbKeyExprInterpreter.toKeyConditionExpr(Numbers.text.partitionKey === "t" && sk, legacyByteCodec)
-      val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError.Problem, KeyConditionExpr[Numbers]]] =
+      val unorderable: Assertion[Either[DynamoDBError.QueryBuilderError, KeyConditionExpr[Numbers]]] =
         isLeft(
-          isSubtype[DynamoDBError.QueryBuilderError.UnsupportedOperation](
+          hasProblem[DynamoDBError.QueryBuilderError.UnsupportedOperation](
             hasField("message", _.message, containsString("'byte' stores a number as Binary"))
           )
         )
-      val equality                                                                                           =
+      val equality                                                                                   =
         DdbKeyExprInterpreter.toKeyConditionExpr(
           Numbers.text.partitionKey === "t" && Numbers.byte.sortKey === 1.toByte,
           legacyByteCodec

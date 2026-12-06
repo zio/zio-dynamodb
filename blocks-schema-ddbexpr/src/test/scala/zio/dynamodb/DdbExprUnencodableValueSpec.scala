@@ -140,6 +140,35 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
         failsUnencodable(deleteNaNKey, "'at'", nan)
       }
     ),
+    suite("a key reports every component that can't be stored")(
+      test("both parts of a composite key") {
+        val q = get(labelThrows)(Measure.label.partitionKey === "x" && Measure.at.sortKey === Double.NaN)
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
+          isLeft(hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]))
+        )
+      },
+      test("a partition key and a sort key range") {
+        val q = query(labelThrows, 10).whereKey(Measure.label.partitionKey === "x" && Measure.at.sortKey > Double.NaN)
+        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+          isLeft(hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]))
+        )
+      },
+      test("both bounds of between") {
+        val q = query(measures, 10).whereKey(
+          Measure.id.partitionKey === "m" && Measure.at.sortKey.between(Double.NaN, Double.PositiveInfinity)
+        )
+        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
+              hasField(
+                "message",
+                (e: Throwable) => e.getMessage,
+                containsString("got NaN") && containsString("got Infinity")
+              )
+          )
+        )
+      }
+    ),
     suite("inside a batch or a transaction, with every item's problem kept")(
       test("batchWriteItem") {
         val batch =
