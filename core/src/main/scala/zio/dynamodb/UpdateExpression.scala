@@ -75,9 +75,9 @@ object UpdateExpression {
 
   def collectFailures(action: Action[_]): List[DynamoDBError.QueryBuilderError.Problem] =
     action match {
-      case Action.Failure(problem) => List(problem)
-      case Action.Actions(chunk)   => chunk.toList.flatMap(collectFailures)
-      case _                       => Nil
+      case Action.Failure(problems) => problems
+      case Action.Actions(chunk)    => chunk.toList.flatMap(collectFailures)
+      case _                        => Nil
     }
 
   sealed trait Action[-From] { self =>
@@ -201,9 +201,14 @@ object UpdateExpression {
     private[dynamodb] final case class DeleteAction[A](path: ProjectionExpression[A, _], value: AttributeValue)
         extends RenderableAction[A]
 
-    private[dynamodb] final case class Failure[-From](problem: DynamoDBError.QueryBuilderError.Problem)
+    // Holds a list so one action can report several problems, e.g. every list element that can't be stored.
+    private[dynamodb] final case class Failure[-From](problems: ::[DynamoDBError.QueryBuilderError.Problem])
         extends RenderableAction[From] {
       override def miniRender: AliasMapRender[String] = AliasMapRender.succeed("")
+    }
+
+    private[dynamodb] object Failure {
+      def apply[From](problem: DynamoDBError.QueryBuilderError.Problem): Failure[From] = Failure(::(problem, Nil))
     }
   }
 

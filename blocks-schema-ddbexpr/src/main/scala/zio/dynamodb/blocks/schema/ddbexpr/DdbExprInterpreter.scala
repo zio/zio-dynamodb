@@ -257,7 +257,7 @@ private[dynamodb] object DdbExprInterpreter {
   // The encoders below return the encoded value, or an UnencodableValue when the encoder throws (an encoder has no
   // other way to fail). Untyped, so a value that encodes allocates nothing extra; each catch only hands off, which
   // keeps these methods small enough for the JIT to inline and remove the intermediate allocations.
-  private def encode(codec: DynamoDBCodec[Any], path: ProjectionExpression[_, _], value: Any): AnyRef =
+  private[ddbexpr] def encode(codec: DynamoDBCodec[Any], path: ProjectionExpression[_, _], value: Any): AnyRef =
     try codec.encoder(value)
     catch { case e: Throwable => unencodable(path, e) }
 

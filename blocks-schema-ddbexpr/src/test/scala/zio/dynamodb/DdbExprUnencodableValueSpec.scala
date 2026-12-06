@@ -155,6 +155,21 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
         failsUnencodable(appendNaN, "'history'", nan) &&
         failsUnencodable(addSetNaN, "'values'", nan)
       },
+      test("every element of appendList and prependList") {
+        def failsOnTwo(q: DynamoDBQuery[_, _]) =
+          assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
+            isLeft(
+              hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
+                hasField(
+                  "message",
+                  (e: Throwable) => e.getMessage,
+                  containsString("got NaN") && containsString("got Infinity")
+                )
+            )
+          )
+        failsOnTwo(update(measures)(key)(Measure.history.appendList(List(Double.NaN, 1.0, Double.PositiveInfinity)))) &&
+        failsOnTwo(update(measures)(key)(Measure.history.prependList(List(Double.NaN, 1.0, Double.PositiveInfinity))))
+      },
       test("a field codec that throws") {
         failsUnencodable(update(labelThrows)(key)(Measure.label.set("x")), "'label'", "can't encode 'x'")
       }

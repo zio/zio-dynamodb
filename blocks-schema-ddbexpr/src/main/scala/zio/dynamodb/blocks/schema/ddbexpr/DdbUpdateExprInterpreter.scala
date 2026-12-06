@@ -23,7 +23,7 @@ import zio.dynamodb.{ AttributeValue, ProjectionExpression, UpdateExpression }
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.Action.{ AddAction, DeleteAction, RemoveAction, SetAction }
 import zio.dynamodb.UpdateExpression.SetOperand
-import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, UnsupportedOperation }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, Problem, UnsupportedOperation }
 
 /**
  * Interprets a [[DdbUpdateExpr]][From] into `core`'s [[UpdateExpression.Action]][From] — the
@@ -156,13 +156,44 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case DdbUpdateExpr.DeleteFromSet(optic, v)  =>
         set(optic, v, "deleted from it")((p, s) => DeleteAction(p, s))
       case DdbUpdateExpr.AppendList(optic, xs)    =>
-        items(optic)((p, c) => SetAction(p, SetOperand.ListAppend(p, AttributeValue.List(xs.map(c.encoder).toList))))
+        items(optic)((p, c) =>
+          encodeElements[From](p, c, xs) match {
+            case list: AttributeValue.List => SetAction(p, SetOperand.ListAppend(p, list))
+            case failure                   => failure.asInstanceOf[Action.Failure[From]]
+          }
+        )
       case DdbUpdateExpr.PrependList(optic, xs)   =>
-        items(optic)((p, c) => SetAction(p, SetOperand.ListPrepend(p, AttributeValue.List(xs.map(c.encoder).toList))))
+        items(optic)((p, c) =>
+          encodeElements[From](p, c, xs) match {
+            case list: AttributeValue.List => SetAction(p, SetOperand.ListPrepend(p, list))
+            case failure                   => failure.asInstanceOf[Action.Failure[From]]
+          }
+        )
       case _: DdbUpdateExpr.Combine[From]         =>
         Action.Failure(
           new UnsupportedOperation("internal: unflattened Combine")
         ) // unreachable — flatten strips Combine nodes
+    }
+  }
+
+  // The encoded list, or one failure holding a problem for every element that can't be stored: each element is
+  // encoded on its own, so all of them are reported.
+  private def encodeElements[From](
+    p: ProjectionExpression[From, _],
+    c: DynamoDBCodec[Any],
+    xs: Iterable[Any]
+  ): AnyRef = {
+    val encoded                 = List.newBuilder[AttributeValue]
+    var problems: List[Problem] = Nil
+    val it                      = xs.iterator
+    while (it.hasNext)
+      DdbExprInterpreter.encode(c, p, it.next()) match {
+        case av: AttributeValue => encoded += av
+        case problem            => problems = problem.asInstanceOf[Problem] :: problems
+      }
+    problems.reverse match {
+      case head :: tail => Action.Failure[From](::(head, tail))
+      case Nil          => AttributeValue.List(encoded.result())
     }
   }
 }

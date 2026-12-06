@@ -105,7 +105,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     isSubtype[Action.Failure[_]](
       hasField(
         "message",
-        _.problem.message,
+        _.problems.map(_.message).mkString("; "),
         containsString("'byte' is not stored as a Number") && containsString("Binary") &&
           containsString(s"can't be $operation")
       )
@@ -351,7 +351,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
         isSubtype[Action.Failure[_]](
           hasField(
             "message",
-            _.problem.message,
+            _.problems.map(_.message).mkString("; "),
             containsString("'byteSet' is not stored as a set") && containsString("List") &&
               containsString(s"can't be $operation")
           )
