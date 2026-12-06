@@ -19,7 +19,7 @@ package zio.dynamodb
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ DecodingError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.QueryBuilderError
 import zio.dynamodb.DynamoDBError.QueryBuilderError.Problem
 
 // -- Base trait ----------------------------------------------------------
@@ -31,7 +31,7 @@ trait Interpreter[F[_]] {
 
 // -- Abstract interpreter ------------------------------------------------
 // Separates two concerns:
-//   1. Effect primitives (pure, map, product, fail, absolve) — vary per F[_]
+//   1. Effect primitives (pure, map, product, fail) — vary per F[_]
 //   2. Per-operation methods (runGetItem, etc.)             — vary per backend
 //
 // ADT traversal (runAny) is shared here — written once for all interpreters.
@@ -41,7 +41,7 @@ trait Interpreter[F[_]] {
  * Base class implementing [[Interpreter]]'s query traversal once for every backend.
  * Subclasses (`ZioInterpreter`, `CEInterpreter`, `FutureInterpreter`, each backed by the
  * `aws` module's `AwsDynamoDB`) supply two things: the effect primitives above
- * (`pure`/`map`/`flatMap`/`product`/`fail`/`absolve`/`sleep`/`attempt`/`raiseError`, one set
+ * (`pure`/`map`/`flatMap`/`product`/`fail`/`sleep`/`attempt`/`raiseError`, one set
  * per effect type `F[_]`) and the per-operation `runXxx` methods that issue the actual AWS
  * SDK calls. Everything else — walking the query, applying [[RetryPolicy]] via
  * [[withRetry]], validating conditions — is written once here and shared by every backend.
@@ -57,7 +57,6 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   protected def product[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def productPar[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def fail[A](e: DynamoDBError): F[A]
-  protected def absolve[A](fa: F[Either[DecodingError, A]]): F[A]
 
   // Retry primitives — also private[dynamodb] for the same reason.
   private[dynamodb] def sleep(d: FiniteDuration): F[Unit]
@@ -501,12 +500,11 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   @scala.annotation.tailrec
   private def unwrapMappedWriteItem(q: DynamoDBQuery[Any, Any]): Either[DynamoDBError, DynamoDBQuery[Any, Any]] =
     q match {
-      case DynamoDBQuery.Map(inner, _)  => unwrapMappedWriteItem(inner.asInstanceOf[DynamoDBQuery[Any, Any]])
-      case w: WriteNode[_, _]           => unwrapMappedWriteItem(w.write.asInstanceOf[DynamoDBQuery[Any, Any]])
-      case c: ConditionCheckBuilder[_]  => unwrapMappedWriteItem(c.check.asInstanceOf[DynamoDBQuery[Any, Any]])
-      case DynamoDBQuery.Absolve(inner) => unwrapMappedWriteItem(inner.asInstanceOf[DynamoDBQuery[Any, Any]])
-      case f: DynamoDBQuery.Fail        => Left(f.error())
-      case other                        => Right(other)
+      case DynamoDBQuery.Map(inner, _) => unwrapMappedWriteItem(inner.asInstanceOf[DynamoDBQuery[Any, Any]])
+      case w: WriteNode[_, _]          => unwrapMappedWriteItem(w.write.asInstanceOf[DynamoDBQuery[Any, Any]])
+      case c: ConditionCheckBuilder[_] => unwrapMappedWriteItem(c.check.asInstanceOf[DynamoDBQuery[Any, Any]])
+      case f: DynamoDBQuery.Fail       => Left(f.error())
+      case other                       => Right(other)
     }
 
   private def runAny(query: DynamoDBQuery[_, _]): F[Any] = runChecked(query, InvalidPaths(query))
@@ -610,8 +608,6 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case c: ConditionCheckBuilder[_]         => runAny(c.check)
       case DynamoDBQuery.Succeed(v)            => pure(v())
       case DynamoDBQuery.Fail(e)               => fail(e())
-      case a: DynamoDBQuery.Absolve[_, _]      =>
-        absolve(runAny(a.query).asInstanceOf[F[Either[DecodingError, Any]]])
     }
 
   // Drives both the effect-level retry (transient failures, via withOptionalRetryTracked) and

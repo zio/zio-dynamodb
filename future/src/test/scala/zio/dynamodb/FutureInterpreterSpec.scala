@@ -450,20 +450,13 @@ object FutureInterpreterSpec extends ZIOSpecDefault {
     }
   )
 
-  // -- fail / absolve error-type contract ------------------------------------
+  // -- fail error-type contract ----------------------------------------------
 
-  private val errorTypeSuite = suite("fail and absolve error types")(
+  private val errorTypeSuite = suite("fail error type")(
     test("fail raises DynamoDBError directly, not wrapped in RuntimeException") {
       val interp = new FutureInterpreter(fullStub())
       val error  = DynamoDBError.DecodingError("missing")
       val result = scala.util.Try(await(interp.run(DynamoDBQuery.fail(error))))
-      assert(result.failed.get)(isSubtype[DynamoDBError](anything))
-    },
-    test("absolve on Left raises DynamoDBError directly, not wrapped in RuntimeException") {
-      val interp = new FutureInterpreter(fullStub())
-      val error  = DynamoDBError.DecodingError("missing")
-      val q      = DynamoDBQuery.Absolve(DynamoDBQuery(Left(error): Either[DynamoDBError.DecodingError, Int]))
-      val result = scala.util.Try(await(interp.run(q)))
       assert(result.failed.get)(isSubtype[DynamoDBError](anything))
     }
   )

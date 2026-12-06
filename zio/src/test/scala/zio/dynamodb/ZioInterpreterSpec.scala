@@ -18,14 +18,13 @@ package zio.dynamodb
 
 import software.amazon.awssdk.services.dynamodb.model._
 import zio._
-import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 import zio.test.Assertion._
 
 object ZioInterpreterSpec extends ZIOSpecDefault {
 
-  // Stub that is never actually invoked — DynamoDBQuery.Fail / Absolve
-  // short-circuit before any AWS operation is dispatched.
+  // Stub that is never actually invoked — DynamoDBQuery.Fail short-circuits before any AWS
+  // operation is dispatched.
   private val stub: AwsDynamoDB[Task] = new AwsDynamoDB[Task] {
     private def notImplemented                                                               = ZIO.die(new NotImplementedError("stub"))
     def getItem(req: GetItemRequest): Task[GetItemResponse]                                  = notImplemented
@@ -50,13 +49,6 @@ object ZioInterpreterSpec extends ZIOSpecDefault {
       val error = DynamoDBError.DecodingError("missing")
       for {
         exit <- interp.run(DynamoDBQuery.fail(error)).exit
-      } yield assert(exit)(fails(isSubtype[DynamoDBError](anything)))
-    },
-    test("absolve on Left raises DynamoDBError directly, not wrapped in RuntimeException") {
-      val error = DynamoDBError.DecodingError("missing")
-      val q     = DynamoDBQuery.Absolve(DynamoDBQuery(Left(error): Either[DecodingError, Int]))
-      for {
-        exit <- interp.run(q).exit
       } yield assert(exit)(fails(isSubtype[DynamoDBError](anything)))
     }
   )

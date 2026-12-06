@@ -17,7 +17,6 @@
 package zio.dynamodb
 
 import zio.dynamodb.QueryBuilderErrorAssertions._
-import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand.ValueOperand
@@ -87,19 +86,6 @@ object InterpreterSpec extends ZIOSpecDefault {
       test("propagates DynamoDBError directly as the thrown exception") {
         val error   = DynamoDBError.DecodingError("not found")
         val attempt = scala.util.Try(eval(DynamoDBQuery.Fail(() => error)))
-        assert(attempt.failed.get)(isSubtype[DynamoDBError](anything))
-      }
-    ),
-
-    suite("Absolve law")(
-      test("Right unwraps the value") {
-        val q = DynamoDBQuery(Right(42): Either[DecodingError, Int])
-        assertTrue(eval(DynamoDBQuery.Absolve(q)) == 42)
-      },
-      test("Left propagates DynamoDBError directly as the thrown exception") {
-        val error   = DynamoDBError.DecodingError("missing")
-        val q       = DynamoDBQuery(Left(error): Either[DecodingError, Int])
-        val attempt = scala.util.Try(eval(DynamoDBQuery.Absolve(q)))
         assert(attempt.failed.get)(isSubtype[DynamoDBError](anything))
       }
     ),

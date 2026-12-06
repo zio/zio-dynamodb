@@ -52,11 +52,10 @@ private[dynamodb] object InvalidPaths {
   @scala.annotation.tailrec
   private def writeItem(q: DynamoDBQuery[_, _]): List[String] =
     q match {
-      case DynamoDBQuery.Map(inner, _)  => writeItem(inner)
-      case w: WriteNode[_, _]           => writeItem(w.write)
-      case c: ConditionCheckBuilder[_]  => writeItem(c.check)
-      case DynamoDBQuery.Absolve(inner) => writeItem(inner)
-      case leaf                         => errors(leaf)
+      case DynamoDBQuery.Map(inner, _) => writeItem(inner)
+      case w: WriteNode[_, _]          => writeItem(w.write)
+      case c: ConditionCheckBuilder[_] => writeItem(c.check)
+      case leaf                        => errors(leaf)
     }
 
   // Held in vals so passing them to `each` doesn't allocate a closure per call.

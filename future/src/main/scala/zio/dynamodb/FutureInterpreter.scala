@@ -21,8 +21,6 @@ import scala.concurrent.duration.FiniteDuration
 import scala.util.Success
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import software.amazon.awssdk.services.dynamodb.model._
-import zio.dynamodb.DynamoDBError.DecodingError
-
 import java.util.concurrent.{ CompletableFuture, CompletionException, Executors, ScheduledExecutorService, TimeUnit }
 
 /**
@@ -52,11 +50,6 @@ class FutureInterpreter(
   protected def product[A, B](fa: Future[A], fb: Future[B]): Future[(A, B)]        = fa.zip(fb)
   protected def productPar[A, B](fa: Future[A], fb: Future[B]): Future[(A, B)]     = fa.zip(fb)
   protected def fail[A](e: DynamoDBError): Future[A]                               = Future.failed(e)
-  protected def absolve[A](fa: Future[Either[DecodingError, A]]): Future[A]        =
-    fa.flatMap {
-      case Right(a) => Future.successful(a)
-      case Left(e)  => Future.failed(e)
-    }
 
   // Uses a shared daemon ScheduledExecutorService — does not block a thread.
   private[dynamodb] def sleep(d: FiniteDuration): Future[Unit] = {
