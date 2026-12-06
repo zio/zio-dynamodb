@@ -126,6 +126,19 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
           )
         )
       },
+      test("every value of in") {
+        val q = scan(measures, 10).filter(Measure.value.in(Double.NaN, 1.0, Double.NegativeInfinity))
+        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
+              hasField(
+                "message",
+                (e: Throwable) => e.getMessage,
+                containsString("got NaN") && containsString("got -Infinity")
+              )
+          )
+        )
+      },
       test("between, in and containsElement") {
         failsUnencodable(betweenNaN, "'value'", nan) &&
         failsUnencodable(inNaN, "'value'", nan) &&

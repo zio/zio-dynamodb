@@ -79,8 +79,8 @@ private[dynamodb] object DdbExprInterpreter {
       case DdbExpr.In(optic, values) =>
         at(ctx, optic).map { r =>
           encodeAll(r, values) match {
-            case problem: Problem => ConditionExpression.Failure(problem)
-            case encoded          =>
+            case failure: ConditionExpression[_] => failure.asInstanceOf[ConditionExpression[S]]
+            case encoded                         =>
               ConditionExpression.In(
                 ConditionExpression.Operand
                   .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
@@ -261,9 +261,21 @@ private[dynamodb] object DdbExprInterpreter {
     try codec.encoder(value)
     catch { case e: Throwable => unencodable(path, e) }
 
-  private def encodeAll(r: CodecNavigator.Resolved, values: Iterable[Any]): AnyRef =
-    try values.map(v => r.codec.encoder(v)).toSet
-    catch { case e: Throwable => unencodable(r.path, e) }
+  // The encoded values as a Set, or failure nodes for every value that can't be stored: each value is encoded on
+  // its own, so an `in` with several such values reports all of them.
+  private def encodeAll(r: CodecNavigator.Resolved, values: Iterable[Any]): AnyRef = {
+    val encoded                           = Set.newBuilder[AttributeValue]
+    var failure: ConditionExpression[Any] = null
+    val it                                = values.iterator
+    while (it.hasNext)
+      encode(r.codec, r.path, it.next()) match {
+        case av: AttributeValue => encoded += av
+        case problem            =>
+          val node = ConditionExpression.Failure[Any](problem.asInstanceOf[Problem])
+          failure = if (failure eq null) node else ConditionExpression.And(failure, node)
+      }
+    if (failure eq null) encoded.result() else failure
+  }
 
   private def encodeLiteral(dv: DynamicValue, schema: Schema[_], r: CodecNavigator.Resolved): AnyRef =
     try encodeFromSchema(dv, schema, r.codec)
