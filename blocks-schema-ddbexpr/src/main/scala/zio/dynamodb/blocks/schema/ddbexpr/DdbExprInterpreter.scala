@@ -73,21 +73,7 @@ private[dynamodb] object DdbExprInterpreter {
       case DdbExpr.Between(optic, lo, hi) =>
         at(ctx, optic).map { r =>
           if (r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
-          else
-            encode(r.codec, r.path, lo) match {
-              case loValue: AttributeValue =>
-                encode(r.codec, r.path, hi) match {
-                  case hiValue: AttributeValue =>
-                    ConditionExpression.Between(
-                      ConditionExpression.Operand
-                        .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-                      loValue,
-                      hiValue
-                    )
-                  case problem                 => ConditionExpression.Failure(problem.asInstanceOf[Problem])
-                }
-              case problem                 => ConditionExpression.Failure(problem.asInstanceOf[Problem])
-            }
+          else between[S](r, encode(r.codec, r.path, lo), encode(r.codec, r.path, hi))
         }
 
       case DdbExpr.In(optic, values) =>
@@ -222,6 +208,32 @@ private[dynamodb] object DdbExprInterpreter {
       s"'$path' stores a number as Binary, which DynamoDB orders as unsigned bytes, so this ordering comparison " +
         "would give wrong results for negative values"
     )
+
+  // Both bounds are encoded before either is checked, so a range where both fail reports both.
+  private def between[S](r: CodecNavigator.Resolved, lo: AnyRef, hi: AnyRef): ConditionExpression[S] =
+    lo match {
+      case loValue: AttributeValue =>
+        hi match {
+          case hiValue: AttributeValue =>
+            ConditionExpression.Between(
+              ConditionExpression.Operand.ProjectionExpressionOperand(
+                r.path.asInstanceOf[ProjectionExpression[S, Any]]
+              ),
+              loValue,
+              hiValue
+            )
+          case problem                 => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        }
+      case problem                 =>
+        hi match {
+          case other: Problem =>
+            ConditionExpression.And(
+              ConditionExpression.Failure(problem.asInstanceOf[Problem]),
+              ConditionExpression.Failure(other)
+            )
+          case _              => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        }
+    }
 
   private def literalComparison[A](
     r: CodecNavigator.Resolved,
