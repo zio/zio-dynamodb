@@ -134,6 +134,17 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
       }
     ),
     suite("key values")(
+      test("a conditionCheck run on its own reports its unencodable value too") {
+        val check = conditionCheck(measures)(key)(Measure.value === Double.NaN)
+        assert(Try(DummyIOInterpreter.run(check).unsafeRun()).toEither)(
+          isLeft(
+            hasProblemKinds(
+              classOf[DynamoDBError.QueryBuilderError.InvalidTransaction],
+              classOf[UnencodableValue]
+            )
+          )
+        )
+      },
       test("get, query and deleteFrom, naming the key") {
         failsUnencodable(getNaNKey, "the value for key 'at' can't be stored", nan) &&
         failsUnencodable(queryNaNKey, "'at'", nan) &&

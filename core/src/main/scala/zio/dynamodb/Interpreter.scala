@@ -586,12 +586,16 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
           case Some(err) => fail(err)
           case None      => runTransactWriteItems(q.copy(writeItems = leaves)).asInstanceOf[F[Any]]
         }
-      case _: DynamoDBQuery.ConditionCheck     =>
-        // ConditionCheck is only valid inside TransactWriteItems, never as a standalone query.
+      case c: DynamoDBQuery.ConditionCheck     =>
+        // ConditionCheck is only valid inside TransactWriteItems, never as a standalone query; its other problems
+        // are reported too.
         fail(
           QueryBuilderError(
-            new QueryBuilderError.InvalidTransaction(
-              "ConditionCheck cannot be executed as a standalone query; use transactWriteItems"
+            ::(
+              new QueryBuilderError.InvalidTransaction(
+                "ConditionCheck cannot be executed as a standalone query; use transactWriteItems"
+              ),
+              pathProblems ::: ConditionExpression.collectFailures(c.conditionExpression)
             )
           )
         )

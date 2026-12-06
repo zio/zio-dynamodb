@@ -104,6 +104,12 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
         assert(runFailure(standaloneConditionCheck))(
           hasProblem[InvalidTransaction](hasField("message", _.message, containsString("standalone")))
         )
+      },
+      test("a conditionCheck run on its own also reports the problems in its condition") {
+        val check = DynamoDBQuery.conditionCheck(table, pk)($("a..b") === 1 && $("c[x]").attributeExists)
+        assert(runFailure(check))(
+          hasProblemKinds(classOf[InvalidTransaction], classOf[InvalidPath], classOf[InvalidPath])
+        )
       }
     ),
     test("after an unsupported modifier, later modifiers are not reported: the operation is gone") {
