@@ -57,10 +57,9 @@ object PaginationSpec extends ZIOSpecDefault {
 
   private def startKeyOf(query: DynamoDBQuery[_, _]): LastEvaluatedKey =
     query match {
-      case DynamoDBQuery.Map(inner, _)  => startKeyOf(inner)
-      case DynamoDBQuery.Absolve(inner) => startKeyOf(inner)
-      case q: DynamoDBQuery.Query       => q.exclusiveStartKey
-      case other                        => throw new AssertionError(s"expected a Query, got $other")
+      case DynamoDBQuery.Map(inner, _) => startKeyOf(inner)
+      case q: DynamoDBQuery.Query      => q.exclusiveStartKey
+      case other                       => throw new AssertionError(s"expected a Query, got $other")
     }
 
   private val expectedStartKeys: List[LastEvaluatedKey] = List(None, Some(page1End))

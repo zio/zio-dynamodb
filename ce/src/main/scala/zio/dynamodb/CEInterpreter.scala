@@ -19,8 +19,6 @@ package zio.dynamodb
 import cats.effect.Async
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import software.amazon.awssdk.services.dynamodb.model._
-import zio.dynamodb.DynamoDBError.DecodingError
-
 import scala.concurrent.duration.FiniteDuration
 
 /**
@@ -46,11 +44,6 @@ class CEInterpreter[F[_]](
   protected def productPar[A, B](fa: F[A], fb: F[B]): F[(A, B)]     =
     F.both(fa, fb)
   protected def fail[A](e: DynamoDBError): F[A]                     = F.raiseError(e)
-  protected def absolve[A](fa: F[Either[DecodingError, A]]): F[A]   =
-    F.flatMap(fa) {
-      case Right(a) => F.pure(a)
-      case Left(e)  => F.raiseError(e)
-    }
 
   private[dynamodb] def sleep(d: FiniteDuration): F[Unit]             = F.sleep(d)
   private[dynamodb] def attempt[A](fa: F[A]): F[Either[Throwable, A]] = F.attempt(fa)

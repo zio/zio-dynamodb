@@ -16,8 +16,6 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.DecodingError
-
 import scala.concurrent.duration.FiniteDuration
 
 // Wires a synthetic AwsDynamoDB[DummyIO] through AwsInterpreter so that
@@ -41,13 +39,6 @@ final class DummyIOInterpreter(
     DummyIO(() => (fa.unsafeRun(), fb.unsafeRun()))
   protected def fail[A](e: DynamoDBError): DummyIO[A]                                 =
     DummyIO(() => throw e)
-  protected def absolve[A](fa: DummyIO[Either[DecodingError, A]]): DummyIO[A]         =
-    DummyIO(() =>
-      fa.unsafeRun() match {
-        case Right(a) => a
-        case Left(e)  => throw e
-      }
-    )
 
   private[dynamodb] def sleep(d: FiniteDuration): DummyIO[Unit]                   =
     DummyIO.succeed(())

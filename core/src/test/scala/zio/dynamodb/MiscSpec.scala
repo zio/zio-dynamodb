@@ -177,13 +177,6 @@ object MiscSpec extends ZIOSpecDefault {
       val withKey = mapped.whereKey(pk === "val")
       assertTrue(withKey != null)
     },
-    test("whereKey on Absolve propagates to inner query") {
-      val q       = DynamoDBQuery.Query("t", 10)
-      val pk      = ProjectionExpression.$("id").partitionKey
-      val absolve = DynamoDBQuery.Absolve(q.map(p => Right(p): Either[DynamoDBError.DecodingError, Page[Item]]))
-      val withKey = absolve.whereKey(pk === "val")
-      assertTrue(withKey != null)
-    },
     test("whereKey on non-Query fails with QueryBuilderError") {
       val q      = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "1"))
       val pk     = ProjectionExpression.$("id").partitionKey
@@ -370,25 +363,11 @@ object MiscSpec extends ZIOSpecDefault {
       val result                         = mapped.where(cond)
       assertTrue(result != null)
     },
-    test("where on Absolve propagates condition") {
-      val inner                          = DynamoDBQuery.putItem("t", Item("id" -> "1"))
-      val absolve                        = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Unit]))
-      val cond: ConditionExpression[Any] = ProjectionExpression.$("id") === "1"
-      val result                         = absolve.where(cond)
-      assertTrue(result != null)
-    },
     test("filter on Map propagates") {
       val q                           = DynamoDBQuery.Query("t", 10)
       val filt: FilterExpression[Any] = ProjectionExpression.$("name") === "alice"
       val mapped                      = q.map(identity)
       val result                      = mapped.filter(filt)
-      assertTrue(result != null)
-    },
-    test("filter on Absolve propagates") {
-      val q                           = DynamoDBQuery.Query("t", 10)
-      val filt: FilterExpression[Any] = ProjectionExpression.$("name") === "alice"
-      val absolve                     = DynamoDBQuery.Absolve(q.map(r => Right(r): Either[DynamoDBError.DecodingError, Page[Item]]))
-      val result                      = absolve.filter(filt)
       assertTrue(result != null)
     },
     test("filter on Scan sets filterExpression") {

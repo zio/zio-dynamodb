@@ -24,7 +24,6 @@ import software.amazon.awssdk.services.dynamodb.model.{
   RequestLimitExceededException,
   ResourceNotFoundException
 }
-import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 
 import scala.concurrent.duration.FiniteDuration
@@ -52,13 +51,6 @@ object AwsInterpreterRetrySpec extends ZIOSpecDefault {
       DummyIO(() => (fa.unsafeRun(), fb.unsafeRun()))
     protected def fail[A](e: DynamoDBError): DummyIO[A]                                 =
       DummyIO(() => throw e)
-    protected def absolve[A](fa: DummyIO[Either[DecodingError, A]]): DummyIO[A]         =
-      DummyIO(() =>
-        fa.unsafeRun() match {
-          case Right(a) => a
-          case Left(e)  => throw e
-        }
-      )
     private[dynamodb] def sleep(d: FiniteDuration): DummyIO[Unit]                       = DummyIO.succeed(())
     private[dynamodb] def attempt[A](fa: DummyIO[A]): DummyIO[Either[Throwable, A]]     =
       DummyIO(() => scala.util.Try(fa.unsafeRun()).toEither)

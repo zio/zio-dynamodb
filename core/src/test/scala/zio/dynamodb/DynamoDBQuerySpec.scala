@@ -951,32 +951,6 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
-    test("propagates through Absolve") {
-      val inner   = PutItem(table1, item1)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
-      val q       = absolve.returnValuesOnConditionCheckFailure(allOldRVOCCF)
-      assert(q)(
-        isSubtype[DynamoDBQuery.Absolve[_, _]](
-          hasField(
-            "query",
-            _.query,
-            isSubtype[DynamoDBQuery.Map[_, _]](
-              hasField(
-                "query",
-                _.query,
-                isSubtype[PutItem](
-                  hasField(
-                    "returnValuesOnConditionCheckFailure",
-                    _.returnValuesOnConditionCheckFailure,
-                    equalTo(Some(allOldRVOCCF): Option[ReturnValuesOnConditionCheckFailure])
-                  )
-                )
-              )
-            )
-          )
-        )
-      )
-    },
     test("fails with UnsupportedRequestParameter on constructors without the field") {
       val q = GetItem(table1, key1)
       assert(q.returnValuesOnConditionCheckFailure(allOldRVOCCF))(
@@ -1060,28 +1034,6 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
             "query",
             _.query,
             isSubtype[GetItem](hasField("retryPolicy", _.retryPolicy, equalTo(Some(noRetry): Option[RetryPolicy])))
-          )
-        )
-      )
-    },
-    test("propagates through Absolve") {
-      val inner   = GetItem(table1, pk)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
-      val q       = absolve.withRetryPolicy(RetryPolicy.NoRetry)
-      assert(q)(
-        isSubtype[DynamoDBQuery.Absolve[_, _]](
-          hasField(
-            "query",
-            _.query,
-            isSubtype[DynamoDBQuery.Map[_, _]](
-              hasField(
-                "query",
-                _.query,
-                isSubtype[GetItem](
-                  hasField("retryPolicy", _.retryPolicy, equalTo(Some(noRetry): Option[RetryPolicy]))
-                )
-              )
-            )
           )
         )
       )

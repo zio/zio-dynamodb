@@ -34,15 +34,13 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
   ): ZIO[Any, Nothing, AbstractInterpreter[Task]] =
     Ref.make(batchGetResponses).map { getRef =>
       new AbstractInterpreter[Task] {
-        override protected def defaultBatchUnprocessedRetryPolicy: Option[RetryPolicy]      = batchUnprocessedDefault
-        private[dynamodb] def pure[A](a: A): Task[A]                                        = ZIO.succeed(a)
-        private[dynamodb] def map[A, B](fa: Task[A])(f: A => B): Task[B]                    = fa.map(f)
-        private[dynamodb] def flatMap[A, B](fa: Task[A])(f: A => Task[B]): Task[B]          = fa.flatMap(f)
-        protected def product[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]                 = fa.zip(fb)
-        protected def productPar[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]              = fa.zipPar(fb)
-        protected def fail[A](e: DynamoDBError): Task[A]                                    = ZIO.fail(e)
-        protected def absolve[A](fa: Task[Either[DynamoDBError.DecodingError, A]]): Task[A] =
-          fa.flatMap(ZIO.fromEither(_))
+        override protected def defaultBatchUnprocessedRetryPolicy: Option[RetryPolicy] = batchUnprocessedDefault
+        private[dynamodb] def pure[A](a: A): Task[A]                                   = ZIO.succeed(a)
+        private[dynamodb] def map[A, B](fa: Task[A])(f: A => B): Task[B]               = fa.map(f)
+        private[dynamodb] def flatMap[A, B](fa: Task[A])(f: A => Task[B]): Task[B]     = fa.flatMap(f)
+        protected def product[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]            = fa.zip(fb)
+        protected def productPar[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]         = fa.zipPar(fb)
+        protected def fail[A](e: DynamoDBError): Task[A]                               = ZIO.fail(e)
 
         private[dynamodb] def sleep(d: FiniteDuration): Task[Unit]                =
           ZIO.sleep(zio.Duration.fromScala(d))

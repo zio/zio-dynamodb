@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ DecodingError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.QueryBuilderError
 import zio.dynamodb.DynamoDBQuery.BatchWriteItem.{ Delete, Put }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
@@ -91,8 +91,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withConditionReturningItemOnFailure(conditionExpression)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.withConditionReturningItemOnFailure(conditionExpression), mapper)
-      case DynamoDBQuery.Absolve(query)     =>
-        DynamoDBQuery.Absolve(query.withConditionReturningItemOnFailure(conditionExpression))
       case p: DynamoDBQuery.PutItem         =>
         p.copy(
           conditionExpression = Some(conditionExpression),
@@ -118,7 +116,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         ZipPar(left.withCondition(conditionExpression), right.withCondition(conditionExpression), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withCondition(conditionExpression)
       case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.withCondition(conditionExpression), mapper)
-      case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.withCondition(conditionExpression))
       case p: DynamoDBQuery.PutItem         =>
         p.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
       case u: DynamoDBQuery.UpdateItem      =>
@@ -152,7 +149,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         DynamoDBQuery.ZipPar(left.whereKey(keyConditionExpression), right.whereKey(keyConditionExpression), zippable)
       case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].whereKey(keyConditionExpression)
       case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.whereKey(keyConditionExpression), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.whereKey(keyConditionExpression))
 
       case s: DynamoDBQuery.Query =>
         s.copy(keyConditionExpr = Some(keyConditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
@@ -177,8 +173,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].returnValuesOnConditionCheckFailure(rv)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.returnValuesOnConditionCheckFailure(rv), mapper)
-      case DynamoDBQuery.Absolve(query)     =>
-        DynamoDBQuery.Absolve(query.returnValuesOnConditionCheckFailure(rv))
       case p: DynamoDBQuery.PutItem         =>
         p.copy(returnValuesOnConditionCheckFailure = Some(rv)).asInstanceOf[DynamoDBQuery[In, Out]]
       case u: DynamoDBQuery.UpdateItem      =>
@@ -205,7 +199,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         )
       case b: BuilderNode[_, _]                 => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withClientRequestToken(token)
       case DynamoDBQuery.Map(query, mapper)     => DynamoDBQuery.Map(query.withClientRequestToken(token), mapper)
-      case DynamoDBQuery.Absolve(query)         => DynamoDBQuery.Absolve(query.withClientRequestToken(token))
       case tw: DynamoDBQuery.TransactWriteItems =>
         tw.copy(clientRequestToken = Some(token)).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                    => unsupportedParameter("withClientRequestToken", "transactWriteItems")
@@ -224,8 +217,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]                   => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withRetryPolicy(policy)
       case map @ DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.withRetryPolicy(policy), mapper)
-      case ab @ DynamoDBQuery.Absolve(query)      =>
-        DynamoDBQuery.Absolve(query.withRetryPolicy(policy))
       case bw: DynamoDBQuery.BatchWriteItem       => bw.copy(retryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case bg: DynamoDBQuery.BatchGetItem         => bg.copy(retryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case p: DynamoDBQuery.PutItem               => p.copy(retryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
@@ -256,8 +247,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withBatchUnprocessedRetryPolicy(policy)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.withBatchUnprocessedRetryPolicy(policy), mapper)
-      case DynamoDBQuery.Absolve(query)     =>
-        DynamoDBQuery.Absolve(query.withBatchUnprocessedRetryPolicy(policy))
       case bw: DynamoDBQuery.BatchWriteItem =>
         bw.copy(unprocessedRetryPolicy = Some(policy)).asInstanceOf[DynamoDBQuery[In, Out]]
       case bg: DynamoDBQuery.BatchGetItem   =>
@@ -280,8 +269,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]                   => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].filter(filterExpression)(ev)
       case map @ DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.filter(filterExpression.asInstanceOf[FilterExpression[map.Old]]), mapper)
-      case ab @ DynamoDBQuery.Absolve(query)      =>
-        DynamoDBQuery.Absolve(query.filter(filterExpression.asInstanceOf[FilterExpression[ab.Old]]))
 
       case s: DynamoDBQuery.Scan  =>
         s.copy(filterExpression = Some(filterExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
@@ -300,7 +287,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case ZipPar(left, right, zippable)    => ZipPar(left.indexName(indexName), right.indexName(indexName), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].indexName(indexName)
       case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.indexName(indexName), mapper)
-      case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.indexName(indexName))
       case q: DynamoDBQuery.Scan            =>
         q.copy(indexName = Some(indexName)).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
@@ -315,8 +301,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]                 => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].capacity(capacity)
       case DynamoDBQuery.Map(query, mapper)     =>
         DynamoDBQuery.Map(query.capacity(capacity), mapper)
-      case DynamoDBQuery.Absolve(query)         =>
-        DynamoDBQuery.Absolve(query.capacity(capacity))
       case g: DynamoDBQuery.GetItem             =>
         g.copy(capacity = capacity).asInstanceOf[DynamoDBQuery[In, Out]]
       case p: DynamoDBQuery.PutItem             =>
@@ -351,8 +335,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].consistency(consistency)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.consistency(consistency), mapper)
-      case DynamoDBQuery.Absolve(query)     =>
-        DynamoDBQuery.Absolve(query.consistency(consistency))
       case g: DynamoDBQuery.GetItem         =>
         g.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Scan            =>
@@ -369,8 +351,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].returns(returnValues)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.returns(returnValues), mapper)
-      case DynamoDBQuery.Absolve(query)     =>
-        DynamoDBQuery.Absolve(query.returns(returnValues))
       case p: DynamoDBQuery.PutItem         =>
         p.copy(returnValues = returnValues).asInstanceOf[DynamoDBQuery[In, Out]]
       case u: DynamoDBQuery.UpdateItem      =>
@@ -387,8 +367,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case b: BuilderNode[_, _]                 => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].metrics(itemMetrics)
       case DynamoDBQuery.Map(query, mapper)     =>
         DynamoDBQuery.Map(query.metrics(itemMetrics), mapper)
-      case DynamoDBQuery.Absolve(query)         =>
-        DynamoDBQuery.Absolve(query.metrics(itemMetrics))
       case p: DynamoDBQuery.PutItem             =>
         p.copy(itemMetrics = itemMetrics).asInstanceOf[DynamoDBQuery[In, Out]]
       case u: DynamoDBQuery.UpdateItem          =>
@@ -409,7 +387,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         DynamoDBQuery.ZipPar(left.startKey(exclusiveStartKey), right.startKey(exclusiveStartKey), zippable)
       case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].startKey(exclusiveStartKey)
       case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.startKey(exclusiveStartKey), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.startKey(exclusiveStartKey))
       case s: DynamoDBQuery.Scan                       =>
         s.copy(exclusiveStartKey = exclusiveStartKey).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Query                      =>
@@ -423,7 +400,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case q: DynamoDBQuery.Query           => q.copy(ascending = ascending).asInstanceOf[DynamoDBQuery[In, Out]]
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].sortOrder(ascending)
       case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.sortOrder(ascending), mapper)
-      case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.sortOrder(ascending))
       case _                                => unsupportedParameter("sortOrder", "query")
     }
 
@@ -433,7 +409,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       case ZipPar(left, right, zippable)    => ZipPar(left.segment(index, total), right.segment(index, total), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].segment(index, total)
       case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.segment(index, total), mapper)
-      case DynamoDBQuery.Absolve(query)     => DynamoDBQuery.Absolve(query.segment(index, total))
       case s: DynamoDBQuery.Scan            =>
         s.copy(segment = index, totalSegments = total).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                => unsupportedParameter("segment", "scan")
@@ -461,8 +436,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
           .gsi(indexName, keySchema, projection, readCapacityUnit, writeCapacityUnit)
       case DynamoDBQuery.Map(query, mapper)            =>
         DynamoDBQuery.Map(query.gsi(indexName, keySchema, projection, readCapacityUnit, writeCapacityUnit), mapper)
-      case DynamoDBQuery.Absolve(query)                =>
-        DynamoDBQuery.Absolve(query.gsi(indexName, keySchema, projection, readCapacityUnit, writeCapacityUnit))
       case s: DynamoDBQuery.CreateTable                =>
         s.copy(globalSecondaryIndexes =
           s.globalSecondaryIndexes + GlobalSecondaryIndex(
@@ -490,7 +463,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         )
       case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].gsi(indexName, keySchema, projection)
       case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.gsi(indexName, keySchema, projection), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.gsi(indexName, keySchema, projection))
       case s: DynamoDBQuery.CreateTable                =>
         s.copy(globalSecondaryIndexes =
           s.globalSecondaryIndexes + GlobalSecondaryIndex(
@@ -518,7 +490,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         )
       case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].lsi(indexName, keySchema, projection)
       case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.lsi(indexName, keySchema, projection), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.lsi(indexName, keySchema, projection))
       case s: DynamoDBQuery.CreateTable                =>
         s.copy(localSecondaryIndexes =
           s.localSecondaryIndexes + LocalSecondaryIndex(
@@ -542,7 +513,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         DynamoDBQuery.ZipPar(left.select(select, method), right.select(select, method), zippable)
       case b: BuilderNode[_, _]                        => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].select(select, method)
       case DynamoDBQuery.Map(query, mapper)            => DynamoDBQuery.Map(query.select(select, method), mapper)
-      case DynamoDBQuery.Absolve(query)                => DynamoDBQuery.Absolve(query.select(select, method))
       case s: DynamoDBQuery.Scan                       => s.copy(select = Some(select)).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Query                      => s.copy(select = Some(select)).asInstanceOf[DynamoDBQuery[In, Out]]
       case _                                           => unsupportedParameter(method, "query/scan")
@@ -597,11 +567,6 @@ object DynamoDBQuery {
   }
 
   private[dynamodb] final case class Fail(error: () => DynamoDBError) extends Constructor[Any, Nothing]
-
-  private[dynamodb] final case class Absolve[A, B](query: DynamoDBQuery[A, Either[DecodingError, B]])
-      extends DynamoDBQuery[A, B] {
-    type Old = Either[DecodingError, B]
-  }
 
   def apply[A](a: => A): DynamoDBQuery[Any, A] = Succeed(() => a)
 

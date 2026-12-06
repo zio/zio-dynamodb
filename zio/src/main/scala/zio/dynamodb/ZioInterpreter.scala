@@ -19,8 +19,6 @@ package zio.dynamodb
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import software.amazon.awssdk.services.dynamodb.model._
 import zio._
-import zio.dynamodb.DynamoDBError.DecodingError
-
 import scala.concurrent.duration.FiniteDuration
 
 /** Runs a [[DynamoDBQuery]] as a ZIO `Task`. Construct via [[ZioInterpreter.fromAsyncClient]]. */
@@ -38,8 +36,6 @@ class ZioInterpreter(
   protected def product[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]        = fa.zip(fb)
   protected def productPar[A, B](fa: Task[A], fb: Task[B]): Task[(A, B)]     = fa.zipPar(fb)
   protected def fail[A](e: DynamoDBError): Task[A]                           = ZIO.fail(e)
-  protected def absolve[A](fa: Task[Either[DecodingError, A]]): Task[A]      =
-    fa.flatMap(ZIO.fromEither(_))
 
   private[dynamodb] def sleep(d: FiniteDuration): Task[Unit]                =
     ZIO.sleep(zio.Duration.fromScala(d))
