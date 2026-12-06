@@ -19,7 +19,8 @@ package zio.dynamodb
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ ItemError, ScanError, TransactionError }
+import zio.dynamodb.DynamoDBError.{ ItemError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.Problem
 
 // -- Base trait ----------------------------------------------------------
 
@@ -358,72 +359,54 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   protected def runTransactGetItems(q: DynamoDBQuery.TransactGetItems): F[Chunk[Option[Item]]]
   protected def runTransactWriteItems(q: DynamoDBQuery.TransactWriteItems): F[Unit]
 
-  private def accumulateErrors(msgs: List[String]): Option[DynamoDBError] =
-    msgs match {
-      case Nil    => None
-      case h :: t =>
-        Some(
-          t.foldLeft(DynamoDBError.ItemError.DecodingError.failure(h))(
-            _ ++ DynamoDBError.ItemError.DecodingError.failure(_)
-          )
-        )
+  // Fails with every problem found, or runs the operation when there are none.
+  private def failOrRun(problems: List[Problem])(run: => F[Any]): F[Any] =
+    problems match {
+      case Nil          => run
+      case head :: tail => fail(QueryBuilderError(::(head, tail)))
     }
 
-  // Returns Some(accumulated DecodingError) if the expression tree contains any Failure nodes.
-  private def validateCE(ce: Option[ConditionExpression[_]]): Option[DynamoDBError] =
-    accumulateErrors(ConditionExpression.collectFailures(ce))
+  // An error recorded while building (a batch's or transaction's items), combined with the problems found when run.
+  private def withProblems(recorded: Option[DynamoDBError], problems: List[Problem]): Option[DynamoDBError] =
+    QueryBuilderError.fromList(problems) match {
+      case None        => recorded
+      case Some(found) => Some(recorded.fold[DynamoDBError](found)(DynamoDBError.combine(_, found)))
+    }
 
-  private def validateKCE(kce: Option[KeyConditionExpr[_]]): Option[DynamoDBError] =
+  private def validateKCE(kce: Option[KeyConditionExpr[_]]): List[Problem] =
     kce match {
-      case None                                =>
-        Some(
-          DynamoDBError.QueryBuilderError.MissingKeyCondition(
+      case None                                  =>
+        List(
+          new QueryBuilderError.MissingKeyCondition(
             "'query' requires a key condition — did you forget '.whereKey(...)'?"
           )
         )
-      case Some(KeyConditionExpr.Failure(msg)) => Some(DynamoDBError.ItemError.DecodingError.failure(msg))
-      case _                                   => None
+      case Some(KeyConditionExpr.Failure(error)) => error.problems
+      case _                                     => Nil
     }
 
-  private def validateAction(action: UpdateExpression.Action[_]): Option[DynamoDBError] =
-    accumulateErrors(UpdateExpression.collectFailures(action))
-
-  // Returns Some(error) if segment fields are invalid, None if valid.
-  private def validateScanSegment(q: DynamoDBQuery.Scan): Option[ScanError.ScanValidationError] =
+  private def validateScanSegment(q: DynamoDBQuery.Scan): List[Problem] =
     if (q.totalSegments < 1)
-      Some(
-        ScanError.ScanValidationError(
-          s"totalSegments must be >= 1; got ${q.totalSegments}"
-        )
-      )
+      List(new QueryBuilderError.InvalidScanSegment(s"totalSegments must be >= 1; got ${q.totalSegments}"))
     else if (q.segment < 0 || q.segment >= q.totalSegments)
-      Some(
-        ScanError.ScanValidationError(
+      List(
+        new QueryBuilderError.InvalidScanSegment(
           s"segment must be in [0, totalSegments); got segment=${q.segment}, totalSegments=${q.totalSegments}"
         )
       )
-    else None
+    else Nil
 
-  // Returns Some(error) if count is outside [1, 100], None if valid.
-  private def validateTransactionSize(count: Int): Option[TransactionError.TransactionValidationError] =
+  private def validateTransactionSize(count: Int): List[Problem] =
     if (count < 1 || count > 100)
-      Some(
-        TransactionError.TransactionValidationError(
-          s"Transaction must contain between 1 and 100 items; got $count"
-        )
-      )
-    else None
+      List(new QueryBuilderError.InvalidTransaction(s"Transaction must contain between 1 and 100 items; got $count"))
+    else Nil
 
-  // Returns Some(accumulated DecodingError) if any write item contains a Failure CE, or (for
-  // an UpdateItem) a Failure node in its update action — the same two checks a standalone
-  // updateItem gets from validateAction/validateCE in the UpdateItem case below. Without the
-  // action check, a transactional update whose action is Action.Failure (e.g. an HL `update`
-  // value built from an unrepresentable optic path) would reach toAwsTransactWriteItem and
-  // render as an empty or partially filtered update instead of failing before any AWS call.
-  private def validateTransactWriteItemsFailures(
-    items: Chunk[DynamoDBQuery[Any, Any]]
-  ): Option[DynamoDBError] = {
-    val errors: List[String] = items.toList.flatMap {
+  // The Failure nodes in each write item's condition, and in an UpdateItem's action - the same checks a
+  // standalone write gets below. Without the action check, a transactional update whose action is
+  // Action.Failure (e.g. a High-Level `update` on a path the codec can't resolve) would reach
+  // toAwsTransactWriteItem and render as an empty or partially filtered update.
+  private def validateTransactWriteItemsFailures(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] =
+    items.toList.flatMap {
       case p: DynamoDBQuery.PutItem        => ConditionExpression.collectFailures(p.conditionExpression)
       case u: DynamoDBQuery.UpdateItem     =>
         UpdateExpression.collectFailures(u.updateExpression.action) ++
@@ -432,13 +415,8 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case c: DynamoDBQuery.ConditionCheck => ConditionExpression.collectFailures(c.conditionExpression)
       case _                               => Nil
     }
-    accumulateErrors(errors)
-  }
 
-  // Returns Some(error) if any item is not a valid transact write operation.
-  private def validateTransactWriteItems(
-    items: Chunk[DynamoDBQuery[Any, Any]]
-  ): Option[TransactionError.TransactionValidationError] = {
+  private def validateTransactWriteItems(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] = {
     val invalid = items.filter {
       case _: DynamoDBQuery.PutItem        => false
       case _: DynamoDBQuery.UpdateItem     => false
@@ -446,10 +424,10 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case _: DynamoDBQuery.ConditionCheck => false
       case _                               => true
     }
-    if (invalid.isEmpty) None
+    if (invalid.isEmpty) Nil
     else
-      Some(
-        TransactionError.TransactionValidationError(
+      List(
+        new QueryBuilderError.InvalidTransaction(
           s"transactWriteItems only accepts putItem, updateItem, deleteItem, conditionCheck; " +
             s"got: ${invalid.map(_.getClass.getSimpleName).mkString(", ")}"
         )
@@ -458,18 +436,16 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
 
   // TransactWriteItems has no per-item ReturnValues, so a write asking for one would otherwise be
   // sent without it and silently return nothing.
-  private def validateTransactWriteReturnValues(
-    items: Chunk[DynamoDBQuery[Any, Any]]
-  ): Option[TransactionError.TransactionValidationError] = {
+  private def validateTransactWriteReturnValues(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] = {
     val withReturnValues = items.collect {
       case p: DynamoDBQuery.PutItem if p.returnValues != ReturnValues.None    => "putItem"
       case u: DynamoDBQuery.UpdateItem if u.returnValues != ReturnValues.None => "updateItem"
       case d: DynamoDBQuery.DeleteItem if d.returnValues != ReturnValues.None => "deleteItem"
     }
-    if (withReturnValues.isEmpty) None
+    if (withReturnValues.isEmpty) Nil
     else
-      Some(
-        TransactionError.TransactionValidationError(
+      List(
+        new QueryBuilderError.UnsupportedModifier(
           "transactWriteItems returns no items, so ReturnValues (.returning) is not supported " +
             s"inside a transaction; got it on: ${withReturnValues.mkString(", ")}"
         )
@@ -479,9 +455,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   // A transaction runs as one request and encodes only each item's target, expressions and
   // returnValuesOnConditionCheckFailure; capacity and metrics are set on the transaction itself.
   // A get item's consistency isn't checked: transactional reads are serializable, which satisfies it.
-  private def validateTransactItemModifiers(
-    items: Chunk[DynamoDBQuery[Any, Any]]
-  ): Option[DynamoDBError.QueryBuilderError.UnsupportedModifier] = {
+  private def validateTransactItemModifiers(items: Chunk[DynamoDBQuery[Any, Any]]): List[Problem] = {
     def write(
       name: String,
       retryPolicy: Option[RetryPolicy],
@@ -500,7 +474,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case d: DynamoDBQuery.DeleteItem => write("deleteItem", d.retryPolicy, d.capacity, d.itemMetrics)
       case _                           => Nil
     }
-    if (ignored.isEmpty) None
+    if (ignored.isEmpty) Nil
     else {
       val hasRetry = ignored.exists(_.endsWith(".withRetryPolicy"))
       val hasOther = ignored.exists(m => !m.endsWith(".withRetryPolicy"))
@@ -508,8 +482,8 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
         (if (hasOther) List("set capacity / metrics on the transaction itself") else Nil) ++
           (if (hasRetry) List("zio-dynamodb doesn't retry transactions (the AWS SDK's own retries still apply)")
            else Nil)
-      Some(
-        DynamoDBError.QueryBuilderError.UnsupportedModifier(
+      List(
+        new QueryBuilderError.UnsupportedModifier(
           s"a transaction runs as one request, so these item-level modifiers have no effect: ${ignored.mkString(", ")}" +
             s"; ${remedies.mkString("; ")}"
         )
@@ -535,54 +509,46 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case other                        => Right(other)
     }
 
-  private def runAny(query: DynamoDBQuery[_, _]): F[Any] =
-    InvalidPaths(query) match {
-      case Some(err) => fail(err)
-      case None      => runValidPaths(query)
-    }
+  private def runAny(query: DynamoDBQuery[_, _]): F[Any] = runChecked(query, InvalidPaths(query))
 
-  // Works on Any to sidestep Scala 2 GADT limitations; safe by construction.
-  private def runValidPaths(query: DynamoDBQuery[_, _]): F[Any] =
+  // Works on Any to sidestep Scala 2 GADT limitations; safe by construction. `pathProblems` are the
+  // invalid `$` paths and keys in this operation; every other check on it runs too, so it fails with all of them.
+  private def runChecked(query: DynamoDBQuery[_, _], pathProblems: List[Problem]): F[Any] =
     query match {
       case q: DynamoDBQuery.GetItem            =>
         val meta = DynamoDBRetryMetadata.GetItem(q.tableName, CorrelationContext(Some(q.key)))
-        withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runGetItem(q)).asInstanceOf[F[Any]]
+        failOrRun(pathProblems)(withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runGetItem(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.PutItem            =>
         val meta = DynamoDBRetryMetadata.PutItem(q.tableName, q.item)
-        validateCE(q.conditionExpression).fold(
+        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
           withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runPutItem(q)).asInstanceOf[F[Any]]
-        )(fail)
+        )
       case q: DynamoDBQuery.UpdateItem         =>
         val meta = DynamoDBRetryMetadata.UpdateItem(q.tableName, CorrelationContext(Some(q.key)))
-        validateAction(q.updateExpression.action)
-          .orElse(validateCE(q.conditionExpression))
-          .fold(
-            withExplicitRetryOnly(q.retryPolicy, onRetryFor(meta))(runUpdateItem(q)).asInstanceOf[F[Any]]
-          )(fail)
+        failOrRun(
+          pathProblems ::: UpdateExpression.collectFailures(q.updateExpression.action) :::
+            ConditionExpression.collectFailures(q.conditionExpression)
+        )(withExplicitRetryOnly(q.retryPolicy, onRetryFor(meta))(runUpdateItem(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.DeleteItem         =>
         val meta = DynamoDBRetryMetadata.DeleteItem(q.tableName, CorrelationContext(Some(q.key)))
-        validateCE(q.conditionExpression).fold(
+        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
           withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runDeleteItem(q)).asInstanceOf[F[Any]]
-        )(fail)
+        )
       case q: DynamoDBQuery.Query              =>
         val meta = DynamoDBRetryMetadata.Query(q.tableName)
-        validateKCE(q.keyConditionExpr)
-          .orElse(validateCE(q.filterExpression))
-          .fold(
-            withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runQuery(q)).asInstanceOf[F[Any]]
-          )(fail)
+        failOrRun(
+          pathProblems ::: validateKCE(q.keyConditionExpr) ::: ConditionExpression.collectFailures(q.filterExpression)
+        )(withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runQuery(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.Scan               =>
         val meta = DynamoDBRetryMetadata.Scan(q.tableName)
-        validateCE(q.filterExpression)
-          .orElse(validateScanSegment(q))
-          .fold(
-            withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runScan(q)).asInstanceOf[F[Any]]
-          )(err => fail(err))
+        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.filterExpression) ::: validateScanSegment(q))(
+          withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runScan(q)).asInstanceOf[F[Any]]
+        )
       case q: DynamoDBQuery.CreateTable        => runCreateTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.DeleteTable        => runDeleteTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.DescribeTable      => runDescribeTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.BatchGetItem       =>
-        q.itemError match {
+        withProblems(q.itemError, pathProblems) match {
           case Some(err) => fail(err)
           case None      =>
             flatMap(newUnprocessedDelayFn(q.unprocessedRetryPolicy))(getDelay =>
@@ -590,7 +556,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
             ).asInstanceOf[F[Any]]
         }
       case q: DynamoDBQuery.BatchWriteItem     =>
-        q.itemError match {
+        withProblems(q.itemError, pathProblems) match {
           case Some(err) => fail(err)
           case None      =>
             flatMap(newUnprocessedDelayFn(q.unprocessedRetryPolicy))(getDelay =>
@@ -598,28 +564,39 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
             ).asInstanceOf[F[Any]]
         }
       case q: DynamoDBQuery.TransactGetItems   =>
-        validateTransactionSize(q.getItems.length)
-          .orElse(validateTransactItemModifiers(q.getItems))
-          .fold(runTransactGetItems(q).asInstanceOf[F[Any]])(err => fail(err))
+        failOrRun(
+          pathProblems ::: validateTransactionSize(q.getItems.length) ::: validateTransactItemModifiers(q.getItems)
+        )(runTransactGetItems(q).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.TransactWriteItems =>
-        q.writeItems.foldLeft[Either[DynamoDBError, Chunk[DynamoDBQuery[Any, Any]]]](Right(Chunk.empty)) { (acc, item) =>
-          acc.flatMap(leaves => unwrapMappedWriteItem(item).map(leaves :+ _))
-        } match {
-          case Left(err)     => fail(err)
-          case Right(leaves) =>
-            val unwrapped = q.copy(writeItems = leaves)
-            validateTransactionSize(unwrapped.writeItems.length)
-              .orElse(validateTransactWriteItems(unwrapped.writeItems))
-              .orElse(validateTransactWriteReturnValues(unwrapped.writeItems))
-              .orElse(validateTransactItemModifiers(unwrapped.writeItems))
-              .orElse(validateTransactWriteItemsFailures(unwrapped.writeItems))
-              .fold(runTransactWriteItems(unwrapped).asInstanceOf[F[Any]])(err => fail(err))
+        // Items are independent, so every item that failed while building is reported, with the
+        // transaction's own checks on the rest.
+        var failed: Option[DynamoDBError]          = None
+        var leaves: Chunk[DynamoDBQuery[Any, Any]] = Chunk.empty
+        q.writeItems.foreach { item =>
+          unwrapMappedWriteItem(item) match {
+            case Right(leaf) => leaves = leaves :+ leaf
+            case Left(err)   => failed = Some(failed.fold(err)(DynamoDBError.combine(_, err)))
+          }
         }
-      case _: DynamoDBQuery.ConditionCheck     =>
-        // ConditionCheck is only valid inside TransactWriteItems, never as a standalone query.
+        val problems                               =
+          pathProblems ::: validateTransactionSize(q.writeItems.length) ::: validateTransactWriteItems(leaves) :::
+            validateTransactWriteReturnValues(leaves) ::: validateTransactItemModifiers(leaves) :::
+            validateTransactWriteItemsFailures(leaves)
+        withProblems(failed, problems) match {
+          case Some(err) => fail(err)
+          case None      => runTransactWriteItems(q.copy(writeItems = leaves)).asInstanceOf[F[Any]]
+        }
+      case c: DynamoDBQuery.ConditionCheck     =>
+        // ConditionCheck is only valid inside TransactWriteItems, never as a standalone query; its other problems
+        // are reported too.
         fail(
-          DynamoDBError.TransactionError.TransactionValidationError(
-            "ConditionCheck cannot be executed as a standalone query; use transactWriteItems"
+          QueryBuilderError(
+            ::(
+              new QueryBuilderError.InvalidTransaction(
+                "ConditionCheck cannot be executed as a standalone query; use transactWriteItems"
+              ),
+              pathProblems ::: ConditionExpression.collectFailures(c.conditionExpression)
+            )
           )
         )
       case z: DynamoDBQuery.ZipPar[_, _, _]    =>

@@ -23,6 +23,7 @@ import zio.dynamodb.{ AttributeValue, ProjectionExpression, UpdateExpression }
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.Action.{ AddAction, DeleteAction, RemoveAction, SetAction }
 import zio.dynamodb.UpdateExpression.SetOperand
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, Problem, UnsupportedOperation }
 
 /**
  * Interprets a [[DdbUpdateExpr]][From] into `core`'s [[UpdateExpression.Action]][From] — the
@@ -47,7 +48,7 @@ private[dynamodb] object DdbUpdateExprInterpreter {
 
   private def interp[From](expr: DdbUpdateExpr[From], ctx: ExprCtx): Action[From] =
     flatten(expr).map(leaf(_, ctx)) match {
-      case Nil           => Action.Failure("empty update expression")
+      case Nil           => Action.Failure(new UnsupportedOperation("empty update expression"))
       case single :: Nil => single
       case many          => many.reduceLeft[Action[From]]((acc, r) => acc + r)
     }
@@ -59,20 +60,25 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     }
 
   private def leaf[From](e: DdbUpdateExpr[From], ctx: ExprCtx): UpdateExpression.RenderableAction[From] = {
-    // The attribute path and the codec that writes that position, from one lookup on the table's codec.
+    // The attribute path and the codec that writes that position, from one lookup on the table's codec. `f`
+    // encodes the action's values, and an encoder can only throw, so a failure becomes an UnencodableValue.
     def at[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic) match {
-        case Right(r)  => f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
-        case Left(msg) => Action.Failure[From](msg)
+        case Right(r)  =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+        case Left(msg) => Action.Failure[From](new InvalidPath(msg))
       }
     def items[A](
       optic: Optic[_, _]
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic).flatMap(r => ctx.elementCodec(r).map(c => (r, c))) match {
-        case Right((r, elem)) => f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
-        case Left(msg)        => Action.Failure[From](msg)
+        case Right((r, elem)) =>
+          try f(r.path.asInstanceOf[ProjectionExpression[From, A]], elem)
+          catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+        case Left(msg)        => Action.Failure[From](new InvalidPath(msg))
       }
     // DynamoDB's `+` / `-` and numeric ADD need a Number, but the field's codec decides what it writes (a 2.x
     // compatibility mode or a hand-written codec may not write one), so fail before the request is sent.
@@ -84,7 +90,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case n: AttributeValue.Number => f(p, n)
           case other                    =>
             Action.Failure(
-              s"'$p' is not stored as a Number (its codec writes ${other.showType}), so it can't be $operation"
+              new UnsupportedOperation(
+                s"'$p' is not stored as a Number (its codec writes ${other.showType}), so it can't be $operation"
+              )
             )
         }
       }
@@ -99,7 +107,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
           case other                                                                                         =>
             Action.Failure(
-              s"'$p' is not stored as a set (its codec writes ${other.showType}), so elements can't be $operation"
+              new UnsupportedOperation(
+                s"'$p' is not stored as a set (its codec writes ${other.showType}), so elements can't be $operation"
+              )
             )
         }
       }
@@ -109,13 +119,15 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
-          case (Right(p), Right(op)) =>
+          case (Right(p), Right(op))        =>
             SetAction(
               p.path.asInstanceOf[ProjectionExpression[From, Any]],
               SetOperand.PathOperand(op.path.asInstanceOf[ProjectionExpression[From, Any]])
             )
-          case (Left(msg), _)        => Action.Failure(msg)
-          case (_, Left(msg))        => Action.Failure(msg)
+          case (Left(target), Left(source)) =>
+            Action.Failure[From](::(new InvalidPath(target), new InvalidPath(source) :: Nil))
+          case (Left(msg), _)               => Action.Failure(new InvalidPath(msg))
+          case (_, Left(msg))               => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic)((p, c) => SetAction(p, SetOperand.IfNotExists(p, c.encoder(v))))
@@ -126,7 +138,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         // for its elements answers that without allocating, as list codecs prebuild the result.
         at(optic)((p, c) =>
           if (c.codecAt(DynamicOptic.Node.Elements).isRight) RemoveAction(ProjectionExpression.ListElement(p, index))
-          else Action.Failure(s"'$p' is not stored as a list, so it has no element $index to remove")
+          else
+            Action.Failure(
+              new UnsupportedOperation(s"'$p' is not stored as a list, so it has no element $index to remove")
+            )
         )
       case DdbUpdateExpr.Increment(optic, delta)  =>
         numeric(optic, delta, "incremented")((p, n) =>
@@ -143,11 +158,44 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case DdbUpdateExpr.DeleteFromSet(optic, v)  =>
         set(optic, v, "deleted from it")((p, s) => DeleteAction(p, s))
       case DdbUpdateExpr.AppendList(optic, xs)    =>
-        items(optic)((p, c) => SetAction(p, SetOperand.ListAppend(p, AttributeValue.List(xs.map(c.encoder).toList))))
+        items(optic)((p, c) =>
+          encodeElements[From](p, c, xs) match {
+            case list: AttributeValue.List => SetAction(p, SetOperand.ListAppend(p, list))
+            case failure                   => failure.asInstanceOf[Action.Failure[From]]
+          }
+        )
       case DdbUpdateExpr.PrependList(optic, xs)   =>
-        items(optic)((p, c) => SetAction(p, SetOperand.ListPrepend(p, AttributeValue.List(xs.map(c.encoder).toList))))
+        items(optic)((p, c) =>
+          encodeElements[From](p, c, xs) match {
+            case list: AttributeValue.List => SetAction(p, SetOperand.ListPrepend(p, list))
+            case failure                   => failure.asInstanceOf[Action.Failure[From]]
+          }
+        )
       case _: DdbUpdateExpr.Combine[From]         =>
-        Action.Failure("internal: unflattened Combine") // unreachable — flatten strips Combine nodes
+        Action.Failure(
+          new UnsupportedOperation("internal: unflattened Combine")
+        ) // unreachable — flatten strips Combine nodes
+    }
+  }
+
+  // The encoded list, or one failure holding a problem for every element that can't be stored: each element is
+  // encoded on its own, so all of them are reported.
+  private def encodeElements[From](
+    p: ProjectionExpression[From, _],
+    c: DynamoDBCodec[Any],
+    xs: Iterable[Any]
+  ): AnyRef = {
+    val encoded                 = List.newBuilder[AttributeValue]
+    var problems: List[Problem] = Nil
+    val it                      = xs.iterator
+    while (it.hasNext)
+      DdbExprInterpreter.encode(c, p, it.next()) match {
+        case av: AttributeValue => encoded += av
+        case problem            => problems = problem.asInstanceOf[Problem] :: problems
+      }
+    problems.reverse match {
+      case head :: tail => Action.Failure[From](::(head, tail))
+      case Nil          => AttributeValue.List(encoded.result())
     }
   }
 }

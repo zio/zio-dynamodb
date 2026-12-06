@@ -66,10 +66,12 @@ object DdbExprZioPreludeSpec extends ZIOSpecDefault {
 
   private def interpret[S](expr: DdbExpr[S, Boolean])(implicit
     schema: Schema[S]
-  ): Either[String, ConditionExpression[S]] =
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[S]] =
     DdbExprInterpreter.toConditionExpression(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
-  private def interpretKey[S](expr: DdbKeyExpr[S])(implicit schema: Schema[S]): Either[String, KeyConditionExpr[S]] =
+  private def interpretKey[S](expr: DdbKeyExpr[S])(implicit
+    schema: Schema[S]
+  ): Either[DynamoDBError.QueryBuilderError, KeyConditionExpr[S]] =
     DdbKeyExprInterpreter.toKeyConditionExpr(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
   // ── Spec ──────────────────────────────────────────────────────────────────────

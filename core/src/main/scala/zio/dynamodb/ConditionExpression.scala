@@ -121,7 +121,7 @@ sealed trait ConditionExpression[-From] extends Renderable { self =>
         gteq.left.render.zipWith(gteq.right.render) { case (l, r) => s"($l) >= ($r)" }
       case f: Failure[_]               =>
         throw new IllegalStateException(
-          s"ConditionExpression.Failure reached render — validation pass was skipped: ${f.message}"
+          s"ConditionExpression.Failure reached render — validation pass was skipped: ${f.problem.message}"
         )
     }
 
@@ -231,18 +231,19 @@ object ConditionExpression {
 
   // Sentinel for expressions that could not be converted (e.g. unrecognised SchemaExpr variants).
   // Never sent to AWS; the interpreter collects these and raises F.fail before building a request.
-  private[dynamodb] final case class Failure[-From](message: String) extends ConditionExpression[From]
+  private[dynamodb] final case class Failure[-From](problem: DynamoDBError.QueryBuilderError.Problem)
+      extends ConditionExpression[From]
 
-  // Walks the expression tree and returns all Failure messages, accumulating across And/Or/Not branches.
-  def collectFailures(ce: ConditionExpression[_]): List[String] =
+  // Walks the expression tree and returns all Failure problems, accumulating across And/Or/Not branches.
+  def collectFailures(ce: ConditionExpression[_]): List[DynamoDBError.QueryBuilderError.Problem] =
     ce match {
-      case f: Failure[_] => List(f.message)
+      case f: Failure[_] => List(f.problem)
       case a: And[_]     => collectFailures(a.left) ++ collectFailures(a.right)
       case o: Or[_]      => collectFailures(o.left) ++ collectFailures(o.right)
       case n: Not[_]     => collectFailures(n.exprn)
       case _             => Nil
     }
 
-  def collectFailures(ce: Option[ConditionExpression[_]]): List[String] =
+  def collectFailures(ce: Option[ConditionExpression[_]]): List[DynamoDBError.QueryBuilderError.Problem] =
     ce.toList.flatMap(collectFailures)
 }

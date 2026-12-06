@@ -48,10 +48,12 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
 
   private def interpret[S](expr: DdbExpr[S, Boolean])(using
     schema: Schema[S]
-  ): Either[String, ConditionExpression[S]] =
+  ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[S]] =
     DdbExprInterpreter.toConditionExpression(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
-  private def interpretKey[S](expr: DdbKeyExpr[S])(using schema: Schema[S]): Either[String, KeyConditionExpr[S]] =
+  private def interpretKey[S](expr: DdbKeyExpr[S])(using
+    schema: Schema[S]
+  ): Either[DynamoDBError.QueryBuilderError, KeyConditionExpr[S]] =
     DdbKeyExprInterpreter.toKeyConditionExpr(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
   // Interpret a filter through the config-aware overload (the one a configured Table uses),

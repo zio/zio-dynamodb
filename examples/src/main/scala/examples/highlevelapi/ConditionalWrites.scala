@@ -29,7 +29,7 @@ import zio.dynamodb.{
 }
 import zio.dynamodb.DynamoDBError.CancellationCode
 import zio.dynamodb.DynamoDBError.ItemError.ConditionFailed
-import zio.dynamodb.DynamoDBError.TransactionError.TransactionCancelled
+import zio.dynamodb.DynamoDBError.TransactionCancelled
 import zio.dynamodb.ExecuteSyntax._
 import zio.dynamodb.blocks.schema.ddbexpr.dsl._
 

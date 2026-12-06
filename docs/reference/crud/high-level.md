@@ -122,6 +122,9 @@ def example(implicit interp: Interpreter[zio.Task]) =
   put(orders, Order("cust-42", "ord-1", 129.99, Status.Pending)).execute
 ```
 
+A value that can't be stored — a `NaN` or infinite number, or a codec that throws — fails the query in the effect
+with an `UnencodableValue` problem, the same for `put`, conditions, updates and keys (see [Errors](index.md#errors)).
+
 ## Update
 
 ```scala mdoc:compile-only
@@ -209,8 +212,8 @@ def example(implicit interp: Interpreter[zio.Task]) =
 ```
 
 A modifier applied to an operation it doesn't affect — `.consistency` on a `put`, `.segment` on a
-`get` — fails the query with `DynamoDBError.QueryBuilderError.UnsupportedModifier` when it runs,
-naming the modifier and where it applies.
+`get` — fails the query with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedModifier` problem
+when it runs, naming the modifier and where it applies.
 
 ## Query
 

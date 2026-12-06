@@ -95,25 +95,27 @@ def guardedExample(implicit interp: Interpreter[zio.Task]) =
 
 `.withClientRequestToken(token)` makes a retry of the exact same transaction idempotent —
 DynamoDB returns the original result instead of re-applying it. A token names one transaction, so
-on a `zipPar` it fails with `UnsupportedModifier`; set one on each `transactWriteItems`.
+on a `zipPar` it fails with an `UnsupportedModifier` problem; set one on each `transactWriteItems`.
 A conditional write (`.where`) or a `conditionCheck` returns that item's prior state on its
 cancellation reason by default, if it's the one that caused the cancellation;
 `.withoutItemOnConditionFailure` turns it off.
 
-A transaction returns no items, so a write with `.returning` is rejected
-with `TransactionValidationError` before any request is sent.
-
-A transaction runs as one request, so `.capacity`, `.metrics` and `.withRetryPolicy` on an item
-inside it are rejected with `UnsupportedModifier`. Set `.capacity` / `.metrics` on the
+A transaction runs as one request and returns no items, so `.returning`, `.capacity`, `.metrics` and
+`.withRetryPolicy` on an item inside it are rejected with an `UnsupportedModifier` problem before any request is
+sent. Set `.capacity` / `.metrics` on the
 transaction itself; zio-dynamodb doesn't retry transactions (the AWS SDK's own retries still apply).
 
 ## Errors
 
-A failed transaction surfaces as `DynamoDBError.TransactionError.TransactionCancelled(reasons)`
+A transaction that can't be sent — no items or more than 100, an item it can't hold, or a `conditionCheck` run
+on its own — fails with a `DynamoDBError.QueryBuilderError` holding an `InvalidTransaction` problem, before any
+request is sent, together with every other problem in its items (see [Errors](index.md#errors)).
+
+A failed transaction surfaces as `DynamoDBError.TransactionCancelled(reasons)`
 on the normal failed-effect channel — not errors-as-values like batch, since there's no
 partial-success state to carry. One `CancellationReason` per sub-operation (code, optional
 message, and the conflicting item if `ReturnValuesOnConditionCheckFailure=ALL_OLD` was
 requested on that action). A High-Level value whose optic path can't resolve to a DynamoDB
 attribute (e.g. a non-`String` map key) fails the same way `put`/`update`/`get` do standalone
-— with a `DecodingError`, before any AWS request is issued, never as a silently incomplete
+— with an `InvalidPath` problem, before any AWS request is issued, never as a silently incomplete
 write.

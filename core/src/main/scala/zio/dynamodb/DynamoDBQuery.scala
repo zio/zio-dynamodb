@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.{ ItemError, QueryBuilderError }
 import zio.dynamodb.DynamoDBQuery.BatchWriteItem.{ Delete, Put }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
@@ -125,6 +125,13 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         u.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
       case d: DynamoDBQuery.DeleteItem      =>
         d.copy(conditionExpression = Some(conditionExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
+      // The query already failed (e.g. its key couldn't be built). A condition's problems don't depend on the
+      // operation, so they are added to the error rather than dropped; other modifiers on a Fail are ignored.
+      case f: DynamoDBQuery.Fail            =>
+        QueryBuilderError.fromList(InvalidPaths.inCondition(conditionExpression)) match {
+          case None       => self
+          case Some(more) => DynamoDBQuery.Fail(() => DynamoDBError.combine(f.error(), more))
+        }
       case _                                =>
         failUnsupported(
           s"'.where' has no effect on ${self.getClass.getSimpleName}; condition expressions are only " +
@@ -547,7 +554,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
     self match {
       case _: DynamoDBQuery.Fail | _: DynamoDBQuery.Succeed[_] => self
       case _                                                   =>
-        DynamoDBQuery.fail(DynamoDBError.QueryBuilderError.UnsupportedModifier(message))
+        DynamoDBQuery.fail(QueryBuilderError(new QueryBuilderError.UnsupportedModifier(message)))
     }
 
   private def unsupportedModifier(modifier: String, supportedOn: String): DynamoDBQuery[In, Out] =
@@ -618,8 +625,10 @@ object DynamoDBQuery {
         case other      =>
           batch.withItemError(
             Some(
-              DynamoDBError.QueryBuilderError.UnbatchableQuery(
-                s"batchGetItem's callback must return a getItem, got ${other.getClass.getSimpleName}"
+              QueryBuilderError(
+                new QueryBuilderError.UnbatchableQuery(
+                  s"batchGetItem's callback must return a getItem, got ${other.getClass.getSimpleName}"
+                )
               )
             )
           )
@@ -795,12 +804,15 @@ object DynamoDBQuery {
     // Governs only the batch unprocessed retry — independent of
     // `retryPolicy`, which governs the effect-level loop. See `.withBatchUnprocessedRetryPolicy`.
     unprocessedRetryPolicy: Option[RetryPolicy] = None,
-    // The first item problem found while building; the batch fails with it when run.
+    // The item problems found while building, combined; the batch fails with them when run.
     itemError: Option[DynamoDBError] = None
   ) extends Constructor[Any, Batch.GetResult] { self =>
 
     private[dynamodb] def withItemError(error: Option[DynamoDBError]): BatchGetItem =
-      if (itemError.isDefined || error.isEmpty) self else copy(itemError = error)
+      error match {
+        case None    => self
+        case Some(e) => copy(itemError = Some(itemError.fold(e)(DynamoDBError.combine(_, e))))
+      }
 
     def +(getItem: GetItem): BatchGetItem = {
       val tableName                                                     = getItem.tableName
@@ -850,15 +862,19 @@ object DynamoDBQuery {
   private[dynamodb] object BatchGetItem {
     // A batch get sends each item's key, and per table its projections and consistency; capacity and
     // retry policy belong on the batch.
+    // Every unsupported setting is reported, one problem each.
     private[dynamodb] def unsupportedItemSetting(g: GetItem): Option[DynamoDBError] =
-      if (g.retryPolicy.isDefined) unsupported("withRetryPolicy")
-      else if (g.capacity != ReturnConsumedCapacity.None) unsupported("capacity")
-      else None
+      unsupported(
+        (if (g.retryPolicy.isDefined) "withRetryPolicy" :: Nil else Nil) :::
+          (if (g.capacity != ReturnConsumedCapacity.None) "capacity" :: Nil else Nil)
+      )
 
-    private def unsupported(modifier: String): Option[DynamoDBError] =
-      Some(
-        DynamoDBError.QueryBuilderError.UnsupportedModifier(
-          s"'.$modifier' has no effect on an item inside batchGetItem; set it on the batch"
+    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+      QueryBuilderError.fromList(
+        modifiers.map(m =>
+          new QueryBuilderError.UnsupportedModifier(
+            s"'.$m' has no effect on an item inside batchGetItem; set it on the batch"
+          )
         )
       )
 
@@ -867,9 +883,11 @@ object DynamoDBQuery {
       existing match {
         case Some(t) if t.consistency != g.consistency =>
           Some(
-            DynamoDBError.QueryBuilderError.UnbatchableQuery(
-              s"gets on table '${g.tableName}' ask for different consistency; batchGetItem sends one " +
-                "ConsistentRead per table"
+            QueryBuilderError(
+              new QueryBuilderError.UnbatchableQuery(
+                s"gets on table '${g.tableName}' ask for different consistency; batchGetItem sends one " +
+                  "ConsistentRead per table"
+              )
             )
           )
         case _                                         => None
@@ -896,11 +914,14 @@ object DynamoDBQuery {
     // Governs only the batch unprocessed retry — independent of
     // `retryPolicy`, which governs the effect-level loop. See `.withBatchUnprocessedRetryPolicy`.
     unprocessedRetryPolicy: Option[RetryPolicy] = None,
-    // The first item problem found while building; the batch fails with it when run.
+    // The item problems found while building, combined; the batch fails with them when run.
     itemError: Option[DynamoDBError] = None
   ) extends Constructor[Any, Batch.WriteResult] { self =>
     private def withItemError(error: Option[DynamoDBError]): BatchWriteItem =
-      if (itemError.isDefined || error.isEmpty) self else copy(itemError = error)
+      error match {
+        case None    => self
+        case Some(e) => copy(itemError = Some(itemError.fold(e)(DynamoDBError.combine(_, e))))
+      }
 
     // Only a plain put / delete builder is accepted (no condition, no ReturnValues - a batch supports
     // neither), Low-Level or High-Level. Those hold a PutItem / DeleteItem node - or, for a
@@ -941,8 +962,10 @@ object DynamoDBQuery {
         case other                                           =>
           self.withItemError(
             Some(
-              DynamoDBError.QueryBuilderError.UnbatchableQuery(
-                s"batchWriteItem's callback must return a put or delete, got ${other.getClass.getSimpleName}"
+              QueryBuilderError(
+                new QueryBuilderError.UnbatchableQuery(
+                  s"batchWriteItem's callback must return a put or delete, got ${other.getClass.getSimpleName}"
+                )
               )
             )
           )
@@ -958,15 +981,18 @@ object DynamoDBQuery {
       capacity: ReturnConsumedCapacity,
       itemMetrics: ReturnItemCollectionMetrics
     ): Option[DynamoDBError] =
-      if (retryPolicy.isDefined) unsupported("withRetryPolicy")
-      else if (capacity != ReturnConsumedCapacity.None) unsupported("capacity")
-      else if (itemMetrics != ReturnItemCollectionMetrics.None) unsupported("metrics")
-      else None
+      unsupported(
+        (if (retryPolicy.isDefined) "withRetryPolicy" :: Nil else Nil) :::
+          (if (capacity != ReturnConsumedCapacity.None) "capacity" :: Nil else Nil) :::
+          (if (itemMetrics != ReturnItemCollectionMetrics.None) "metrics" :: Nil else Nil)
+      )
 
-    private def unsupported(modifier: String): Option[DynamoDBError] =
-      Some(
-        DynamoDBError.QueryBuilderError.UnsupportedModifier(
-          s"'.$modifier' has no effect on an item inside batchWriteItem; set it on the batch"
+    private def unsupported(modifiers: List[String]): Option[DynamoDBError] =
+      QueryBuilderError.fromList(
+        modifiers.map(m =>
+          new QueryBuilderError.UnsupportedModifier(
+            s"'.$m' has no effect on an item inside batchWriteItem; set it on the batch"
+          )
         )
       )
     sealed trait Write
@@ -1089,9 +1115,9 @@ object DynamoDBQuery {
   // leaf regardless of what In each one carries.
   /**
    * Writes atomically: every item succeeds, or DynamoDB cancels the transaction and the effect
-   * fails with [[DynamoDBError.TransactionError.TransactionCancelled]], one reason per item. An
-   * invalid transaction (not 1 to 100 items, an item it can't hold, a write with `.returning`)
-   * fails with [[DynamoDBError.TransactionError.TransactionValidationError]] before it is sent.
+   * fails with [[DynamoDBError.TransactionCancelled]], one reason per item. An invalid transaction
+   * (not 1 to 100 items, an item it can't hold, a write with `.returning`) fails with a
+   * [[DynamoDBError.QueryBuilderError]] before it is sent.
    * Takes Low-Level and High-Level puts, updates, deletes and `conditionCheck`s. zio-dynamodb
    * doesn't retry transactions; see `.withClientRequestToken` for making a retry safe.
    */

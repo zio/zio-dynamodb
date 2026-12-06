@@ -16,6 +16,7 @@
 
 package examples.lowerlevelapi
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.{ DummyIOInterpreter, DynamoDBError, Interpreter }
 import zio.dynamodb.ExecuteSyntax._
 import zio.test._
@@ -31,7 +32,7 @@ object KeyConditionsSpec extends ZIOSpecDefault {
     },
     test("live failure: .partitionKey on a nested path fails with InvalidPath when run, not at compile time") {
       val result = scala.util.Try(KeyConditions.nestedPathAsKey.execute.unsafeRun()).toEither
-      assert(result)(isLeft(isSubtype[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
+      assert(result)(isLeft(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
     }
   )
 }

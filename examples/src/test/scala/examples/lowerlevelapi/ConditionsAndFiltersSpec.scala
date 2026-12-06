@@ -16,6 +16,8 @@
 
 package examples.lowerlevelapi
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
+import zio.test.Assertion.{ anything, isSome }
 import zio.dynamodb.{ DummyIOInterpreter, DynamoDBError, Interpreter }
 import zio.dynamodb.ExecuteSyntax._
 import zio.test._
@@ -37,7 +39,7 @@ object ConditionsAndFiltersSpec extends ZIOSpecDefault {
       // Confirms the caveat documented on ConditionsAndFilters: an unpinned condition defeats
       // the compile-time CanFilter check, but every interpreter still rejects it at run time.
       val thrown = scala.util.Try(ConditionsAndFilters.naivelyMisusedFilter.execute.unsafeRun()).failed.toOption
-      assertTrue(thrown.exists(_.isInstanceOf[DynamoDBError.QueryBuilderError.UnsupportedModifier]))
+      assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything)))
     }
   )
 }

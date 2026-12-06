@@ -81,7 +81,7 @@ object ErrorSerializationSpec extends ZIOSpecDefault {
         .asInstanceOf[ConditionalCheckFailedException]
     )
 
-  private val transactionCancelled: DynamoDBError.TransactionError.TransactionCancelled =
+  private val transactionCancelled: DynamoDBError.TransactionCancelled =
     AwsCodecs.fromTransactionCanceledException(
       TransactionCanceledException
         .builder()
@@ -126,6 +126,11 @@ object ErrorSerializationSpec extends ZIOSpecDefault {
         result.map(e => (e.message, e.item)) == Right((conditionFailed.message, conditionFailed.item)),
         result.toOption.exists(_.getCause.isInstanceOf[ConditionalCheckFailedException])
       )
+    },
+    test("QueryBuilderError round-trips with every problem") {
+      val error = DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.InvalidPath("a..b")) ++
+        DynamoDBError.QueryBuilderError(new DynamoDBError.QueryBuilderError.UnsupportedModifier("'.where'"))
+      assertTrue(roundTrip(error) == Right(error))
     },
     test("TransactionCancelled round-trips, reasons' items and AWS cause included") {
       val result = roundTrip(transactionCancelled)

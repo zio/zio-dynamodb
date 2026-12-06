@@ -40,6 +40,14 @@ private[ddbexpr] object BuilderSupport {
   ): Option[Item] => Option[Either[DynamoDBError.ItemError.DecodingError, From]] =
     _.map(decode(table, _))
 
+  // A key that can't be built fails the whole query, so the rest of the operation's problems are added to its
+  // error; one run then reports them all.
+  def keyFailed(
+    error: DynamoDBError.QueryBuilderError,
+    more: List[DynamoDBError.QueryBuilderError.Problem]
+  ): DynamoDBQuery[Any, Nothing] =
+    DynamoDBQuery.fail(DynamoDBError.QueryBuilderError.fromList(more).fold(error)(error ++ _))
+
   def condition[From](expr: DdbExpr[From, Boolean], table: Table[From]): ConditionExpression[From] =
     DdbExprInterpreter
       .toConditionExpression(expr, table.exprCtx)
@@ -296,8 +304,8 @@ trait DdbExprApiSyntax {
         DynamoDBQuery
           .getItem(table.name, pkExpr.asAttrMap, entry.projections: _*)
           .map(_.map(BuilderSupport.decode(table, _)))
-      case Left(msg)     =>
-        DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+      case Left(error)   =>
+        DynamoDBQuery.fail(error)
     }
   }
 
@@ -320,8 +328,11 @@ trait DdbExprApiSyntax {
             pkExpr.asAttrMap,
             UpdateExpression(DdbUpdateExprInterpreter.toAction(action, table.exprCtx))
           )
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(error)   =>
+          BuilderSupport.keyFailed(
+            error,
+            UpdateExpression.collectFailures(DdbUpdateExprInterpreter.toAction(action, table.exprCtx))
+          )
       },
       WriteBuilder.discard
     )
@@ -334,8 +345,8 @@ trait DdbExprApiSyntax {
       DdbKeyExprInterpreter.toPrimaryKeyExpr(keyExpr, table.exprCtx) match {
         case Right(pkExpr) =>
           DynamoDBQuery.DeleteItem(table.name, pkExpr.asAttrMap)
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(error)   =>
+          DynamoDBQuery.fail(error)
       },
       WriteBuilder.discard
     )
@@ -359,8 +370,11 @@ trait DdbExprApiSyntax {
             BuilderSupport.condition(condition, table),
             returnValuesOnConditionCheckFailure = DynamoDBQuery.itemOnFailure
           )
-        case Left(msg)     =>
-          DynamoDBQuery.fail(DynamoDBError.ItemError.DecodingError.failure(msg))
+        case Left(error)   =>
+          BuilderSupport.keyFailed(
+            error,
+            ConditionExpression.collectFailures(BuilderSupport.condition(condition, table))
+          )
       }
     )
 

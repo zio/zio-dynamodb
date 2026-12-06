@@ -39,7 +39,9 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
 
   private def render(kce: KeyConditionExpr[_]): String = kce.render.execute._2
 
-  private def interpret[S](expr: DdbKeyExpr[S])(implicit schema: Schema[S]): Either[String, KeyConditionExpr[S]] =
+  private def interpret[S](expr: DdbKeyExpr[S])(implicit
+    schema: Schema[S]
+  ): Either[DynamoDBError.QueryBuilderError, KeyConditionExpr[S]] =
     DdbKeyExprInterpreter.toKeyConditionExpr(expr, schema.deriving(DynamoDBCodecDeriver).derive)
 
   // ── Spec ─────────────────────────────────────────────────────────────────────

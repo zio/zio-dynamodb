@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
@@ -84,7 +85,9 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       test("put on a non-record schema (encodes to a non-Map AttributeValue) fails, not silently drops the write") {
         implicit val intSchema: Schema[Int] = Schema.int
         val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tasks"), 5).toQuery
-        assert(scala.util.Try(run(q)).toEither)(isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+        assert(scala.util.Try(run(q)).toEither)(
+          isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](anything))
+        )
       }
     ),
     suite("get — via DummyIOInterpreter")(
@@ -166,7 +169,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
           DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).returning(ReturnValues.AllOld)
         )
         assert(scala.util.Try(run(q)).toEither)(
-          isLeft(isSubtype[DynamoDBError.TransactionError.TransactionValidationError](anything))
+          isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedModifier](anything))
         )
       },
       test("accepts plain and conditional writes") {
@@ -222,23 +225,29 @@ object DdbExprApiSpec extends ZIOSpecDefault {
           val _ = run(q)
           assertCompletes
         },
-        test("put.where with Failure CE raises DecodingError on run") {
+        test("put.where with Failure CE raises QueryBuilderError on run") {
           val q      = DdbExprApi
             .put(tasks, Task("t1", 42, Priority.High))
-            .where(ConditionExpression.Failure[Task]("version check failed"))
+            .where(
+              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("version check failed"))
+            )
           val thrown = scala.util.Try(run(q)).failed.toOption
-          assert(thrown)(isSome(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+          assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
         },
         test("put.where Failure message is preserved in thrown error") {
           val q      = DdbExprApi
             .put(tasks, Task("t1", 42, Priority.High))
-            .where(ConditionExpression.Failure[Task]("specific message"))
+            .where(
+              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("specific message"))
+            )
           val thrown = scala.util.Try(run(q)).failed.toOption
           assert(thrown)(isSome(hasMessage(containsString("specific message"))))
         },
         test("multiple Failure nodes accumulate via collectFailures") {
-          val ce   = ConditionExpression.Failure[Task]("err1") && ConditionExpression.Failure[Task]("err2")
-          val msgs = ConditionExpression.collectFailures(ce)
+          val ce   = ConditionExpression.Failure[Task](
+            new DynamoDBError.QueryBuilderError.InvalidPath("err1")
+          ) && ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("err2"))
+          val msgs = ConditionExpression.collectFailures(ce).map(_.message)
           assertTrue(msgs == List("err1", "err2"))
         }
       ),
@@ -257,12 +266,14 @@ object DdbExprApiSpec extends ZIOSpecDefault {
           val _ = run(q)
           assertCompletes
         },
-        test("deleteFrom.where Failure CE raises DecodingError on run") {
+        test("deleteFrom.where Failure CE raises QueryBuilderError on run") {
           val q      = DdbExprApi
             .deleteFrom(tasks)(Task.id.partitionKey === "t1")
-            .where(ConditionExpression.Failure[Task]("precondition failed"))
+            .where(
+              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("precondition failed"))
+            )
           val thrown = scala.util.Try(run(q)).failed.toOption
-          assert(thrown)(isSome(isSubtype[DynamoDBError.ItemError.DecodingError](anything)))
+          assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
         }
       )
     )

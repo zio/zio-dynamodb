@@ -955,8 +955,8 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                 .either
           } yield assert(result)(
             isLeft(
-              isSubtype[DynamoDBError.TransactionError.TransactionCancelled](
-                hasField[DynamoDBError.TransactionError.TransactionCancelled, Option[Item]](
+              isSubtype[DynamoDBError.TransactionCancelled](
+                hasField[DynamoDBError.TransactionCancelled, Option[Item]](
                   "reasons(0).item",
                   _.reasons(0).item,
                   isSome(equalTo(existingItem))
@@ -981,8 +981,8 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                 .either
           } yield assert(result)(
             isLeft(
-              isSubtype[DynamoDBError.TransactionError.TransactionCancelled](
-                hasField[DynamoDBError.TransactionError.TransactionCancelled, Option[Item]](
+              isSubtype[DynamoDBError.TransactionCancelled](
+                hasField[DynamoDBError.TransactionCancelled, Option[Item]](
                   "reasons(0).item",
                   _.reasons(0).item,
                   isNone

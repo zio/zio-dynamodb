@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.ZIO
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema, Traversal }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExprInterpreter, DdbUpdateExprInterpreter }
@@ -202,7 +203,11 @@ object TableCodecSpec extends ZIOSpecDefault {
       },
       test("a put with a codec that doesn't encode to a map builds, then fails in the effect") {
         assertZIO(run(put(Table[Int]("ints"), 1)).either)(
-          isLeft(isSubtype[DynamoDBError.ItemError.DecodingError](anything))
+          isLeft(
+            hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](
+              hasField("message", _.message, containsString("doesn't encode an item"))
+            )
+          )
         )
       },
       test("a put builds and runs") {
@@ -219,6 +224,48 @@ object TableCodecSpec extends ZIOSpecDefault {
       test("an update builds, then fails in the effect") {
         val q = update(handWrittenReadings)(Reading.id.partitionKey === "r-1")(Reading.celsius.set(30))
         assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(notDerived))))
+      },
+      test("every invalid path in a condition is reported, on both sides of && and ||") {
+        val q = scan(handWrittenReadings, limit = 10).filter(
+          (Reading.id.attributeExists && Reading.celsius.between(1, 2)) || Reading.sensorName.in("a", "b")
+        )
+        assertZIO(run(q.toQuery).either)(
+          isLeft(
+            hasProblemKinds(
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+            )
+          )
+        )
+      },
+      test("a set from one invalid path to another reports both") {
+        val action = DdbUpdateExprInterpreter.toAction(Reading.celsius.set(Reading.celsius), handWritten)
+        assert(action)(
+          isSubtype[UpdateExpression.Action.Failure[_]](
+            hasField[UpdateExpression.Action.Failure[_], List[Class[_]]](
+              "problem kinds",
+              _.problems.map(_.getClass),
+              equalTo(
+                List(
+                  classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+                  classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+                )
+              )
+            )
+          )
+        )
+      },
+      test("a comparison between two invalid paths reports both") {
+        val q = scan(handWrittenReadings, limit = 10).filter(Reading.id === Reading.sensorName)
+        assertZIO(run(q.toQuery).either)(
+          isLeft(
+            hasProblemKinds(
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath],
+              classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+            )
+          )
+        )
       }
     )
   )

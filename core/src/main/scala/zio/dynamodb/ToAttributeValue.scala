@@ -33,7 +33,11 @@ trait ToAttributeValue[A] {
   def toAttributeValue(a: A): AttributeValue
 }
 
-/** Built-in [[ToAttributeValue]] instances for primitives, collections, and `Option`. */
+/**
+ * Built-in [[ToAttributeValue]] instances for primitives, collections, and `Option`. The `Double` and `Float`
+ * instances, and so their sets and collections, throw `IllegalArgumentException` for `NaN` or an infinite value,
+ * which DynamoDB numbers can't hold.
+ */
 object ToAttributeValue extends ToAttributeValueLowPriorityImplicits0 {
   import Predef.{ String => ScalaString }
 
@@ -92,15 +96,22 @@ object ToAttributeValue extends ToAttributeValueLowPriorityImplicits0 {
   implicit val longToAttributeValue: ToAttributeValue[Long]             = (a: Long) => AttributeValue.Number(BigDecimal(a))
   implicit val longSetToAttributeValue: ToAttributeValue[Set[Long]]     = (a: Set[Long]) =>
     AttributeValue.NumberSet(a.map(BigDecimal.apply))
-  // Double support
-  implicit val doubleToAttributeValue: ToAttributeValue[Double]         = (a: Double) => AttributeValue.Number(BigDecimal(a))
+  implicit val doubleToAttributeValue: ToAttributeValue[Double]         = (a: Double) => AttributeValue.Number(finite(a))
   implicit val doubleSetToAttributeValue: ToAttributeValue[Set[Double]] = (a: Set[Double]) =>
-    AttributeValue.NumberSet(a.map(BigDecimal.apply))
-  // Float support
-  implicit val floatToAttributeValue: ToAttributeValue[Float]           = (a: Float) =>
-    AttributeValue.Number(BigDecimal.decimal(a))
+    AttributeValue.NumberSet(a.map(finite))
+  implicit val floatToAttributeValue: ToAttributeValue[Float]           = (a: Float) => AttributeValue.Number(finite(a))
   implicit val floatSetToAttributeValue: ToAttributeValue[Set[Float]]   = (a: Set[Float]) =>
-    AttributeValue.NumberSet(a.map(BigDecimal.decimal))
+    AttributeValue.NumberSet(a.map(finite))
+
+  // `Item(...)` and the other Low-Level values aren't queries, so they have no error channel and can only throw;
+  // BigDecimal's own exception for NaN doesn't say what's wrong.
+  private def finite(d: Double): BigDecimal =
+    if (java.lang.Double.isFinite(d)) BigDecimal(d)
+    else throw new IllegalArgumentException(s"DynamoDB numbers can't be NaN or infinite; got $d")
+
+  private def finite(f: Float): BigDecimal =
+    if (java.lang.Float.isFinite(f)) BigDecimal.decimal(f)
+    else throw new IllegalArgumentException(s"DynamoDB numbers can't be NaN or infinite; got $f")
 
 }
 
