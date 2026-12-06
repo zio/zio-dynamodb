@@ -62,7 +62,7 @@ object Sets {
   val putQuery: DynamoDBQuery[Inventory, Unit] =
     put(inventories, Inventory("i-1", Set("urgent"), Set(1, 2), Set(Chunk[Byte](1))))
 
-  val getQuery: DynamoDBQuery[Inventory, Option[Either[DynamoDBError.ItemError.DecodingError, Inventory]]] =
+  val getQuery: DynamoDBQuery[Inventory, Option[Either[DynamoDBError.DecodingError, Inventory]]] =
     get(inventories)(Inventory.id.partitionKey === "i-1")
 
   val updateQuery: DynamoDBQuery[Inventory, Unit] =
@@ -71,9 +71,9 @@ object Sets {
   val deleteQuery: DynamoDBQuery[Inventory, Unit] =
     deleteFrom(inventories)(Inventory.id.partitionKey === "i-1")
 
-  val queryQuery: DynamoDBQuery[Inventory, Page[Either[DynamoDBError.ItemError.DecodingError, Inventory]]] =
+  val queryQuery: DynamoDBQuery[Inventory, Page[Either[DynamoDBError.DecodingError, Inventory]]] =
     query(inventories, limit = 20).whereKey(Inventory.id.partitionKey === "i-1").filter(hasTag)
 
-  val scanQuery: DynamoDBQuery[Inventory, Page[Either[DynamoDBError.ItemError.DecodingError, Inventory]]] =
+  val scanQuery: DynamoDBQuery[Inventory, Page[Either[DynamoDBError.DecodingError, Inventory]]] =
     scan(inventories, limit = 20).filter(hasBin)
 }

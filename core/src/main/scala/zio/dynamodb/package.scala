@@ -16,7 +16,7 @@
 
 package zio
 
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 package object dynamodb {
   val PrimaryKey = AttrMap

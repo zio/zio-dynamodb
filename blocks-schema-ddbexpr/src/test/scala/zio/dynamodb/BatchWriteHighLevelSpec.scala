@@ -102,7 +102,7 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
         "customers",
         new DynamoDBCodec[Customer] {
           def encoder: Encoder[Customer] = c => AttributeValue.String(c.id)
-          def decoder: Decoder[Customer] = _ => Left(DynamoDBError.ItemError.DecodingError("unused"))
+          def decoder: Decoder[Customer] = _ => Left(DynamoDBError.DecodingError("unused"))
         }
       )
       val q          = DynamoDBQuery.batchWriteItem(List(ada))(c => put(notARecord, c))

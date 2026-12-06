@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import scala.concurrent.duration.FiniteDuration
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 // `map`/`flatMap` exist so a query-composition test can sequence several `.execute` calls in
 // a for-comprehension, same shape as it would under a real effect type - not a general-purpose
@@ -47,7 +47,7 @@ object DummyIOInterpreter extends AbstractInterpreter[DummyIO] {
     DummyIO(() => (fa.unsafeRun(), fb.unsafeRun()))
   protected def fail[A](e: DynamoDBError): DummyIO[A]                                 =
     DummyIO(() => throw e)
-  protected def absolve[A](fa: DummyIO[Either[ItemError, A]]): DummyIO[A]             =
+  protected def absolve[A](fa: DummyIO[Either[DecodingError, A]]): DummyIO[A]         =
     DummyIO(() =>
       fa.unsafeRun() match {
         case Right(a) => a

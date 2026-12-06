@@ -18,7 +18,6 @@ package zio.dynamodb
 
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
-import zio.dynamodb.DynamoDBError.ItemError
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
@@ -101,12 +100,12 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     ),
     suite("write modifiers")(
       test("capacity / metrics / withRetryPolicy compose in any order with .where / .returning") {
-        val total: ReturnConsumedCapacity                                                       = ReturnConsumedCapacity.Total
-        val size: ReturnItemCollectionMetrics                                                   = ReturnItemCollectionMetrics.Size
-        val allOld: ReturnValues                                                                = ReturnValues.AllOld
-        val noItemOnFailure: ReturnValuesOnConditionCheckFailure                                =
+        val total: ReturnConsumedCapacity                                             = ReturnConsumedCapacity.Total
+        val size: ReturnItemCollectionMetrics                                         = ReturnItemCollectionMetrics.Size
+        val allOld: ReturnValues                                                      = ReturnValues.AllOld
+        val noItemOnFailure: ReturnValuesOnConditionCheckFailure                      =
           ReturnValuesOnConditionCheckFailure.None
-        val q: DynamoDBQuery[Task, Option[Either[DynamoDBError.ItemError.DecodingError, Task]]] =
+        val q: DynamoDBQuery[Task, Option[Either[DynamoDBError.DecodingError, Task]]] =
           DdbExprApi
             .put(tasks, Task("t1", 1, Priority.Low))
             .capacity(total)

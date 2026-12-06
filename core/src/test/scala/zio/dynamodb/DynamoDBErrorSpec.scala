@@ -16,14 +16,14 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError._
+import zio.dynamodb.DynamoDBError.{ ConditionFailed, DecodingError }
 import zio.test.Assertion._
 import zio.test._
 
 object DynamoDBErrorSpec extends ZIOSpecDefault {
 
   def spec = suite("DynamoDBError")(
-    suite("ItemError")(
+    suite("DecodingError")(
       test("DecodingError single-message factory has message") {
         val e = DecodingError("bad type")
         assertTrue(e.message == "bad type")

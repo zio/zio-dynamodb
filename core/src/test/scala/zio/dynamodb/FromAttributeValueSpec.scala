@@ -16,14 +16,13 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError.DecodingError
 import zio.test._
 
 import java.time.Instant
 
 object FromAttributeValueSpec extends ZIOSpecDefault {
 
-  private def from[A: FromAttributeValue](av: AttributeValue): Either[DynamoDBError.ItemError, A] =
+  private def from[A: FromAttributeValue](av: AttributeValue): Either[DynamoDBError.DecodingError, A] =
     FromAttributeValue[A].fromAttributeValue(av)
 
   def spec = suite("FromAttributeValue")(

@@ -74,7 +74,7 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
         assert(combined)(hasProblemKinds(classOf[InvalidPath], classOf[UnsupportedModifier]))
       },
       test("combine raises any other error as it is, whichever comes first") {
-        val other = DynamoDBError.ItemError.DecodingError("not a map")
+        val other = DynamoDBError.DecodingError("not a map")
         val qb    = QueryBuilderError(new InvalidPath("a"))
         assertTrue(DynamoDBError.combine(qb, other) == other, DynamoDBError.combine(other, qb) == other)
       }

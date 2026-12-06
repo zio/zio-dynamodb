@@ -26,7 +26,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
   KeysAndAttributes
 }
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
@@ -53,7 +53,7 @@ class CERetryPolicySpec extends CatsEffectSuite {
       protected def product[A, B](fa: IO[A], fb: IO[B]): IO[(A, B)]        = fa.flatMap(a => fb.map(b => (a, b)))
       protected def productPar[A, B](fa: IO[A], fb: IO[B]): IO[(A, B)]     = IO.both(fa, fb)
       protected def fail[A](e: DynamoDBError): IO[A]                       = IO.raiseError(e)
-      protected def absolve[A](fa: IO[Either[ItemError, A]]): IO[A]        =
+      protected def absolve[A](fa: IO[Either[DecodingError, A]]): IO[A]    =
         fa.flatMap {
           case Right(a) => IO.pure(a)
           case Left(e)  => IO.raiseError(e)

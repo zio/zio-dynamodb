@@ -88,7 +88,7 @@ object Variants {
   val putQuery: DynamoDBQuery[Item, Unit] =
     put(items, Item("i-1", Status.Pending, Shape.Circle(1.0)))
 
-  val getQuery: DynamoDBQuery[Item, Option[Either[DynamoDBError.ItemError.DecodingError, Item]]] =
+  val getQuery: DynamoDBQuery[Item, Option[Either[DynamoDBError.DecodingError, Item]]] =
     get(items)(Item.id.partitionKey === "i-1")
 
   val updateQuery: DynamoDBQuery[Item, Unit] =
@@ -97,9 +97,9 @@ object Variants {
   val deleteQuery: DynamoDBQuery[Item, Unit] =
     deleteFrom(items)(Item.id.partitionKey === "i-1")
 
-  val queryQuery: DynamoDBQuery[Item, Page[Either[DynamoDBError.ItemError.DecodingError, Item]]] =
+  val queryQuery: DynamoDBQuery[Item, Page[Either[DynamoDBError.DecodingError, Item]]] =
     query(items, limit = 20).whereKey(Item.id.partitionKey === "i-1").filter(statusEq)
 
-  val scanQuery: DynamoDBQuery[Item, Page[Either[DynamoDBError.ItemError.DecodingError, Item]]] =
+  val scanQuery: DynamoDBQuery[Item, Page[Either[DynamoDBError.DecodingError, Item]]] =
     scan(items, limit = 20).filter(isCircle)
 }

@@ -38,7 +38,7 @@ object CompileTimeRejections {
   }
 
   // A non-String Map key compiles fine, but the query fails when it runs, with a
-  // DynamoDBError.ItemError.DecodingError — see CompileTimeRejectionsSpec's "live failure" suite.
+  // DynamoDBError.DecodingError — see CompileTimeRejectionsSpec's "live failure" suite.
   final case class Registry(name: String, counts: Map[Int, Int])
 
   object Registry extends CompanionOptics[Registry] {

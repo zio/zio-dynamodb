@@ -75,7 +75,7 @@ object KeyConditions {
   val putQuery: DynamoDBQuery[Event, Unit] =
     put(events, Event("s1", 1L, "order-1"))
 
-  val getQuery: DynamoDBQuery[Event, Option[Either[DynamoDBError.ItemError.DecodingError, Event]]] =
+  val getQuery: DynamoDBQuery[Event, Option[Either[DynamoDBError.DecodingError, Event]]] =
     get(events)(composite)
 
   val updateQuery: DynamoDBQuery[Event, Unit] =
@@ -84,9 +84,9 @@ object KeyConditions {
   val deleteQuery: DynamoDBQuery[Event, Unit] =
     deleteFrom(events)(composite)
 
-  val queryQuery: DynamoDBQuery[Event, Page[Either[DynamoDBError.ItemError.DecodingError, Event]]] =
+  val queryQuery: DynamoDBQuery[Event, Page[Either[DynamoDBError.DecodingError, Event]]] =
     query(events, limit = 20).whereKey(rangeBetween)
 
-  val scanQuery: DynamoDBQuery[Event, Page[Either[DynamoDBError.ItemError.DecodingError, Event]]] =
+  val scanQuery: DynamoDBQuery[Event, Page[Either[DynamoDBError.DecodingError, Event]]] =
     scan(events, limit = 20).filter(Event.payload.attributeExists)
 }

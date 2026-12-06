@@ -949,7 +949,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     },
     test("propagates through Absolve") {
       val inner   = PutItem(table1, item1)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.ItemError, Option[Item]]))
+      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
       val q       = absolve.returnValuesOnConditionCheckFailure(allOldRVOCCF)
       assert(q)(
         isSubtype[DynamoDBQuery.Absolve[_, _]](
@@ -1062,7 +1062,7 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     },
     test("propagates through Absolve") {
       val inner   = GetItem(table1, pk)
-      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.ItemError, Option[Item]]))
+      val absolve = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Option[Item]]))
       val q       = absolve.withRetryPolicy(RetryPolicy.NoRetry)
       assert(q)(
         isSubtype[DynamoDBQuery.Absolve[_, _]](

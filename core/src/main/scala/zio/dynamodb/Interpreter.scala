@@ -19,7 +19,7 @@ package zio.dynamodb
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ ItemError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.{ DecodingError, QueryBuilderError }
 import zio.dynamodb.DynamoDBError.QueryBuilderError.Problem
 
 // -- Base trait ----------------------------------------------------------
@@ -57,7 +57,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   protected def product[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def productPar[A, B](fa: F[A], fb: F[B]): F[(A, B)]
   protected def fail[A](e: DynamoDBError): F[A]
-  protected def absolve[A](fa: F[Either[ItemError, A]]): F[A]
+  protected def absolve[A](fa: F[Either[DecodingError, A]]): F[A]
 
   // Retry primitives — also private[dynamodb] for the same reason.
   private[dynamodb] def sleep(d: FiniteDuration): F[Unit]
@@ -611,7 +611,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case DynamoDBQuery.Succeed(v)            => pure(v())
       case DynamoDBQuery.Fail(e)               => fail(e())
       case a: DynamoDBQuery.Absolve[_, _]      =>
-        absolve(runAny(a.query).asInstanceOf[F[Either[ItemError, Any]]])
+        absolve(runAny(a.query).asInstanceOf[F[Either[DecodingError, Any]]])
     }
 
   // Drives both the effect-level retry (transient failures, via withOptionalRetryTracked) and

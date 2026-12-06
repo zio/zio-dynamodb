@@ -18,7 +18,7 @@ package zio.dynamodb.blocks.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ DynamicOptic, DynamicValue, PrimitiveValue }
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.{ Decoder, Encoder, FromAttributeValue, Item, ToAttributeValue }
 
 /**
@@ -78,7 +78,7 @@ abstract class DynamoDBCodec[A] {
    * The other direction of [[toItem]]: decodes an [[Item]] (as returned by
    *  `DynamoDBQuery.getItem`/`scan`/`query`) back into `A`.
    */
-  def fromItem(item: Item): Either[ItemError.DecodingError, A] =
+  def fromItem(item: Item): Either[DecodingError, A] =
     decoder(ToAttributeValue[Item].toAttributeValue(item))
 
 }

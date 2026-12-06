@@ -17,7 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.DynamoDBError.{ ItemError, QueryBuilderError }
+import zio.dynamodb.DynamoDBError.{ DecodingError, QueryBuilderError }
 import zio.dynamodb.DynamoDBQuery.BatchWriteItem.{ Delete, Put }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
@@ -68,7 +68,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
 
   /**
    * Makes a put / update / delete conditional; `CanWhere` rejects other operations at compile
-   * time. A failed condition fails the effect with [[DynamoDBError.ItemError.ConditionFailed]],
+   * time. A failed condition fails the effect with [[DynamoDBError.ConditionFailed]],
    * holding the existing item by default, as a write builder's `.where` does.
    */
   def where[B](conditionExpression: ConditionExpression[B])(implicit ev: CanWhere[B, Out]): DynamoDBQuery[In, Out] = {
@@ -598,9 +598,9 @@ object DynamoDBQuery {
 
   private[dynamodb] final case class Fail(error: () => DynamoDBError) extends Constructor[Any, Nothing]
 
-  private[dynamodb] final case class Absolve[A, B](query: DynamoDBQuery[A, Either[ItemError, B]])
+  private[dynamodb] final case class Absolve[A, B](query: DynamoDBQuery[A, Either[DecodingError, B]])
       extends DynamoDBQuery[A, B] {
-    type Old = Either[ItemError, B]
+    type Old = Either[DecodingError, B]
   }
 
   def apply[A](a: => A): DynamoDBQuery[Any, A] = Succeed(() => a)
@@ -1173,7 +1173,7 @@ abstract class WriteBuilder[In, Out, Op <: WriteOp] private[dynamodb] (
 
   /**
    * Makes the write conditional. A failed condition fails the effect with
-   * [[DynamoDBError.ItemError.ConditionFailed]], whose `item` holds the item as it was -
+   * [[DynamoDBError.ConditionFailed]], whose `item` holds the item as it was -
    * AWS's `ReturnValuesOnConditionCheckFailure=ALL_OLD` is sent by default (no read capacity is consumed;
    * only the failure response is larger). Turn it off with
    * [[ConditionalWriteBuilder.withoutItemOnConditionFailure]].
@@ -1201,7 +1201,7 @@ private[dynamodb] object WriteBuilder {
 
 /**
  * A write with a condition. A failed condition fails the effect with
- * [[DynamoDBError.ItemError.ConditionFailed]], whose `item` is the item as it was (returned by
+ * [[DynamoDBError.ConditionFailed]], whose `item` is the item as it was (returned by
  * default - see [[withoutItemOnConditionFailure]]); every other failure is the underlying AWS SDK
  * exception.
  */

@@ -108,7 +108,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
   get(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1").execute
 ```
 
-`get` returns `Option[Either[DynamoDBError.ItemError.DecodingError, Order]]`: `None` when there is
+`get` returns `Option[Either[DynamoDBError.DecodingError, Order]]`: `None` when there is
 no item with that key, `Left` when the stored item doesn't decode as an `Order`.
 
 ## Put
@@ -160,7 +160,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
 ## Returned items
 
 `put`, `update` and `deleteFrom` execute to `Unit`. Add `.returning` to get back the item DynamoDB
-returns, as `Option[Either[DynamoDBError.ItemError.DecodingError, Order]]` (`None` when nothing was returned):
+returns, as `Option[Either[DynamoDBError.DecodingError, Order]]` (`None` when nothing was returned):
 
 | `.returning(...)` | `put` | `update` | `deleteFrom` |
 |---|---|---|---|
@@ -188,7 +188,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
 ## Conditional writes
 
 `.where` makes `put`/`update`/`deleteFrom` conditional. A failed condition fails the effect with
-`DynamoDBError.ItemError.ConditionFailed`; every other failure (throttling, timeouts, …) is the AWS
+`DynamoDBError.ConditionFailed`; every other failure (throttling, timeouts, …) is the AWS
 SDK exception itself. Handle it with a narrow handler (`catchSome` for ZIO, `recoverWith` for Cats
 Effect, `recover` for `Future`) so other failures pass through untouched - a handler covers every
 step chained before it, not just the write.
@@ -208,7 +208,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
   )
     .where(Order.status === Status.Pending)                    // existing item returned on failure by default
     .execute
-    .catchSome { case DynamoDBError.ItemError.ConditionFailed(_, existing) => zio.ZIO.debug(existing) }
+    .catchSome { case DynamoDBError.ConditionFailed(_, existing) => zio.ZIO.debug(existing) }
 ```
 
 A modifier applied to an operation it doesn't affect — `.consistency` on a `put`, `.segment` on a
@@ -234,7 +234,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
 ```
 
 Each item in the returned page decodes independently, so `query`/`scan` return a page of
-`Either[DynamoDBError.ItemError.DecodingError, Order]` rather than failing the whole page if one item's
+`Either[DynamoDBError.DecodingError, Order]` rather than failing the whole page if one item's
 decode fails.
 
 ### Reading every page
@@ -253,7 +253,7 @@ import zio.stream.ZStream
 
 def allOrders(customerId: String)(implicit
   interp: Interpreter[Task]
-): ZStream[Any, Throwable, Either[DynamoDBError.ItemError.DecodingError, Order]] =
+): ZStream[Any, Throwable, Either[DynamoDBError.DecodingError, Order]] =
   ZStream
     .paginateZIO(Option.empty[PrimaryKey]) { startKey =>
       query(orders, limit = 100)

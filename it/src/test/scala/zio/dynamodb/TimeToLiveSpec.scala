@@ -137,7 +137,7 @@ object TimeToLiveSpec extends DynamoDBLocalSpec {
             _     <- interpreter.run(put(table, Session.create("s1", "u1", created)))
             _     <- interpreter.run(conditional)
             fails <- interpreter.run(conditional).either
-          } yield assert(fails)(isLeft(isSubtype[DynamoDBError.ItemError.ConditionFailed](anything)))
+          } yield assert(fails)(isLeft(isSubtype[DynamoDBError.ConditionFailed](anything)))
         }
       }
     ).provideSome[DynamoDbAsyncClient](envLayer) @@ TestAspect.sequential

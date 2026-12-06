@@ -25,7 +25,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.DynamoDBError.CancellationCode
-import zio.dynamodb.DynamoDBError.ItemError.{ ConditionFailed, DecodingError }
+import zio.dynamodb.DynamoDBError.{ ConditionFailed, DecodingError }
 import zio.dynamodb.DynamoDBError.TransactionCancelled
 import zio.dynamodb.ExecuteSyntax._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi

@@ -37,10 +37,10 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
   // Unwraps a Batch.GetResult produced by interp.run(batchGetItemQuery) back to the raw
   // response `toGetItemResponses` expects. Tests below only exercise the happy path
   // (policy-less batches complete in one round trip), so Incomplete/Failed are unexpected.
-  // A failed condition raises ItemError.ConditionFailed; with AllOld its `item` is the existing item.
+  // A failed condition raises DynamoDBError.ConditionFailed; with AllOld its `item` is the existing item.
   private def failedWithExistingScore(score: Int): Assertion[Throwable] =
-    Assertion.isSubtype[DynamoDBError.ItemError.ConditionFailed](
-      Assertion.hasField[DynamoDBError.ItemError.ConditionFailed, Option[AttributeValue]](
+    Assertion.isSubtype[DynamoDBError.ConditionFailed](
+      Assertion.hasField[DynamoDBError.ConditionFailed, Option[AttributeValue]](
         "item.score",
         _.item.flatMap(_.map.get("score")),
         Assertion.isSome(Assertion.equalTo(AttributeValue.Number(BigDecimal(score))))
@@ -598,7 +598,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
                           .either
             } yield assert(result)(
               Assertion.isLeft(
-                Assertion.isSubtype[DynamoDBError.ItemError.ConditionFailed](
+                Assertion.isSubtype[DynamoDBError.ConditionFailed](
                   Assertion.hasField("item", _.item, Assertion.isNone)
                 )
               )
@@ -680,7 +680,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
               refused <- interpreter.run(DynamoDBQuery.putItem(table, item).where($("l").size > 2)).either
             } yield assertTrue(allowed.isRight) &&
               assert(refused)(
-                Assertion.isLeft(Assertion.isSubtype[DynamoDBError.ItemError.ConditionFailed](Assertion.anything))
+                Assertion.isLeft(Assertion.isSubtype[DynamoDBError.ConditionFailed](Assertion.anything))
               )
           }
         }

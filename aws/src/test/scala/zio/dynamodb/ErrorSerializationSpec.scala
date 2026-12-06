@@ -68,7 +68,7 @@ object ErrorSerializationSpec extends ZIOSpecDefault {
   private val details =
     AwsErrorDetails.builder().errorCode("ConditionalCheckFailedException").serviceName("DynamoDb").build()
 
-  private val conditionFailed: DynamoDBError.ItemError.ConditionFailed =
+  private val conditionFailed: DynamoDBError.ConditionFailed =
     AwsCodecs.fromConditionalCheckFailedException(
       ConditionalCheckFailedException
         .builder()

@@ -57,8 +57,8 @@ A failed operation fails the effect with a `DynamoDBError`, or with the AWS SDK 
 | `DynamoDBError` case | Raised when |
 |---|---|
 | `QueryBuilderError(problems)` | The query was built wrongly. It still builds; this is raised when it runs, before that operation's request is sent |
-| `ItemError.ConditionFailed(message, item)` | A write's condition was false ([Low-Level](low-level.md#put), [High-Level](high-level.md#conditional-writes)) |
-| `ItemError.DecodingError(causes)` | A stored item doesn't decode. High-Level `get`, `query` and `scan` return it per item, as a value |
+| `ConditionFailed(message, item)` | A write's condition was false ([Low-Level](low-level.md#put), [High-Level](high-level.md#conditional-writes)) |
+| `DecodingError(causes)` | A stored item doesn't decode. High-Level `get`, `query` and `scan` return it per item, as a value |
 | `TransactionCancelled(reasons)` | DynamoDB cancelled a transaction ([Transactions](transactions.md#errors)) |
 
 A `QueryBuilderError` holds every problem found in the operation (and in each item of a batch or a

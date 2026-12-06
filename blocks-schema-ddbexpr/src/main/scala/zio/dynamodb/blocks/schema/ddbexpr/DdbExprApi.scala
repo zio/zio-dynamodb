@@ -32,12 +32,12 @@ private[ddbexpr] final case class CodecEntry[A](codec: DynamoDBCodec[A], project
 // on DdbExprApiSyntax, which is mixed into more than one object) so there is a single
 // canonical helper regardless of which facade the call site imported.
 private[ddbexpr] object BuilderSupport {
-  def decode[From](table: Table[From], item: Item): Either[DynamoDBError.ItemError.DecodingError, From] =
+  def decode[From](table: Table[From], item: Item): Either[DynamoDBError.DecodingError, From] =
     table.decode(item)
 
   def decodeReturned[From](
     table: Table[From]
-  ): Option[Item] => Option[Either[DynamoDBError.ItemError.DecodingError, From]] =
+  ): Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
     _.map(decode(table, _))
 
   // A key that can't be built fails the whole query, so the rest of the operation's problems are added to its
@@ -63,7 +63,7 @@ private[ddbexpr] object BuilderSupport {
  */
 final class ScanBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]]
+  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]
 ) {
   private def attach(ce: ConditionExpression[From]): ScanBuilder[From] =
     new ScanBuilder(table, query.filter(ce))
@@ -72,11 +72,11 @@ final class ScanBuilder[From] private[ddbexpr] (
   def filter(se: SchemaExpr[From, Boolean]): ScanBuilder[From] = filter(DdbExpr.Builtin(se))
   def filter(ce: ConditionExpression[From]): ScanBuilder[From] = attach(ce)
 
-  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]] = query
+  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = query
 
   def execute[F[_]](implicit
     interpreter: Interpreter[F]
-  ): F[Page[Either[DynamoDBError.ItemError.DecodingError, From]]] =
+  ): F[Page[Either[DynamoDBError.DecodingError, From]]] =
     interpreter.run(query)
 }
 
@@ -87,7 +87,7 @@ final class ScanBuilder[From] private[ddbexpr] (
  */
 final class QueryBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]]
+  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]
 ) {
   private def attach(ce: ConditionExpression[From]): QueryBuilder[From] =
     new QueryBuilder(table, query.filter(ce))
@@ -104,11 +104,11 @@ final class QueryBuilder[From] private[ddbexpr] (
   def filter(se: SchemaExpr[From, Boolean]): QueryBuilder[From] = filter(DdbExpr.Builtin(se))
   def filter(ce: ConditionExpression[From]): QueryBuilder[From] = attach(ce)
 
-  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]] = query
+  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = query
 
   def execute[F[_]](implicit
     interpreter: Interpreter[F]
-  ): F[Page[Either[DynamoDBError.ItemError.DecodingError, From]]] =
+  ): F[Page[Either[DynamoDBError.DecodingError, From]]] =
     interpreter.run(query)
 }
 
@@ -164,8 +164,8 @@ final class TableWriteBuilder[From, Out, Op <: WriteOp] private[ddbexpr] (
    */
   def returning[R <: ReturnValues](rv: R)(implicit
     valid: TableReturnValues[Op, R]
-  ): TableWriteBuilder[From, Option[Either[DynamoDBError.ItemError.DecodingError, From]], Op] =
-    new TableWriteBuilder[From, Option[Either[DynamoDBError.ItemError.DecodingError, From]], Op](
+  ): TableWriteBuilder[From, Option[Either[DynamoDBError.DecodingError, From]], Op] =
+    new TableWriteBuilder[From, Option[Either[DynamoDBError.DecodingError, From]], Op](
       table,
       write.returns(rv),
       table.decodeReturned
@@ -202,8 +202,8 @@ final class ConditionalTableWriteBuilder[From, Out, Op <: WriteOp] private[ddbex
   /** See [[TableWriteBuilder.returning]]. */
   def returning[R <: ReturnValues](rv: R)(implicit
     valid: TableReturnValues[Op, R]
-  ): ConditionalTableWriteBuilder[From, Option[Either[DynamoDBError.ItemError.DecodingError, From]], Op] =
-    new ConditionalTableWriteBuilder[From, Option[Either[DynamoDBError.ItemError.DecodingError, From]], Op](
+  ): ConditionalTableWriteBuilder[From, Option[Either[DynamoDBError.DecodingError, From]], Op] =
+    new ConditionalTableWriteBuilder[From, Option[Either[DynamoDBError.DecodingError, From]], Op](
       table,
       write.returns(rv),
       table.decodeReturned
@@ -297,7 +297,7 @@ trait DdbExprApiSyntax {
     table: Table[From]
   )(
     keyExpr: DdbKeyExpr.PrimaryKey[From]
-  ): DynamoDBQuery[From, Option[Either[DynamoDBError.ItemError.DecodingError, From]]] = {
+  ): DynamoDBQuery[From, Option[Either[DynamoDBError.DecodingError, From]]] = {
     val entry = table.entry
     DdbKeyExprInterpreter.toPrimaryKeyExpr(keyExpr, table.exprCtx) match {
       case Right(pkExpr) =>
@@ -392,7 +392,7 @@ trait DdbExprApiSyntax {
   private def mapPage[From](
     q: DynamoDBQuery[Any, Page[Item]],
     table: Table[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]] =
+  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] =
     q.map(page =>
       Page(
         items = page.items.map(item => table.decode(item)),
@@ -400,17 +400,17 @@ trait DdbExprApiSyntax {
         count = page.count,
         scannedCount = page.scannedCount
       )
-    ).asInstanceOf[DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]]]
+    ).asInstanceOf[DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]]
 
   // -- Builder -> DynamoDBQuery implicit conversions ---------------------------
 
   implicit def scanBuilderToQuery[From](
     b: ScanBuilder[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]] = b.toQuery
+  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = b.toQuery
 
   implicit def queryBuilderToQuery[From](
     b: QueryBuilder[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.ItemError.DecodingError, From]]] = b.toQuery
+  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = b.toQuery
 
 }
 

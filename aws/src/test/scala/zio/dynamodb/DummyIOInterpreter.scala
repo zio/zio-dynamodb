@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.ItemError
+import zio.dynamodb.DynamoDBError.DecodingError
 
 import scala.concurrent.duration.FiniteDuration
 
@@ -41,7 +41,7 @@ final class DummyIOInterpreter(
     DummyIO(() => (fa.unsafeRun(), fb.unsafeRun()))
   protected def fail[A](e: DynamoDBError): DummyIO[A]                                 =
     DummyIO(() => throw e)
-  protected def absolve[A](fa: DummyIO[Either[ItemError, A]]): DummyIO[A]             =
+  protected def absolve[A](fa: DummyIO[Either[DecodingError, A]]): DummyIO[A]         =
     DummyIO(() =>
       fa.unsafeRun() match {
         case Right(a) => a

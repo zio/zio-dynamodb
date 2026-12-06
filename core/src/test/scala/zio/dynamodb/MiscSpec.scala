@@ -180,7 +180,7 @@ object MiscSpec extends ZIOSpecDefault {
     test("whereKey on Absolve propagates to inner query") {
       val q       = DynamoDBQuery.Query("t", 10)
       val pk      = ProjectionExpression.$("id").partitionKey
-      val absolve = DynamoDBQuery.Absolve(q.map(p => Right(p): Either[DynamoDBError.ItemError, Page[Item]]))
+      val absolve = DynamoDBQuery.Absolve(q.map(p => Right(p): Either[DynamoDBError.DecodingError, Page[Item]]))
       val withKey = absolve.whereKey(pk === "val")
       assertTrue(withKey != null)
     },
@@ -360,7 +360,7 @@ object MiscSpec extends ZIOSpecDefault {
     },
     test("where on Absolve propagates condition") {
       val inner                          = DynamoDBQuery.putItem("t", Item("id" -> "1"))
-      val absolve                        = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.ItemError, Unit]))
+      val absolve                        = DynamoDBQuery.Absolve(inner.map(r => Right(r): Either[DynamoDBError.DecodingError, Unit]))
       val cond: ConditionExpression[Any] = ProjectionExpression.$("id") === "1"
       val result                         = absolve.where(cond)
       assertTrue(result != null)
@@ -375,7 +375,7 @@ object MiscSpec extends ZIOSpecDefault {
     test("filter on Absolve propagates") {
       val q                           = DynamoDBQuery.Query("t", 10)
       val filt: FilterExpression[Any] = ProjectionExpression.$("name") === "alice"
-      val absolve                     = DynamoDBQuery.Absolve(q.map(r => Right(r): Either[DynamoDBError.ItemError, Page[Item]]))
+      val absolve                     = DynamoDBQuery.Absolve(q.map(r => Right(r): Either[DynamoDBError.DecodingError, Page[Item]]))
       val result                      = absolve.filter(filt)
       assertTrue(result != null)
     },
