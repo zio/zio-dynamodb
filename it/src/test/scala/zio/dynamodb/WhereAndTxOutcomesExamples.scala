@@ -164,7 +164,8 @@ object WhereAndTxOutcomesExamples extends DynamoDBLocalSpec {
                 case cf: ConditionFailed                                                      => ZIO.succeed(s"rejected: ${cf.item}")
                 case e: AwsServiceException if e.isThrottlingException || e.statusCode >= 500 =>
                   ZIO.succeed("retry later")
-                case _: SdkClientException                                                    => ZIO.succeed("retry later")
+                case e: SdkClientException                                                    =>
+                  ZIO.succeed(s"client-side failure: ${e.getMessage}")
                 case e: AwsServiceException                                                   =>
                   ZIO.succeed(s"not retryable: ${e.awsErrorDetails.errorCode}")
               }

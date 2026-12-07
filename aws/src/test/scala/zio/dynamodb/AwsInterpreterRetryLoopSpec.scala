@@ -175,6 +175,13 @@ object AwsInterpreterRetryLoopSpec extends ZIOSpecDefault {
         assertTrue(result.isFailure, calls() == 1)
       }
     ),
+    test("a clock-skew error (RequestTimeTooSkewed) retries then succeeds") {
+      val (details, status) = withErrorCode("RequestTimeTooSkewed", 400)
+      val e                 = DynamoDbException.builder().awsErrorDetails(details).statusCode(status).build()
+      val (client, calls)   = getItemClient(e, failures = 1, emptyGetItemResponse)
+      val result            = runGetItem(client, maxRetries = 5)
+      assertTrue(result.isSuccess, calls() == 2)
+    },
     suite("client-side failures - an I/O failure retries; an interrupt or a call timeout fails on the first attempt")(
       test("connection refused (an IOException cause) retries then succeeds") {
         val e               = SdkClientException
