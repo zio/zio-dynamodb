@@ -200,6 +200,34 @@ object AwsInterpreterRetrySpec extends ZIOSpecDefault {
           ApiCallTimeoutException.builder().message("call timed out").cause(new IOException("reset")).build()
         assertTrue(!retryable(aborted), !retryable(timeout))
       },
+      test("an interrupt or a call timeout nested under a plain SdkClientException is not retryable") {
+        val nestedAbort   = clientError(
+          "Unable to execute HTTP request",
+          AbortedException.builder().message("interrupted").cause(new java.io.InterruptedIOException("read")).build()
+        )
+        val nestedTimeout = clientError(
+          "Unable to execute HTTP request",
+          ApiCallTimeoutException.builder().message("call timed out").cause(new IOException("reset")).build()
+        )
+        assertTrue(!retryable(nestedAbort), !retryable(nestedTimeout))
+      },
+      test("an interrupted I/O call (ClosedByInterruptException, a plain InterruptedIOException) is not retryable") {
+        val closed      = clientError("Unable to execute HTTP request", new java.nio.channels.ClosedByInterruptException())
+        val closedBelow = clientError(
+          "Unable to execute HTTP request",
+          new IOException("read failed", new java.nio.channels.ClosedByInterruptException())
+        )
+        val interrupted =
+          clientError("Unable to execute HTTP request", new java.io.InterruptedIOException("interrupted"))
+        assertTrue(!retryable(closed), !retryable(closedBelow), !retryable(interrupted))
+      },
+      test("a socket read timeout (an InterruptedIOException subclass) is still retryable") {
+        assertTrue(
+          retryable(
+            clientError("Unable to execute HTTP request", new java.net.SocketTimeoutException("Read timed out"))
+          )
+        )
+      },
       test("an I/O cause is found however deep in the chain") {
         val deep = (1 to 15).foldLeft[Throwable](new IOException("reset"))((cause, n) =>
           new RuntimeException(s"wrapper $n", cause)

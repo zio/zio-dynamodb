@@ -25,7 +25,8 @@ import software.amazon.awssdk.core.exception.{
   RetryableException,
   SdkClientException
 }
-import java.io.{ IOException, UncheckedIOException }
+import java.io.{ IOException, InterruptedIOException, UncheckedIOException }
+import java.nio.channels.ClosedByInterruptException
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.services.dynamodb.model.{
   AttributeDefinition => AwsAttributeDefinition,
@@ -864,6 +865,8 @@ private[dynamodb] object AwsCodecs {
  */
 abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInterpreter[F] {
 
+  private val retryableStatusCodes: Set[Int] = Set(500, 502, 503, 504)
+
   /**
    * Classifies retryability from the AWS SDK's own exception types instead of
    * [[RetryPolicy.isRetryable]]'s message-substring check.
@@ -879,18 +882,16 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
    * in its cause chain, is an I/O failure or an attempt timeout (`RetryableException`, `IOException`,
    * `UncheckedIOException`, `ApiCallAttemptTimeoutException`). So a connection reset or read timeout is retried, but
    * not a saturated connection pool or a credentials or configuration error with no I/O cause. Stricter than the SDK:
-   * `NonRetryableException`, the caller's whole-call timeout (`ApiCallTimeoutException`) and an interrupted call
-   * (`AbortedException`) are never retried, whatever their cause. Anything that's neither an `AwsServiceException` nor
-   * an `SdkClientException` falls back to the message-substring default.
+   * a failure is never retried if `NonRetryableException`, the caller's whole-call timeout (`ApiCallTimeoutException`)
+   * or an interrupt (`AbortedException`, `ClosedByInterruptException`, a plain `InterruptedIOException`) appears
+   * anywhere in its cause chain, even alongside an I/O failure. Anything that's neither an `AwsServiceException` nor an
+   * `SdkClientException` falls back to the message-substring default.
    */
-  private val retryableStatusCodes: Set[Int] = Set(500, 502, 503, 504)
-
   override protected def isRetryable: Throwable => Boolean = {
-    case e: AwsServiceException                                                      =>
+    case e: AwsServiceException =>
       e.isThrottlingException || e.isClockSkewException || retryableStatusCodes.contains(e.statusCode())
-    case _: NonRetryableException | _: ApiCallTimeoutException | _: AbortedException => false
-    case e: SdkClientException                                                       => AwsInterpreter.transientCause(e)
-    case t                                                                           => RetryPolicy.isRetryable(t)
+    case e: SdkClientException  => AwsInterpreter.transientCause(e)
+    case t                      => RetryPolicy.isRetryable(t)
   }
 
   /**
@@ -967,8 +968,11 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
 private[dynamodb] object AwsInterpreter {
 
   // The SDK's own retry treats a client-side failure as transient when it or any cause is one of these
-  // (`SdkDefaultRetrySetting.RETRYABLE_EXCEPTIONS`). Walks the whole chain, stopping at a cause already seen so a
-  // cycle can't loop; only called after a call has failed, so the set it allocates costs nothing on success.
+  // (`SdkDefaultRetrySetting.RETRYABLE_EXCEPTIONS`). A failure marked not to retry, a whole-call timeout or an
+  // interrupt anywhere in the chain wins, even when an I/O failure is in it too (an interrupted read surfaces as one).
+  // `SocketTimeoutException` is an `InterruptedIOException` but a real read timeout, so only that exact class counts as
+  // an interrupt. Walks the whole chain, stopping at a cause already seen so a cycle can't loop; only called after a
+  // call has failed, so the set it allocates costs nothing on success.
   private[dynamodb] def transientCause(e: Throwable): Boolean =
     transientCause(
       e,
@@ -977,9 +981,24 @@ private[dynamodb] object AwsInterpreter {
 
   @scala.annotation.tailrec
   private def transientCause(t: Throwable, seen: java.util.Set[Throwable]): Boolean =
-    (t ne null) && seen.add(t) && (t match {
-      case _: RetryableException | _: IOException | _: UncheckedIOException | _: ApiCallAttemptTimeoutException => true
+    (t ne null) && seen.add(t) && !neverRetried(t) && (t match {
+      case _: RetryableException | _: IOException | _: UncheckedIOException | _: ApiCallAttemptTimeoutException =>
+        !causedByNeverRetried(t.getCause, seen)
       case _                                                                                                    =>
         transientCause(t.getCause, seen)
     })
+
+  private def neverRetried(t: Throwable): Boolean =
+    t match {
+      case _: NonRetryableException | _: ApiCallTimeoutException | _: AbortedException |
+          _: ClosedByInterruptException =>
+        true
+      case _ =>
+        t.getClass eq classOf[InterruptedIOException]
+    }
+
+  // The rest of the chain below a transient failure, checked for an interrupt or a timeout that caused it.
+  @scala.annotation.tailrec
+  private def causedByNeverRetried(t: Throwable, seen: java.util.Set[Throwable]): Boolean =
+    (t ne null) && seen.add(t) && (neverRetried(t) || causedByNeverRetried(t.getCause, seen))
 }
