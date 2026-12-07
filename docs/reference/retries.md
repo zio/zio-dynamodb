@@ -285,6 +285,7 @@ Applies to the effect-level loop; the SDK classifies its own retries. Client-sid
 |---|---|---|---|
 | Throttling (`AwsServiceException#isThrottlingException`) | `ProvisionedThroughputExceededException`, `RequestLimitExceeded`, `ThrottlingException` | Yes | 5 |
 | Server error, status 500 / 502 / 503 / 504 | `InternalServerError`, `ServiceUnavailable` | Yes | 14 |
+| Clock skew (`AwsServiceException#isClockSkewException`): the request was signed with a client clock too far from DynamoDB's | `RequestTimeTooSkewed`, `RequestExpired`, `RequestInTheFuture`; `InvalidSignatureException` when the clocks differ | Yes: the SDK corrects the client's clock on the failed attempt, so the retry is signed with the corrected time | 14 |
 | Client-side I/O failure or attempt timeout: `SdkClientException` with an `IOException` or `UncheckedIOException` cause, `RetryableException`, `ApiCallAttemptTimeoutException` | connection refused or reset, read timeout, one attempt exceeding `apiCallAttemptTimeout` | Yes | 14 |
 | Other client-side failures | the whole call exceeding `apiCallTimeout` (`ApiCallTimeoutException`), an interrupted call (`AbortedException`), `NonRetryableException`, a saturated connection pool, a credentials or configuration error with no I/O cause | No | — |
 | Any other 4xx | `ResourceNotFoundException`, `ConditionalCheckFailedException`, `ValidationException` | No | — |

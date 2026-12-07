@@ -871,7 +871,9 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
    * codes (`ProvisionedThroughputExceededException`, `ThrottlingException`,
    * `RequestLimitExceeded`, ...) from the service's own structured response rather than the
    * exception message text; a 5xx status code covers transient server-side failures
-   * (`ServiceUnavailable` and siblings).
+   * (`ServiceUnavailable` and siblings). A clock-skew error (`isClockSkewException`: a request signed with a
+   * client clock too far from DynamoDB's) is retried too: the SDK corrects the client's clock offset on the failed
+   * attempt, so the retry is signed with the corrected time.
    *
    * A client-side failure (`SdkClientException`) is retried as the SDK's own retry would: only when it, or something
    * in its cause chain, is an I/O failure or an attempt timeout (`RetryableException`, `IOException`,
@@ -884,7 +886,8 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
   private val retryableStatusCodes: Set[Int] = Set(500, 502, 503, 504)
 
   override protected def isRetryable: Throwable => Boolean = {
-    case e: AwsServiceException                                                      => e.isThrottlingException || retryableStatusCodes.contains(e.statusCode())
+    case e: AwsServiceException                                                      =>
+      e.isThrottlingException || e.isClockSkewException || retryableStatusCodes.contains(e.statusCode())
     case _: NonRetryableException | _: ApiCallTimeoutException | _: AbortedException => false
     case e: SdkClientException                                                       => AwsInterpreter.transientCause(e)
     case t                                                                           => RetryPolicy.isRetryable(t)
