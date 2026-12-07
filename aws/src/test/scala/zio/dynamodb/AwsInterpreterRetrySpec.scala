@@ -17,7 +17,16 @@
 package zio.dynamodb
 
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails
-import software.amazon.awssdk.core.exception.{ NonRetryableException, SdkClientException }
+import software.amazon.awssdk.core.exception.{
+  AbortedException,
+  ApiCallAttemptTimeoutException,
+  ApiCallTimeoutException,
+  NonRetryableException,
+  RetryableException,
+  SdkClientException
+}
+import java.io.{ IOException, UncheckedIOException }
+import java.util.concurrent.TimeoutException
 import software.amazon.awssdk.services.dynamodb.model.{
   InternalServerErrorException,
   ProvisionedThroughputExceededException,
@@ -59,6 +68,10 @@ object AwsInterpreterRetrySpec extends ZIOSpecDefault {
     def exposedIsRetryable: Throwable => Boolean = isRetryable
   }
 
+  // An SdkClientException as the SDK builds one: a message and the underlying failure as its cause.
+  private def clientError(message: String, cause: Throwable): SdkClientException =
+    SdkClientException.builder().message(message).cause(cause).build()
+
   private val retryable: Throwable => Boolean = new TestInterp().exposedIsRetryable
 
   private def withErrorCode(errorCode: String, statusCode: Int) =
@@ -98,22 +111,56 @@ object AwsInterpreterRetrySpec extends ZIOSpecDefault {
         assertTrue(!retryable(e))
       }
     ),
-    suite("SdkClientException — a call that never received a service response at all")(
-      test("a connection-level failure is retryable") {
-        val e = SdkClientException.create("Unable to execute HTTP request: Connection refused")
-        assertTrue(retryable(e))
-      },
-      test("an API-call-attempt-timeout failure is retryable") {
-        val e = SdkClientException.create(
-          "Unable to execute HTTP request: Acquire operation took longer than the configured maximum time"
+    suite("SdkClientException - retried only for an I/O failure or an attempt timeout, as the SDK's own retry does")(
+      test("connection refused (an IOException cause) is retryable") {
+        val e = clientError(
+          "Unable to execute HTTP request: Connection refused",
+          new java.net.ConnectException("Connection refused")
         )
         assertTrue(retryable(e))
       },
-      test(
-        "a NonRetryableException — a SdkClientException subtype explicitly marked not worth retrying — is not retryable"
-      ) {
-        val e = NonRetryableException.create("invalid request, retrying would not help")
+      test("a read timeout (IOException cause, itself with a non-I/O cause) is retryable") {
+        val e = clientError(
+          "Unable to execute HTTP request: Read timed out",
+          new IOException("Read timed out", new RuntimeException("netty"))
+        )
+        assertTrue(retryable(e))
+      },
+      test("an UncheckedIOException cause, a RetryableException and an attempt timeout are retryable") {
+        assertTrue(
+          retryable(clientError("Unable to unmarshall response", new UncheckedIOException(new IOException("reset")))),
+          retryable(RetryableException.create("retry me")),
+          retryable(ApiCallAttemptTimeoutException.builder().message("attempt timed out").build())
+        )
+      },
+      test("the caller's whole-call timeout is not retryable") {
+        assertTrue(!retryable(ApiCallTimeoutException.builder().message("Client execution did not complete").build()))
+      },
+      test("an interrupted call is not retryable") {
+        assertTrue(!retryable(AbortedException.builder().message("Thread was interrupted").build()))
+      },
+      test("a connection-pool acquire timeout (no I/O cause) is not retryable") {
+        val e = clientError(
+          "Unable to execute HTTP request: Acquire operation took longer than the configured maximum time",
+          new Throwable(
+            "Acquire operation took longer",
+            new TimeoutException("Acquire operation took longer than 300 milliseconds.")
+          )
+        )
         assertTrue(!retryable(e))
+      },
+      test("a configuration error with no cause (e.g. missing credentials) is not retryable") {
+        assertTrue(!retryable(SdkClientException.create("Unable to load credentials from any of the providers")))
+      },
+      test("a NonRetryableException is not retryable, even with an I/O cause") {
+        val e = NonRetryableException.builder().message("invalid request").cause(new IOException("reset")).build()
+        assertTrue(!retryable(e))
+      },
+      test("a cycle in the cause chain ends the search instead of looping") {
+        val a = new RuntimeException("a")
+        val b = new RuntimeException("b", a)
+        a.initCause(b)
+        assertTrue(!retryable(clientError("cyclic", a)))
       }
     ),
     suite("non-AwsServiceException — falls back to RetryPolicy.isRetryable")(

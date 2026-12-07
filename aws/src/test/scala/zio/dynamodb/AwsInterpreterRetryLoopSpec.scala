@@ -17,6 +17,7 @@
 package zio.dynamodb
 
 import software.amazon.awssdk.awscore.exception.AwsErrorDetails
+import software.amazon.awssdk.core.exception.{ AbortedException, ApiCallTimeoutException, SdkClientException }
 import software.amazon.awssdk.services.dynamodb.model.{
   BatchGetItemRequest,
   BatchGetItemResponse,
@@ -172,6 +173,34 @@ object AwsInterpreterRetryLoopSpec extends ZIOSpecDefault {
         val (client, calls)   = getItemClient(e, failures = Int.MaxValue, emptyGetItemResponse)
         val result            = runGetItem(client, maxRetries = 5)
         assertTrue(result.isFailure, calls() == 1)
+      }
+    ),
+    suite("client-side failures - an I/O failure retries; an interrupt or a call timeout fails on the first attempt")(
+      test("connection refused (an IOException cause) retries then succeeds") {
+        val e               = SdkClientException
+          .builder()
+          .message("Unable to execute HTTP request: Connection refused")
+          .cause(new java.net.ConnectException("Connection refused"))
+          .build()
+        val (client, calls) = getItemClient(e, failures = 2, emptyGetItemResponse)
+        val result          = runGetItem(client, maxRetries = 5)
+        assertTrue(result.isSuccess, calls() == 3)
+      },
+      test("an interrupted call (AbortedException) is not sent again") {
+        val e               = AbortedException.builder().message("Thread was interrupted").build()
+        val (client, calls) = getItemClient(e, failures = Int.MaxValue, emptyGetItemResponse)
+        val result          = runGetItem(client, maxRetries = 5)
+        assert(result.failed.toOption)(Assertion.isSome(Assertion.isSubtype[AbortedException](Assertion.anything))) &&
+        assertTrue(calls() == 1)
+      },
+      test("the caller's whole-call timeout (ApiCallTimeoutException) is not sent again") {
+        val e               = ApiCallTimeoutException.builder().message("Client execution did not complete").build()
+        val (client, calls) = getItemClient(e, failures = Int.MaxValue, emptyGetItemResponse)
+        val result          = runGetItem(client, maxRetries = 5)
+        assert(result.failed.toOption)(
+          Assertion.isSome(Assertion.isSubtype[ApiCallTimeoutException](Assertion.anything))
+        ) &&
+        assertTrue(calls() == 1)
       }
     )
   )

@@ -279,14 +279,14 @@ Neither sees the SDK's internal retries. See also [Interceptor / Observability](
 
 ### Which exceptions retry
 
-Applies to the effect-level loop; the SDK classifies its own retries.
+Applies to the effect-level loop; the SDK classifies its own retries, and client-side failures are retried on the same terms.
 
 | Error | Examples | Retried | Quota cost |
 |---|---|---|---|
 | Throttling (`AwsServiceException#isThrottlingException`) | `ProvisionedThroughputExceededException`, `RequestLimitExceeded`, `ThrottlingException` | Yes | 5 |
 | Server error, status 500 / 502 / 503 / 504 | `InternalServerError`, `ServiceUnavailable` | Yes | 14 |
-| Client-side failure (`SdkClientException`) | connection reset, timeout, DNS failure | Yes | 14 |
-| `NonRetryableException` | a request invalid however often it's sent | No | — |
+| Client-side I/O failure or attempt timeout (`SdkClientException` caused by an `IOException`, `ApiCallAttemptTimeoutException`) | connection refused or reset, read timeout, one attempt exceeding `apiCallAttemptTimeout` | Yes | 14 |
+| Other client-side failures | the whole call exceeding `apiCallTimeout`, an interrupted call (`AbortedException`), a saturated connection pool, missing credentials, `NonRetryableException` | No | — |
 | Any other 4xx | `ResourceNotFoundException`, `ConditionalCheckFailedException`, `ValidationException` | No | — |
 
 Checked in `aws/src/test/scala/zio/dynamodb/`: `AwsInterpreterRetrySpec` (classification),
