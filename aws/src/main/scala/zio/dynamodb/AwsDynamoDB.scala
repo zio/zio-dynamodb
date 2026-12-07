@@ -18,7 +18,9 @@ package zio.dynamodb
 
 import software.amazon.awssdk.awscore.exception.AwsServiceException
 import software.amazon.awssdk.core.exception.{
+  AbortedException,
   ApiCallAttemptTimeoutException,
+  ApiCallTimeoutException,
   NonRetryableException,
   RetryableException,
   SdkClientException
@@ -871,21 +873,21 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
    * exception message text; a 5xx status code covers transient server-side failures
    * (`ServiceUnavailable` and siblings).
    *
-   * A client-side failure (`SdkClientException`) is retried on the same terms as the SDK's own retry: only when it,
-   * or something in its cause chain, is an I/O failure or an attempt timeout (`RetryableException`, `IOException`,
+   * A client-side failure (`SdkClientException`) is retried as the SDK's own retry would: only when it, or something
+   * in its cause chain, is an I/O failure or an attempt timeout (`RetryableException`, `IOException`,
    * `UncheckedIOException`, `ApiCallAttemptTimeoutException`). So a connection reset or read timeout is retried, but
-   * not the caller's whole-call timeout (`ApiCallTimeoutException`), an interrupted call (`AbortedException`), a
-   * saturated connection pool, or a configuration error such as missing credentials. `NonRetryableException` is
-   * never retried. Anything that's neither an `AwsServiceException` nor an `SdkClientException` falls back to the
-   * message-substring default.
+   * not a saturated connection pool or a credentials or configuration error with no I/O cause. Stricter than the SDK:
+   * `NonRetryableException`, the caller's whole-call timeout (`ApiCallTimeoutException`) and an interrupted call
+   * (`AbortedException`) are never retried, whatever their cause. Anything that's neither an `AwsServiceException` nor
+   * an `SdkClientException` falls back to the message-substring default.
    */
   private val retryableStatusCodes: Set[Int] = Set(500, 502, 503, 504)
 
   override protected def isRetryable: Throwable => Boolean = {
-    case e: AwsServiceException   => e.isThrottlingException || retryableStatusCodes.contains(e.statusCode())
-    case _: NonRetryableException => false
-    case e: SdkClientException    => AwsInterpreter.transientCause(e)
-    case t                        => RetryPolicy.isRetryable(t)
+    case e: AwsServiceException                                                      => e.isThrottlingException || retryableStatusCodes.contains(e.statusCode())
+    case _: NonRetryableException | _: ApiCallTimeoutException | _: AbortedException => false
+    case e: SdkClientException                                                       => AwsInterpreter.transientCause(e)
+    case t                                                                           => RetryPolicy.isRetryable(t)
   }
 
   /**
@@ -961,13 +963,20 @@ abstract class AwsInterpreter[F[_]](client: AwsDynamoDB[F]) extends AbstractInte
 
 private[dynamodb] object AwsInterpreter {
 
-  // The SDK's own retry treats a client-side failure as transient when it or a cause is one of these
-  // (`SdkDefaultRetrySetting.RETRYABLE_EXCEPTIONS`). The depth limit guards against a cause cycle.
+  // The SDK's own retry treats a client-side failure as transient when it or any cause is one of these
+  // (`SdkDefaultRetrySetting.RETRYABLE_EXCEPTIONS`). Walks the whole chain, stopping at a cause already seen so a
+  // cycle can't loop; only called after a call has failed, so the set it allocates costs nothing on success.
+  private[dynamodb] def transientCause(e: Throwable): Boolean =
+    transientCause(
+      e,
+      java.util.Collections.newSetFromMap(new java.util.IdentityHashMap[Throwable, java.lang.Boolean]())
+    )
+
   @scala.annotation.tailrec
-  private[dynamodb] def transientCause(e: Throwable, depth: Int = 0): Boolean =
-    (e ne null) && depth < 10 && (e match {
+  private def transientCause(t: Throwable, seen: java.util.Set[Throwable]): Boolean =
+    (t ne null) && seen.add(t) && (t match {
       case _: RetryableException | _: IOException | _: UncheckedIOException | _: ApiCallAttemptTimeoutException => true
       case _                                                                                                    =>
-        transientCause(e.getCause, depth + 1)
+        transientCause(t.getCause, seen)
     })
 }

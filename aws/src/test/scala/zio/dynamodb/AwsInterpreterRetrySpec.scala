@@ -156,6 +156,19 @@ object AwsInterpreterRetrySpec extends ZIOSpecDefault {
         val e = NonRetryableException.builder().message("invalid request").cause(new IOException("reset")).build()
         assertTrue(!retryable(e))
       },
+      test("an interrupted call or a whole-call timeout is not retryable even with an I/O cause") {
+        val aborted =
+          AbortedException.builder().message("interrupted").cause(new java.io.InterruptedIOException("read")).build()
+        val timeout =
+          ApiCallTimeoutException.builder().message("call timed out").cause(new IOException("reset")).build()
+        assertTrue(!retryable(aborted), !retryable(timeout))
+      },
+      test("an I/O cause is found however deep in the chain") {
+        val deep = (1 to 15).foldLeft[Throwable](new IOException("reset"))((cause, n) =>
+          new RuntimeException(s"wrapper $n", cause)
+        )
+        assertTrue(retryable(clientError("Unable to execute HTTP request", deep)))
+      },
       test("a cycle in the cause chain ends the search instead of looping") {
         val a = new RuntimeException("a")
         val b = new RuntimeException("b", a)

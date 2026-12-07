@@ -279,14 +279,14 @@ Neither sees the SDK's internal retries. See also [Interceptor / Observability](
 
 ### Which exceptions retry
 
-Applies to the effect-level loop; the SDK classifies its own retries, and client-side failures are retried on the same terms.
+Applies to the effect-level loop; the SDK classifies its own retries. Client-side failures are retried as the SDK would, except that a whole-call timeout, an interrupted call and `NonRetryableException` are never retried.
 
 | Error | Examples | Retried | Quota cost |
 |---|---|---|---|
 | Throttling (`AwsServiceException#isThrottlingException`) | `ProvisionedThroughputExceededException`, `RequestLimitExceeded`, `ThrottlingException` | Yes | 5 |
 | Server error, status 500 / 502 / 503 / 504 | `InternalServerError`, `ServiceUnavailable` | Yes | 14 |
-| Client-side I/O failure or attempt timeout (`SdkClientException` caused by an `IOException`, `ApiCallAttemptTimeoutException`) | connection refused or reset, read timeout, one attempt exceeding `apiCallAttemptTimeout` | Yes | 14 |
-| Other client-side failures | the whole call exceeding `apiCallTimeout`, an interrupted call (`AbortedException`), a saturated connection pool, missing credentials, `NonRetryableException` | No | — |
+| Client-side I/O failure or attempt timeout: `SdkClientException` with an `IOException` or `UncheckedIOException` cause, `RetryableException`, `ApiCallAttemptTimeoutException` | connection refused or reset, read timeout, one attempt exceeding `apiCallAttemptTimeout` | Yes | 14 |
+| Other client-side failures | the whole call exceeding `apiCallTimeout` (`ApiCallTimeoutException`), an interrupted call (`AbortedException`), `NonRetryableException`, a saturated connection pool, a credentials or configuration error with no I/O cause | No | — |
 | Any other 4xx | `ResourceNotFoundException`, `ConditionalCheckFailedException`, `ValidationException` | No | — |
 
 Checked in `aws/src/test/scala/zio/dynamodb/`: `AwsInterpreterRetrySpec` (classification),
