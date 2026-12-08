@@ -107,21 +107,52 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("withClientRequestToken fails with UnsupportedRequestParameter outside a transaction") {
       assert(GetItem(table1, pk).withClientRequestToken("tok"))(failsAsUnsupported("withClientRequestToken"))
     },
-    test("batchGetItem builds, then fails when run, for a get with a request parameter it doesn't support") {
-      val batch =
-        DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))
-      assert(runFailure(batch))(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
+    test("batchGetItem's callback accepts a plain get, with or without a consistency") {
+      for {
+        plain      <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)))"""
+          )
+        projected  <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id), ProjectionExpression.$("name")))"""
+          )
+        consistent <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).consistency(ConsistencyMode.Strong))"""
+          )
+        direct     <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.GetItem(table1, PrimaryKey("id" -> id)))"""
+          )
+      } yield assertTrue(plain.isRight, projected.isRight, consistent.isRight, direct.isRight)
     },
-    test("batchGetItem fails with UnbatchableQuery when run, for a callback that doesn't return a getItem") {
-      val batch =
-        DynamoDBQuery.batchGetItem(List("a"))(id =>
-          DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).map(_.isDefined)
-        )
-      assert(runFailure(batch))(
-        hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
-          hasField("message", _.message, containsString("must return a getItem"))
-        )
-      )
+    test("batchGetItem's callback rejects anything but a get: a mapped get, other request parameters, a write") {
+      def namesGetItem(result: Either[String, Unit]) = assert(result)(isLeft(containsString("GetItem")))
+      for {
+        mapped    <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).map(_.isDefined))"""
+          )
+        segment   <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))"""
+          )
+        capacity  <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).capacity(ReturnConsumedCapacity.Total))"""
+          )
+        retry     <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).withRetryPolicy(RetryPolicy.NoRetry))"""
+          )
+        write     <-
+          typeCheck("""DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.putItem(table1, Item("id" -> id)))""")
+        // controls: each rejected query compiles on its own, so the callback type is what rejects it
+        mappedOk  <- typeCheck("""DynamoDBQuery.getItem(table1, PrimaryKey("id" -> "a")).map(_.isDefined)""")
+        segmentOk <- typeCheck("""DynamoDBQuery.getItem(table1, PrimaryKey("id" -> "a")).segment(1, 2)""")
+      } yield namesGetItem(mapped) && namesGetItem(segment) && namesGetItem(capacity) && namesGetItem(retry) &&
+        namesGetItem(write) && assertTrue(mappedOk.isRight, segmentOk.isRight)
     },
     test("an item's capacity, metrics or retry policy inside batchWriteItem fails the batch when run") {
       def failsOn(

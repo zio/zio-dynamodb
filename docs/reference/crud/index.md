@@ -68,7 +68,7 @@ transaction), so one run reports them all. Each side of a `zipPar` is checked on
 |---|---|
 | `UnsupportedRequestParameter` | `.consistency` on a put, `.segment` on a query, `.returning` on a write inside a transaction |
 | `MissingKeyCondition` | A `query` without `.whereKey` |
-| `UnbatchableQuery` | A batch callback that doesn't return a get (or a put / delete); gets on one table with different consistency |
+| `UnbatchableQuery` | Gets on one table in `batchGetItem` that ask for different consistency |
 | `InvalidPath` | An invalid `$` path or key name; a High-Level path the table's codec can't resolve |
 | `UnsupportedOperation` | An operation that doesn't suit how the field is stored: ordering on a number stored as `Binary`, `increment` on a field not stored as a `Number`, `addSet` on a field not stored as a set |
 | `UnencodableValue` | A High-Level value that can't be stored: `NaN` or an infinite number, a codec that throws |

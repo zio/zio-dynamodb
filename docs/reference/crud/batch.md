@@ -26,14 +26,17 @@ even with the SDK client's own retries left on.
 
 AWS takes capacity and item collection metrics only for the whole batch: an entry in a batch write
 is just an item (put) or a key (delete), and a batch get lists keys per table. So set `.capacity`,
-`.metrics` and `.withRetryPolicy` on the batch; the same settings on an individual item fail the
-batch with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter` problem for each such item
-when it runs, before any request is sent.
+`.metrics` and `.withRetryPolicy` on the batch. The same settings on an individual write fail the batch
+with a `DynamoDBError.QueryBuilderError` holding an `UnsupportedRequestParameter` problem for each such item
+when it runs, before any request is sent; on an individual get they don't compile (see below).
 
 A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `ConsistentRead`, so every
 get on a table must ask for the same consistency; gets on one table that differ fail the batch with an
-`UnbatchableQuery` problem. A `batchGetItem` callback that doesn't return a `getItem` fails it with
-`UnbatchableQuery` too.
+`UnbatchableQuery` problem.
+
+A `batchGetItem` callback returns a plain `getItem`, optionally with `.consistency`; anything else doesn't
+compile - a mapped get, another request parameter such as `.capacity`, or a High-Level `get`, whose decoded
+result a batch of raw items can't keep.
 
 ```scala mdoc:compile-only
 import zio.dynamodb._

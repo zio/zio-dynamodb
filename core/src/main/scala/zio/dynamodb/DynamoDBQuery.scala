@@ -328,15 +328,13 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         )
     }
 
-  final def consistency(consistency: ConsistencyMode): DynamoDBQuery[In, Out] =
+  def consistency(consistency: ConsistencyMode): DynamoDBQuery[In, Out] =
     self match {
       case ZipPar(left, right, zippable)    =>
         ZipPar(left.consistency(consistency), right.consistency(consistency), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].consistency(consistency)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.consistency(consistency), mapper)
-      case g: DynamoDBQuery.GetItem         =>
-        g.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Scan            =>
         s.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
@@ -575,29 +573,13 @@ object DynamoDBQuery {
   /**
    * One `BatchGetItem` with a `getItem` per value. It executes to a [[Batch.GetResult]] -
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
-   * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` must return a `getItem`:
-   * anything else fails the batch when it runs, with that query's own error if it already
-   * failed (e.g. an unsupported request parameter), otherwise with `UnbatchableQuery`. The batch is sent as
-   * one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
+   * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
+   * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile.
+   * The batch is sent as one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
    */
-  def batchGetItem[In, A, B](
-    values: Iterable[A]
-  )(body: A => DynamoDBQuery[In, B]): DynamoDBQuery[Any, Batch.GetResult] =
+  def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] =
     values.foldLeft(BatchGetItem()) { (batch, a) =>
-      body(a) match {
-        case g: GetItem => batch + g
-        case f: Fail    => batch.withItemError(Some(f.error()))
-        case other      =>
-          batch.withItemError(
-            Some(
-              QueryBuilderError(
-                new QueryBuilderError.UnbatchableQuery(
-                  s"batchGetItem's callback must return a getItem, got ${other.getClass.getSimpleName}"
-                )
-              )
-            )
-          )
-      }
+      batch + body(a)
     }
 
   /**
@@ -628,7 +610,11 @@ object DynamoDBQuery {
     consistency: ConsistencyMode = ConsistencyMode.Weak,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     retryPolicy: Option[RetryPolicy] = None
-  ) extends Constructor[Any, Option[Item]]
+  ) extends Constructor[Any, Option[Item]] {
+    // Returns GetItem rather than DynamoDBQuery, so a get with a consistency set is still accepted where a GetItem
+    // is required (batchGetItem, transactGetItems).
+    override def consistency(consistency: ConsistencyMode): GetItem = copy(consistency = consistency)
+  }
 
   private[dynamodb] final case class PutItem(
     tableName: String,
@@ -995,7 +981,7 @@ object DynamoDBQuery {
     tableName: String,
     key: PrimaryKey,
     projections: ProjectionExpression[_, _]*
-  ): DynamoDBQuery[Any, Option[Item]] =
+  ): GetItem =
     GetItem(tableName, key, projections.toList)
 
   def deleteItem(tableName: String, key: PrimaryKey): ItemWriteBuilder[Any, Unit, WriteOp.Delete] =
