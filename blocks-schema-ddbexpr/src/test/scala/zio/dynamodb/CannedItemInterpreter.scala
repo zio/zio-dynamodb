@@ -19,10 +19,15 @@ package zio.dynamodb
 import zio.blocks.chunk.Chunk
 import scala.concurrent.duration.FiniteDuration
 
-// Answers every get/put/update/delete with `item` and records the request nodes it received, so
-// HL decoding and the requests the builders produce can be checked without an AWS client.
-final class CannedItemInterpreter(item: Option[Item]) extends AbstractInterpreter[DummyIO] {
-  private var received: List[DynamoDBQuery[_, _]] = Nil
+// Answers every get/put/update/delete with `item`, and each batch get with the next of `batchGets` (a response, or
+// an exception the call fails with), and records the request nodes it received, so High-Level decoding and the
+// requests the builders produce can be checked without an AWS client.
+final class CannedItemInterpreter(
+  item: Option[Item],
+  batchGets: List[Either[Throwable, DynamoDBQuery.BatchGetItem.Response]] = Nil
+) extends AbstractInterpreter[DummyIO] {
+  private var received: List[DynamoDBQuery[_, _]]                                         = Nil
+  private var batchGetsLeft: List[Either[Throwable, DynamoDBQuery.BatchGetItem.Response]] = batchGets
 
   def requests: List[DynamoDBQuery[_, _]] = received.reverse
 
@@ -56,7 +61,16 @@ final class CannedItemInterpreter(item: Option[Item]) extends AbstractInterprete
   protected def runDescribeTable(q: DynamoDBQuery.DescribeTable): DummyIO[DynamoDBQuery.DescribeTableResponse]     = unused(
     q
   )
-  protected def runBatchGetItem(q: DynamoDBQuery.BatchGetItem): DummyIO[DynamoDBQuery.BatchGetItem.Response]       = unused(q)
+  protected def runBatchGetItem(q: DynamoDBQuery.BatchGetItem): DummyIO[DynamoDBQuery.BatchGetItem.Response]       =
+    DummyIO { () =>
+      received = q :: received
+      batchGetsLeft match {
+        case next :: rest =>
+          batchGetsLeft = rest
+          next.fold(throw _, identity)
+        case Nil          => throw new UnsupportedOperationException(s"no batch get response left for: $q")
+      }
+    }
   protected def runBatchWriteItem(q: DynamoDBQuery.BatchWriteItem): DummyIO[DynamoDBQuery.BatchWriteItem.Response] =
     unused(q)
   protected def runTransactGetItems(q: DynamoDBQuery.TransactGetItems): DummyIO[Chunk[Option[Item]]]               = unused(q)

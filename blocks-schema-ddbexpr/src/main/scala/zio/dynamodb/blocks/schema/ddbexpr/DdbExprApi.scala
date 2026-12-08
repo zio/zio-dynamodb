@@ -35,6 +35,19 @@ private[ddbexpr] object BuilderSupport {
   def decode[From](table: Table[From], item: Item): Either[DynamoDBError.DecodingError, From] =
     table.decode(item)
 
+  def decodeBatch[From](table: Table[From]): Batch.GetResult => Batch.DecodedGetResult[From] = { result =>
+    val keys: Option[DynamoDBQuery.BatchGetItem.TableGet] => Chunk[PrimaryKey] =
+      _.fold(Chunk.empty[PrimaryKey])(tableGet => Chunk.fromIterable(tableGet.keysSet))
+    val outcome                                                                = result.outcome match {
+      case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
+      case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
+        Batch.BatchOutcome.Incomplete(keys(unprocessed.get(table.name)))
+      case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
+        Batch.BatchOutcome.Failed(cause, keys(outstanding.get(table.name)), unprocessedRetries, errorRetries)
+    }
+    Batch.DecodedGetResult(result.items.getOrElse(table.name, Chunk.empty).map(decode(table, _)), outcome)
+  }
+
   def decodeReturned[From](
     table: Table[From]
   ): Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
@@ -307,6 +320,26 @@ trait DdbExprApiSyntax {
       case Left(error)   =>
         DynamoDBQuery.fail(error)
     }
+  }
+
+  /**
+   * Reads every key in one `BatchGetItem` and decodes each item on its own (see [[Batch.DecodedGetResult]]). Keys are
+   * resolved through the table's codec, so renamed key attributes match; a key that doesn't resolve fails the batch when
+   * it runs, with every such key reported. A duplicate key is read once. As with `batchGetItem`, AWS's limit of 100 keys
+   * per call applies, and the batch's request parameters (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`,
+   * `.capacity`) go on the result.
+   */
+  def batchGet[From](
+    table: Table[From]
+  )(keys: Iterable[DdbKeyExpr.PrimaryKey[From]]): DynamoDBQuery[From, Batch.DecodedGetResult[From]] = {
+    val projections = table.entry.projections.toList
+    val batch       = keys.foldLeft(DynamoDBQuery.BatchGetItem()) { (batch, keyExpr) =>
+      DdbKeyExprInterpreter.toPrimaryKeyExpr(keyExpr, table.exprCtx) match {
+        case Right(pkExpr) => batch + DynamoDBQuery.GetItem(table.name, pkExpr.asAttrMap, projections)
+        case Left(error)   => batch.withItemError(Some(error))
+      }
+    }
+    batch.map(BuilderSupport.decodeBatch(table))
   }
 
   /**

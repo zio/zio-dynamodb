@@ -17,6 +17,7 @@
 package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.DynamoDBQuery.{ BatchGetItem, BatchWriteItem }
 
 /**
@@ -78,6 +79,16 @@ object Batch {
 
   /** Any batch write, of Low-Level or High-Level items: a write returns nothing, so the result is only how it ended. */
   final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[BatchWriteItem.Write]]])
+
+  /**
+   * A High-Level batch get on one table: each item decoded on its own, so one that doesn't decode is a `Left` rather
+   * than a failed batch, and leftovers are that table's keys. Items come back in no particular order; a key with no item
+   * in the table has none.
+   */
+  final case class DecodedGetResult[+A](
+    items: Chunk[Either[DecodingError, A]],
+    outcome: BatchOutcome[Chunk[PrimaryKey]]
+  )
 
   private[dynamodb] val CompleteWrite: WriteResult = WriteResult(BatchOutcome.Complete)
 }

@@ -133,18 +133,47 @@ may still have been applied. Puts and deletes are idempotent, so sending them ag
 
 ## Batch and the High-Level API
 
-There's no schema-derived `batch`/`batchGet` in `DdbExprApi`/`dsl` — the batch call itself is
-Low-Level only, though its writes can be High-Level (below).
-`batchGetItem`/`batchWriteItem`, `RetryPolicy`, and `Batch.GetResult`/`Batch.WriteResult` are
-the building blocks for whatever you need on top. See
-[`ZIOBatchStreamingUtils.batchGetItems`](../examples.md) in the `examples` module for a worked
+To read models from one table in a batch, use `batchGet(table)(keys)`. Keys are typed key expressions,
+resolved through the table's codec as with `get`, so renamed key attributes match; a key that doesn't
+resolve fails the batch when it runs, with every such key reported. It executes to a
+`Batch.DecodedGetResult[A]`: each item decoded on its own, as in a query's `Page`, so one that doesn't
+decode is a `Left` rather than a failed batch, plus the same `BatchOutcome`, whose leftovers are that
+table's keys. Items come back in no particular order, and a key with no item has none. The batch's
+request parameters (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
+
+```scala mdoc:compile-only
+import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
+import zio.dynamodb._
+import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
+
+case class Customer(id: String, name: String)
+object Customer extends CompanionOptics[Customer] {
+  given schema: Schema[Customer] = Schema.derived
+  val id: Lens[Customer, String] = $(_.id)
+}
+
+val customers   = Table[Customer]("customers")
+val customerIds = List("c1", "c2", "c3")
+
+val readAll = batchGet(customers)(customerIds.map(id => Customer.id.partitionKey === id))
+
+def describe(result: Batch.DecodedGetResult[Customer]): String = {
+  val (bad, good) = result.items.partitionMap(identity) // a Left is one item that didn't decode
+  result.outcome match {
+    case Batch.BatchOutcome.Complete                   => s"${good.size} read, ${bad.size} didn't decode"
+    case Batch.BatchOutcome.Incomplete(keysLeft)       => s"${good.size} read, ${keysLeft.size} keys to resend"
+    case Batch.BatchOutcome.Failed(cause, keysLeft, _, _) =>
+      s"${good.size} read before failing ($cause); ${keysLeft.size} keys outstanding"
+  }
+}
+```
+
+A High-Level `get` doesn't compile inside `batchGetItem`, whose items are raw: use `batchGet`, or, for
+gets across several tables, Low-Level `getItem`s and decode the raw `Item`s with `Table#decode` on the
+same `Table` value you use for `get`, which reuses the table's configured, cached codec. See
+[`ZIOBatchStreamingUtils.batchGetItems`](../examples.md) in the `examples` module for a worked Low-Level
 example: batching a stream of keys, running each batch with a retry policy, and turning
 `Incomplete`/`Failed` into log output rather than a fatal error.
-
-To type the raw `Item`s that come back from a `Batch.GetResult`, call `Table#decode` /
-`Table#encode` on the same `Table` value you use for High-Level `get`/`put`. That reuses the
-table's configured, cached codec, so the hand-rolled path stays consistent with the rest of
-your High-Level code instead of re-deriving a codec by hand.
 
 To write models in a batch, use the High-Level `put` / `deleteFrom` as the batch's items. Each write
 goes through the table's codec, so renamed fields and key attributes match what `get` reads - a
