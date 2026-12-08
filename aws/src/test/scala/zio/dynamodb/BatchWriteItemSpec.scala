@@ -122,16 +122,17 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
       def transactWriteItems(req: TransactWriteItemsRequest): DummyIO[TransactWriteItemsResponse] = DummyIO.succeed(???)
     }
 
-  // Unwraps the Batch.WriteResult.Complete/Incomplete response — these tests exercise
+  // Rebuilds a Response from a Complete/Incomplete Batch.WriteResult — these tests exercise
   // AwsInterpreter.runBatchWriteItem end-to-end (codec + response propagation), not the
   // batch unprocessed retry, so both outcomes carry a response we can inspect.
   private def evalBatch(resp: BatchWriteItemResponse): scala.util.Try[DynamoDBQuery.BatchWriteItem.Response] = {
     val interp = new DummyIOInterpreter(stubClient(resp))
     val query  = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))
     scala.util.Try(interp.run(query).unsafeRun()).map {
-      case Batch.WriteResult.Complete(response)   => response
-      case Batch.WriteResult.Incomplete(response) => response
-      case other                                  => throw new RuntimeException(s"expected a response, got $other")
+      case Batch.WriteResult(Batch.BatchOutcome.Complete)          => DynamoDBQuery.BatchWriteItem.Response(None)
+      case Batch.WriteResult(Batch.BatchOutcome.Incomplete(items)) => DynamoDBQuery.BatchWriteItem.Response(Some(items))
+      case other                                                   =>
+        throw new RuntimeException(s"expected a response, got $other")
     }
   }
 
@@ -199,7 +200,7 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
     }
   )
 
-  // Batch queries capture effect-level failures as a Batch.WriteResult.Failed value rather
+  // Batch queries capture effect-level failures as a Batch.BatchOutcome.Failed value rather
   // than raising a failed effect (see Batch — errors are an inherently partial, multi-item
   // outcome, unlike single-item CRUD ops). interp.run(batchQuery) itself never fails here;
   // only a fatal (non-NonFatal) error would propagate as a failed effect.
@@ -209,9 +210,9 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))
       val result = interp.run(query).unsafeRun()
-      assert(result)(
-        isSubtype[Batch.WriteResult.Failed](
-          hasField[Batch.WriteResult.Failed, Throwable]("cause", _.cause, equalTo(boom))
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Failed[_]](
+          hasField[Batch.BatchOutcome.Failed[_], Throwable]("cause", _.cause, equalTo(boom))
         )
       )
     },
@@ -220,8 +221,8 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))
       val result = interp.run(query).unsafeRun()
-      assert(result)(
-        isSubtype[Batch.WriteResult.Failed](hasField("cause", _.cause, isSubtype[java.io.IOException](anything)))
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Failed[_]](hasField("cause", _.cause, isSubtype[java.io.IOException](anything)))
       )
     },
     test("fatal error (OutOfMemoryError) propagates as a failed effect, not WriteResult.Failed") {

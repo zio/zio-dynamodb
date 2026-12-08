@@ -90,14 +90,8 @@ object Batch {
       case Lookup.Customer(id) => DynamoDBQuery.getItem(customerTable, PrimaryKey("id" -> id))
     }
 
-  // Items come back grouped by table name (`responses: Map[String, Chunk[Item]]`); a key with no
-  // matching item is simply absent.
+  // Items come back grouped by table name (`items: Map[String, Chunk[Item]]`), whatever the outcome; a key with no
+  // matching item is simply absent. `result.outcome` says whether any keys are left over.
   def ordersAndCustomers(result: DynamoDBBatch.GetResult): (Chunk[Item], Chunk[Item]) =
-    result match {
-      case DynamoDBBatch.GetResult.Complete(response)   =>
-        (response.responses.getOrElse(table, Chunk.empty), response.responses.getOrElse(customerTable, Chunk.empty))
-      case DynamoDBBatch.GetResult.Incomplete(response) => // what was read; response.unprocessedKeys holds the rest
-        (response.responses.getOrElse(table, Chunk.empty), response.responses.getOrElse(customerTable, Chunk.empty))
-      case DynamoDBBatch.GetResult.Failed(_, _, _)      => (Chunk.empty, Chunk.empty)
-    }
+    (result.items.getOrElse(table, Chunk.empty), result.items.getOrElse(customerTable, Chunk.empty))
 }

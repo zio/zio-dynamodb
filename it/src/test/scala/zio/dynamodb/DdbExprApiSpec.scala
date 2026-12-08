@@ -113,10 +113,10 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
                        )
             gone    <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "t1"))
           } yield assertTrue(
-            written.isInstanceOf[Batch.WriteResult.Complete],
+            written.outcome == Batch.BatchOutcome.Complete,
             t1.contains(Right(Task("t1", Priority.High))),
             t2.contains(Right(Task("t2", Priority.Low))),
-            deleted.isInstanceOf[Batch.WriteResult.Complete],
+            deleted.outcome == Batch.BatchOutcome.Complete,
             gone.isEmpty
           )
         }

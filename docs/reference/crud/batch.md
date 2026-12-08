@@ -82,44 +82,51 @@ keys/items. See [Retries](../retries.md).
 
 ## batchGetItem
 
-Running a `BatchGetItem` query produces a `Batch.GetResult`, not a plain `Chunk`/`List` of
-items — `Incomplete`/`Failed` are successful effect outcomes carrying AWS's partial-failure
-detail as data, not raised errors, so you pattern-match on it rather than parse an exception:
+Running a `BatchGetItem` query produces a `Batch.GetResult`: the items read, per table, plus a
+`BatchOutcome` saying how the batch ended. `Incomplete`/`Failed` are successful effect outcomes
+carrying AWS's partial-failure detail as data, not raised errors, so you match on the outcome
+rather than parse an exception:
 
 ```scala
-sealed trait GetResult
-object GetResult {
-  final case class Complete(response: BatchGetItem.Response) extends GetResult
-  final case class Incomplete(response: BatchGetItem.Response) extends GetResult
-  final case class Failed(cause: Throwable, unprocessedRetries: Int, effectRetries: Int) extends GetResult
+final case class GetResult(
+  items: Map[String, Chunk[Item]],                         // what was read, whatever the outcome
+  outcome: BatchOutcome[Map[String, BatchGetItem.TableGet]] // leftover keys, per table
+)
+
+sealed trait BatchOutcome[+Leftovers]
+object BatchOutcome {
+  case object Complete extends BatchOutcome[Nothing]
+  final case class Incomplete[+Leftovers](unprocessed: Leftovers) extends BatchOutcome[Leftovers]
+  final case class Failed[+Leftovers](cause: Throwable, outstanding: Leftovers, unprocessedRetries: Int, errorRetries: Int)
+      extends BatchOutcome[Leftovers]
 }
 ```
+
+`items` holds every item read, including those read before an `Incomplete` or `Failed` ending; a
+key with no item in the table has no entry.
 
 - **`Complete`** — every requested key was retrieved (or confirmed absent); nothing left over.
 - **`Incomplete`** — the retry policy ran out with keys still unprocessed. This is not a
   failure: every AWS call that did happen succeeded, DynamoDB simply kept returning leftovers
-  (throttling, internal capacity) faster than the policy retried. `response.unprocessedKeys`
-  tells you what's still outstanding.
+  (throttling, internal capacity) faster than the policy retried. `unprocessed` holds the keys
+  still to read, with each table's projection and consistency.
 - **`Failed`** — an effect-level failure (throttling exception, network error) survived every
-  effect-level retry. `unprocessedRetries`/`effectRetries` tell you how far the batch got before
-  giving up.
+  effect-level retry. `outstanding` holds the keys not yet read when it failed;
+  `unprocessedRetries` (resubmissions of leftovers) and `errorRetries` (retries after errors in the
+  submission that failed) tell you how far the batch got before giving up.
 
 ## batchWriteItem
 
-`batchWriteItem` mirrors `batchGetItem` exactly, with `Batch.WriteResult` in place of
-`Batch.GetResult`:
+`batchWriteItem` mirrors `batchGetItem`, with `Batch.WriteResult` in place of `Batch.GetResult`. A
+write returns nothing, so the result is only the outcome:
 
 ```scala
-sealed trait WriteResult
-object WriteResult {
-  final case class Complete(response: BatchWriteItem.Response) extends WriteResult
-  final case class Incomplete(response: BatchWriteItem.Response) extends WriteResult
-  final case class Failed(cause: Throwable, unprocessedRetries: Int, effectRetries: Int) extends WriteResult
-}
+final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[BatchWriteItem.Write]]])
 ```
 
-Same three cases, same meaning — `Incomplete` carries `response.unprocessedItems` (a table →
-pending-put/delete map) in place of `unprocessedKeys`.
+Same three outcomes, same meaning — the leftovers are a table → pending put/delete map. On `Failed`,
+`outstanding` writes are not confirmed rather than known to be unwritten: a request that timed out
+may still have been applied. Puts and deletes are idempotent, so sending them again is safe.
 
 ## Batch and the High-Level API
 

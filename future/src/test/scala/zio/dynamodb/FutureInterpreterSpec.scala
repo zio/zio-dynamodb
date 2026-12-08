@@ -573,14 +573,14 @@ object FutureInterpreterSpec extends ZIOSpecDefault {
     test("resubmits unprocessed keys by default") {
       val calls  = new java.util.concurrent.atomic.AtomicInteger(0)
       val result = await(FutureInterpreter.fromAsyncClient(unprocessedOnceClient(calls)).run(batchGetA))
-      assert(result)(isSubtype[Batch.GetResult.Complete](anything)) && assertTrue(calls.get == 2)
+      assertTrue(result.outcome == Batch.BatchOutcome.Complete) && assertTrue(calls.get == 2)
     },
     test("defaultBatchUnprocessedRetryPolicy = None returns Incomplete") {
       val calls  = new java.util.concurrent.atomic.AtomicInteger(0)
       val interp =
         FutureInterpreter.fromAsyncClient(unprocessedOnceClient(calls), defaultBatchUnprocessedRetryPolicy = None)
       val result = await(interp.run(batchGetA))
-      assert(result)(isSubtype[Batch.GetResult.Incomplete](anything)) && assertTrue(calls.get == 1)
+      assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything)) && assertTrue(calls.get == 1)
     }
   )
 }

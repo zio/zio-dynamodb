@@ -39,10 +39,10 @@ object RetryPolicyDefaults extends ZIOAppDefault {
       DynamoDBQuery.GetItem("orders", PrimaryKey("orderId" -> id))
     )
 
-  def logBatchResult(label: String)(result: Batch.GetResult): Task[Unit] = result match {
-    case Batch.GetResult.Complete(_)         => ZIO.logInfo(s"$label: batch completed")
-    case Batch.GetResult.Incomplete(_)       => ZIO.logWarning(s"$label: unprocessed keys left as-is")
-    case Batch.GetResult.Failed(cause, _, _) => ZIO.logError(s"$label: batch failed: $cause")
+  def logBatchResult(label: String)(result: Batch.GetResult): Task[Unit] = result.outcome match {
+    case Batch.BatchOutcome.Complete               => ZIO.logInfo(s"$label: batch completed")
+    case Batch.BatchOutcome.Incomplete(_)          => ZIO.logWarning(s"$label: unprocessed keys left as-is")
+    case Batch.BatchOutcome.Failed(cause, _, _, _) => ZIO.logError(s"$label: batch failed: $cause")
   }
 
   def run: Task[Unit] =

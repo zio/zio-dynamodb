@@ -234,8 +234,10 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         .batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)))
         .capacity(total)
         .withRetryPolicy(RetryPolicy.NoRetry)
-      assert(DummyIOInterpreter.run(write).unsafeRun())(isSubtype[Batch.WriteResult.Complete](anything)) &&
-      assert(DummyIOInterpreter.run(get).unsafeRun())(isSubtype[Batch.GetResult.Complete](anything))
+      assertTrue(
+        DummyIOInterpreter.run(write).unsafeRun().outcome == Batch.BatchOutcome.Complete,
+        DummyIOInterpreter.run(get).unsafeRun().outcome == Batch.BatchOutcome.Complete
+      )
     },
     test("sortOrder reaches both legs of a zipPar") {
       val zipped = DynamoDBQuery.Query(table1, 10).zipPar(DynamoDBQuery.Query(table2, 10)).sortOrder(ascending = false)

@@ -808,10 +808,10 @@ object DynamoDBQuery {
     /*
      for each added GetItem, check it's key exists in the response and create a corresponding Optional Item value
      */
-    def toGetItemResponses(response: BatchGetItem.Response): Chunk[Option[Item]] = {
+    def toGetItemResponses(items: ScalaMap[String, Chunk[Item]]): Chunk[Option[Item]] = {
       val chunk: Chunk[Option[Item]] = orderedGetItems.foldLeft[Chunk[Option[Item]]](Chunk.empty) {
         case (chunk, getItem) =>
-          val responsesForTable: Chunk[Item] = response.responses.getOrElse(getItem.tableName, Chunk.empty[Item])
+          val responsesForTable: Chunk[Item] = items.getOrElse(getItem.tableName, Chunk.empty[Item])
           // What if the projection expression for responsesForTable doesn't include the primaryKey?
           // Shouldn't the responseForTable have only the requested item?
           val found: Option[Item]            = responsesForTable.find { item =>

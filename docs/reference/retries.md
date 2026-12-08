@@ -59,8 +59,8 @@ val oneCall =
 ```
 
 The result then carries what you need to retry yourself: `Incomplete` holds the unprocessed
-keys / items (`response.unprocessedKeys` / `response.unprocessedItems`) to build the next batch
-from, and `Failed` holds the `cause`. See [Batch Operations](crud/batch.md).
+keys / items (`unprocessed`) to build the next batch from, and `Failed` holds the `cause` and what
+was still `outstanding`. See [Batch Operations](crud/batch.md).
 
 ## Moving failed-request retry into zio-dynamodb
 
@@ -113,8 +113,10 @@ One `batchGetItem` / `batchWriteItem` call runs as follows:
    keys / items are resubmitted — back to step 1. Items fetched by earlier attempts are kept.
 4. The call ends with one of:
    - `Complete` — nothing left unprocessed; the resubmissions' quota cost is credited back.
-   - `Incomplete` — the response, including what is still unprocessed.
-   - `Failed(cause, unprocessedRetries, effectRetries)` — a request failed after all retries.
+   - `Incomplete(unprocessed)` — what is still unprocessed.
+   - `Failed(cause, outstanding, unprocessedRetries, errorRetries)` — a request failed after all retries.
+
+   Items read by any attempt are in the result's `items`, whichever way it ends.
 
 Non-fatal failures are returned as values, not raised; see [Batch Operations](crud/batch.md).
 

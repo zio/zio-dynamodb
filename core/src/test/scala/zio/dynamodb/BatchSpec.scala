@@ -30,11 +30,11 @@ object BatchSpec extends ZIOSpecDefault {
   def spec = suite("Batch")(
     test("BatchWriteItem with no items completes immediately") {
       val q = DynamoDBQuery.batchWriteItem(List.empty[Item])(i => DynamoDBQuery.putItem("t", i))
-      assert(DummyIOInterpreter.run(q).unsafeRun())(isSubtype[Batch.WriteResult.Complete](anything))
+      assertTrue(DummyIOInterpreter.run(q).unsafeRun().outcome == Batch.BatchOutcome.Complete)
     },
     test("BatchGetItem with no keys completes immediately") {
       val q = DynamoDBQuery.batchGetItem(List.empty[String])(id => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id)))
-      assert(DummyIOInterpreter.run(q).unsafeRun())(isSubtype[Batch.GetResult.Complete](anything))
+      assertTrue(DummyIOInterpreter.run(q).unsafeRun().outcome == Batch.BatchOutcome.Complete)
     }
   )
 }

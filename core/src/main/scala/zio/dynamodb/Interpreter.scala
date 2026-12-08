@@ -627,14 +627,19 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   ): F[Batch.GetResult] = {
     val meta = DynamoDBRetryMetadata.BatchGetItem(q.requestItems.keySet)
     flatMap(withOptionalRetryTracked(q.retryPolicy, onRetryFor(meta))(runBatchGetItem(q))) {
-      case Left((cause, effectRetries)) =>
-        pure(Batch.GetResult.Failed(cause, unprocessedRetries = attempt, effectRetries = effectRetries))
-      case Right(response)              =>
+      case Left((cause, errorRetries)) =>
+        pure(
+          Batch.GetResult(
+            accumulatedResponses,
+            Batch.BatchOutcome.Failed(cause, q.requestItems, unprocessedRetries = attempt, errorRetries = errorRetries)
+          )
+        )
+      case Right(response)             =>
         val merged = response.responses.foldLeft(accumulatedResponses) { case (acc, (tableName, items)) =>
           acc.updated(tableName, acc.getOrElse(tableName, Chunk.empty) ++ items)
         }
         if (response.unprocessedKeys.isEmpty)
-          creditUnprocessedRetries(attempt, Batch.GetResult.Complete(response.copy(responses = merged)))
+          creditUnprocessedRetries(attempt, Batch.GetResult(merged, Batch.BatchOutcome.Complete))
         else {
           // AWS's unprocessed keys are decoded as keys only; each table's projection and consistency
           // come from the request that was sent.
@@ -645,7 +650,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
             })
           }
           def incomplete      = pure[Batch.GetResult](
-            Batch.GetResult.Incomplete(response.copy(responses = merged, unprocessedKeys = unprocessedKeys))
+            Batch.GetResult(merged, Batch.BatchOutcome.Incomplete(unprocessedKeys))
           )
           flatMap(getDelay(attempt)) {
             case None    => incomplete
@@ -683,17 +688,21 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
   ): F[Batch.WriteResult] = {
     val meta = DynamoDBRetryMetadata.BatchWriteItem(q.requestItems.keySet)
     flatMap(withOptionalRetryTracked(q.retryPolicy, onRetryFor(meta))(runBatchWriteItem(q))) {
-      case Left((cause, effectRetries)) =>
-        pure(Batch.WriteResult.Failed(cause, unprocessedRetries = attempt, effectRetries = effectRetries))
-      case Right(response)              =>
+      case Left((cause, errorRetries)) =>
+        pure(
+          Batch.WriteResult(
+            Batch.BatchOutcome.Failed(cause, q.requestItems, unprocessedRetries = attempt, errorRetries = errorRetries)
+          )
+        )
+      case Right(response)             =>
         response.unprocessedItems match {
-          case None            => creditUnprocessedRetries(attempt, Batch.WriteResult.Complete(response))
+          case None            => creditUnprocessedRetries(attempt, Batch.CompleteWrite)
           case Some(remaining) =>
             flatMap(getDelay(attempt)) {
-              case None    => pure(Batch.WriteResult.Incomplete(response))
+              case None    => pure(Batch.WriteResult(Batch.BatchOutcome.Incomplete(remaining)))
               case Some(d) =>
                 flatMap(tryConsumeQuota(retryQuota, UnprocessedRetryCost)) { granted =>
-                  if (!granted) pure(Batch.WriteResult.Incomplete(response))
+                  if (!granted) pure(Batch.WriteResult(Batch.BatchOutcome.Incomplete(remaining)))
                   else {
                     // Splits each table's order-preserving Chunk[Write] into separate puts/deletes
                     // views for the interceptor — Chunk, not Set, to match onUnprocessedItemsRetry's
