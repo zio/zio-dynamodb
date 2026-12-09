@@ -120,6 +120,26 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             gone.isEmpty
           )
         }
+      },
+      test("batchGet reads and decodes several items in one call; a key with no item has none") {
+        withSingleIdKeyTable { (tableName, interpreter) =>
+          val table = DdbExprApi.Table[Task](tableName)
+          for {
+            _      <- interpreter.run(
+                        DynamoDBQuery.batchWriteItem(List(Task("t1", Priority.High), Task("t2", Priority.Low)))(t =>
+                          DdbExprApi.put(table, t)
+                        )
+                      )
+            result <-
+              interpreter.run(DdbExprApi.batchGet(table)(List("t1", "t2", "missing"))(Task.id.partitionKey === _))
+          } yield assertTrue(
+            result.outcome == Batch.BatchOutcome.Complete,
+            result.items.toSet == Set[Either[DynamoDBError.DecodingError, Task]](
+              Right(Task("t1", Priority.High)),
+              Right(Task("t2", Priority.Low))
+            )
+          )
+        }
       }
     )
 

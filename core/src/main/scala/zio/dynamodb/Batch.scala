@@ -82,12 +82,12 @@ object Batch {
 
   /**
    * A High-Level batch get on one table: each item decoded on its own, so one that doesn't decode is a `Left` rather
-   * than a failed batch, and leftovers are that table's keys. Items come back in no particular order; a key with no item
-   * in the table has none.
+   * than a failed batch. Leftovers are the caller's own values (`K`) whose keys weren't read, so they can be passed
+   * straight back to the same call. Items come back in no particular order; a key with no item in the table has none.
    */
-  final case class DecodedGetResult[+A](
+  final case class DecodedGetResult[+K, +A](
     items: Chunk[Either[DecodingError, A]],
-    outcome: BatchOutcome[Chunk[PrimaryKey]]
+    outcome: BatchOutcome[Chunk[K]]
   )
 
   private[dynamodb] val CompleteWrite: WriteResult = WriteResult(BatchOutcome.Complete)

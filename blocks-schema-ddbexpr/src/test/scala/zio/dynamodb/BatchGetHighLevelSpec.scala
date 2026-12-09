@@ -57,7 +57,7 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
     "customers" -> BatchGetItem.TableGet(keys.toSet, Set.empty)
   )
 
-  private def run[A](
+  private def runCanned[A](
     q: DynamoDBQuery[_, A],
     responses: Either[Throwable, BatchGetItem.Response]*
   ): (A, CannedItemInterpreter) = {
@@ -65,28 +65,31 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
     (interp.run(q.asInstanceOf[DynamoDBQuery[Any, A]]).unsafeRun(), interp)
   }
 
-  private def sentKeys(interp: CannedItemInterpreter): List[Set[zio.dynamodb.PrimaryKey]] =
-    interp.requests.collect { case b: BatchGetItem =>
-      b.requestItems.get("customers").fold(Set.empty[zio.dynamodb.PrimaryKey])(_.keysSet)
-    }
+  private implicit class SentKeys(interp: CannedItemInterpreter) {
+    // The customers keys of each batch get sent, in order.
+    def sentKeys: List[Set[zio.dynamodb.PrimaryKey]] =
+      interp.requests.collect { case b: BatchGetItem =>
+        b.requestItems.get("customers").fold(Set.empty[zio.dynamodb.PrimaryKey])(_.keysSet)
+      }
+  }
 
   def spec = suite("batch gets with the High-Level API")(
     test("a High-Level get doesn't compile in batchGetItem: the batch returns raw items, not decoded ones") {
       for {
-        inBatch <-
+        inBatch     <-
           typeCheck("DynamoDBQuery.batchGetItem(List(\"c1\"))(id => get(customers)(Customer.id.partitionKey === id))")
         // control: the get compiles on its own, so the callback type is what rejects it
-        alone   <- typeCheck("get(customers)(Customer.id.partitionKey === \"c1\")")
-      } yield assert(inBatch)(isLeft(containsString("GetItem"))) && assertTrue(alone.isRight)
+        getOnItsOwn <- typeCheck("get(customers)(Customer.id.partitionKey === \"c1\")")
+      } yield assert(inBatch)(isLeft(containsString("GetItem"))) && assertTrue(getOnItsOwn.isRight)
     },
     suite("batchGet")(
       test("keys resolve through the table's codec, including the renamed key; a duplicate key is read once") {
-        val (_, interp) = run(batchGet(customers)(List("c1", "c2", "c1").map(byId)), Right(BatchGetItem.Response()))
-        assertTrue(sentKeys(interp) == List(Set(c1, c2)))
+        val (_, interp) = runCanned(batchGet(customers)(List("c1", "c2", "c1"))(byId), Right(BatchGetItem.Response()))
+        assertTrue(interp.sentKeys == List(Set(c1, c2)))
       },
-      test("it asks for the same attributes as a High-Level get") {
-        val (_, batchInterp) = run(batchGet(customers)(List(byId("c1"))), Right(BatchGetItem.Response()))
-        val (_, getInterp)   = run(get(customers)(byId("c1")))
+      test("it asks for the same projection as a High-Level get") {
+        val (_, batchInterp) = runCanned(batchGet(customers)(List("c1"))(byId), Right(BatchGetItem.Response()))
+        val (_, getInterp)   = runCanned(get(customers)(byId("c1")))
         val batchProjections = batchInterp.requests.collect { case b: BatchGetItem =>
           b.requestItems.get("customers").map(_.projectionExpressionSet)
         }
@@ -94,42 +97,73 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
         assertTrue(batchProjections == getProjections, getProjections.flatten.flatten.nonEmpty)
       },
       test("each item decodes on its own: one that doesn't decode is a Left, the others still come back") {
-        val (result, _) = run(
-          batchGet(customers)(List("c1", "c2").map(byId)),
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId),
           Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem, Item("customer_id" -> "c2")))))
         )
         val (bad, good) = result.items.partitionMap(identity)
         assertTrue(good == Chunk(ada), bad.size == 1, result.outcome == Batch.BatchOutcome.Complete)
       },
       test("a key with no item has none, and the batch is still Complete") {
-        val (result, _) = run(
-          batchGet(customers)(List("c1", "c2").map(byId)),
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId),
           Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem))))
         )
         assertTrue(result.items == Chunk(Right(ada)), result.outcome == Batch.BatchOutcome.Complete)
       },
-      test("Incomplete hands back this table's leftover keys, with the items read") {
-        val (result, _) = run(
-          batchGet(customers)(List("c1", "c2").map(byId)).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+      test("Incomplete hands back the values whose keys are left over, with the items read") {
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
           Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(c2)))
         )
-        assertTrue(result.items == Chunk(Right(ada)), result.outcome == Batch.BatchOutcome.Incomplete(Chunk(c2)))
+        assertTrue(result.items == Chunk(Right(ada)), result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c2")))
       },
-      test("Failed keeps the items read before the failure and the keys still outstanding") {
+      test("leftover values go straight back into the same call") {
+        val unprocessedOnce = Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(c2)))
+        val (first, _)      =
+          runCanned(
+            batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+            unprocessedOnce
+          )
+        val idsLeft         = first.outcome match {
+          case Batch.BatchOutcome.Incomplete(values) => values
+          case _                                     => Chunk.empty[String]
+        }
+        val (_, interp)     = runCanned(batchGet(customers)(idsLeft)(byId), Right(BatchGetItem.Response()))
+        assertTrue(idsLeft == Chunk("c2"), interp.sentKeys == List(Set(c2)))
+      },
+      test("values sharing a key come back together when that key is left over") {
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+          Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(c2)))
+        )
+        assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c2", "c2")))
+      },
+      test("an unprocessed key that wasn't in the request is an invariant break: it throws, naming the key") {
+        val foreign = zio.dynamodb.PrimaryKey("customer_id" -> "c9")
+        val outcome = Try(
+          runCanned(
+            batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+            Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(foreign)))
+          )
+        ).toEither
+        assert(outcome)(isLeft(isSubtype[IllegalStateException](hasMessage(containsString("c9")))))
+      },
+      test("Failed keeps the items read before the failure and the values still outstanding") {
         val resubmitOnce     = RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = 1.millis, jitter = false)
-        val (result, interp) = run(
-          batchGet(customers)(List("c1", "c2").map(byId)).withBatchUnprocessedRetryPolicy(resubmitOnce),
+        val (result, interp) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(resubmitOnce),
           Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(c2))),
           Left(boom)
         )
         assertTrue(
-          sentKeys(interp) == List(Set(c1, c2), Set(c2)),
+          interp.sentKeys == List(Set(c1, c2), Set(c2)),
           result.items == Chunk(Right(ada)),
-          result.outcome == Batch.BatchOutcome.Failed(boom, Chunk(c2), 1, 0)
+          result.outcome == Batch.BatchOutcome.Failed(boom, Chunk("c2"), 1, 0)
         )
       },
-      test("keys that don't resolve fail the batch when it runs, every one reported") {
-        // A hand-written top-level codec can't be navigated, so no key path resolves against it.
+      test("a key the table's codec can't resolve is an InvalidPath; every such key is reported") {
+        // A hand-written top-level codec can't be navigated, so neither key's path resolves: two InvalidPath problems.
         val handWritten = DdbExprApi.Table(
           "customers",
           new DynamoDBCodec[Customer] {
@@ -137,7 +171,7 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
             def decoder: Decoder[Customer] = _ => Left(DynamoDBError.DecodingError("unused"))
           }
         )
-        val q           = batchGet(handWritten)(List("c1", "c2").map(byId))
+        val q           = batchGet(handWritten)(List("c1", "c2"))(byId)
         assert(Try(DummyIOInterpreter.run(q.asInstanceOf[DynamoDBQuery[Any, Any]]).unsafeRun()).toEither)(
           isLeft(hasProblemKinds(classOf[InvalidPath], classOf[InvalidPath]))
         )

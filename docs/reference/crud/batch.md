@@ -133,12 +133,13 @@ may still have been applied. Puts and deletes are idempotent, so sending them ag
 
 ## Batch and the High-Level API
 
-To read models from one table in a batch, use `batchGet(table)(keys)`. Keys are typed key expressions,
-resolved through the table's codec as with `get`, so renamed key attributes match; a key that doesn't
-resolve fails the batch when it runs, with every such key reported. It executes to a
-`Batch.DecodedGetResult[A]`: each item decoded on its own, as in a query's `Page`, so one that doesn't
-decode is a `Left` rather than a failed batch, plus the same `BatchOutcome`, whose leftovers are that
-table's keys. Items come back in no particular order, and a key with no item has none. The batch's
+To read models from one table in a batch, use `batchGet(table)(values)(value => key)`, the same shape as
+`batchGetItem`. Each value's key is a typed key expression, resolved through the table's codec as with
+`get`, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs, with
+every such key reported. It executes to a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
+in a query's `Page`, so one that doesn't decode is a `Left` rather than a failed batch, plus the same
+`BatchOutcome`, whose leftovers are your own values whose keys weren't read - pass them to the same call to
+resend them. Items come back in no particular order, and a key with no item has none. The batch's
 request parameters (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
 
 ```scala mdoc:compile-only
@@ -155,17 +156,19 @@ object Customer extends CompanionOptics[Customer] {
 val customers   = Table[Customer]("customers")
 val customerIds = List("c1", "c2", "c3")
 
-val readAll = batchGet(customers)(customerIds.map(id => Customer.id.partitionKey === id))
+def readAll(ids: List[String]) = batchGet(customers)(ids)(id => Customer.id.partitionKey === id)
 
-def describe(result: Batch.DecodedGetResult[Customer]): String = {
+def describe(result: Batch.DecodedGetResult[String, Customer]): String = {
   val (bad, good) = result.items.partitionMap(identity) // a Left is one item that didn't decode
   result.outcome match {
-    case Batch.BatchOutcome.Complete                   => s"${good.size} read, ${bad.size} didn't decode"
-    case Batch.BatchOutcome.Incomplete(keysLeft)       => s"${good.size} read, ${keysLeft.size} keys to resend"
-    case Batch.BatchOutcome.Failed(cause, keysLeft, _, _) =>
-      s"${good.size} read before failing ($cause); ${keysLeft.size} keys outstanding"
+    case Batch.BatchOutcome.Complete                     => s"${good.size} read, ${bad.size} didn't decode"
+    case Batch.BatchOutcome.Incomplete(idsLeft)          => s"${good.size} read; resend ${idsLeft.mkString(", ")}"
+    case Batch.BatchOutcome.Failed(cause, idsLeft, _, _) =>
+      s"${good.size} read before failing ($cause); ${idsLeft.mkString(", ")} outstanding"
   }
 }
+
+val first = readAll(customerIds)
 ```
 
 A High-Level `get` doesn't compile inside `batchGetItem`, whose items are raw: use `batchGet`, or, for
