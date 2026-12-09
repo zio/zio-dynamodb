@@ -18,13 +18,16 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, UnencodableValue }
 import zio.dynamodb.DynamoDBQuery.BatchWriteItem
+import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._
+import zio.test.Assertion._
 
 /**
  * High-Level `put` / `deleteFrom` as the items of a Low-Level `batchWriteItem`: each write goes
@@ -47,6 +50,16 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
       "customers",
       Customer.schema.deriving(DynamoDBCodecDeriver).modifier(Customer.id, Modifier.rename("customer_id")).derive
     )
+
+  // A hand-written top-level codec that doesn't produce a record: it can't be put as an item, and it can't be
+  // navigated, so no key path resolves against it.
+  private val notARecord = DdbExprApi.Table(
+    "customers",
+    new DynamoDBCodec[Customer] {
+      def encoder: Encoder[Customer] = c => AttributeValue.String(c.id)
+      def decoder: Decoder[Customer] = _ => Left(DynamoDBError.DecodingError("unused"))
+    }
+  )
 
   private val ada   = Customer("c1", "Ada")
   private val grace = Customer("c2", "Grace")
@@ -97,16 +110,32 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
       )
     },
     test("a value that doesn't encode becomes the batch's error rather than throwing") {
-      // A hand-written top-level codec that doesn't produce a record can't be put as an item.
-      val notARecord = DdbExprApi.Table(
-        "customers",
-        new DynamoDBCodec[Customer] {
-          def encoder: Encoder[Customer] = c => AttributeValue.String(c.id)
-          def decoder: Decoder[Customer] = _ => Left(DynamoDBError.DecodingError("unused"))
-        }
-      )
-      val q          = DynamoDBQuery.batchWriteItem(List(ada))(c => put(notARecord, c))
-      assertTrue(writes(q).isEmpty, itemError(q).isDefined)
+      val q = DynamoDBQuery.batchWriteItem(List(ada))(c => put(notARecord, c))
+      assert(itemError(q))(isSome(hasProblemKinds(classOf[UnencodableValue]))) && assertTrue(writes(q).isEmpty)
+    },
+    test("every failing write is reported: a put that doesn't encode and a delete whose key doesn't resolve") {
+      val q = DynamoDBQuery.batchWriteItem(List(1, 2)) {
+        case 1 => put(notARecord, ada)
+        case _ => deleteFrom(notARecord)(Customer.id.partitionKey === "c2")
+      }
+      assert(itemError(q))(isSome(hasProblemKinds(classOf[UnencodableValue], classOf[InvalidPath])))
+    },
+    test("every write the batch accepts compiles: High-Level put and deleteFrom, Low-Level putItem and deleteItem") {
+      for {
+        putOk        <- typeCheck("DynamoDBQuery.batchWriteItem(List(ada))(c => put(customers, c))")
+        deleteFromOk <-
+          typeCheck(
+            "DynamoDBQuery.batchWriteItem(List(\"c1\"))(id => deleteFrom(customers)(Customer.id.partitionKey === id))"
+          )
+        putItemOk    <-
+          typeCheck(
+            "DynamoDBQuery.batchWriteItem(List(Item(\"customer_id\" -> \"c1\")))(i => DynamoDBQuery.putItem(\"customers\", i))"
+          )
+        deleteItemOk <-
+          typeCheck(
+            "DynamoDBQuery.batchWriteItem(List(\"c1\"))(id => DynamoDBQuery.deleteItem(\"customers\", PrimaryKey(\"customer_id\" -> id)))"
+          )
+      } yield assertTrue(putOk.isRight, deleteFromOk.isRight, putItemOk.isRight, deleteItemOk.isRight)
     },
     test("only plain puts and deletes compile: no condition, ReturnValues or update") {
       for {
@@ -125,15 +154,12 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
         whereAlone     <- typeCheck("""put(customers, ada).where(Customer.name === "Ada")""")
         returningAlone <- typeCheck("put(customers, ada).returning(ReturnValues.AllOld)")
         updAlone       <- typeCheck("""update(customers)(Customer.id.partitionKey === "c1")(Customer.name.set("x"))""")
-      } yield assertTrue(
-        plain.isRight,
-        where.isLeft,
-        returning.isLeft,
-        upd.isLeft,
-        whereAlone.isRight,
-        returningAlone.isRight,
-        updAlone.isRight
-      )
+      } yield {
+        // The callback's type names the writes a batch takes (`WriteOp.Batchable`), so each rejection says why.
+        def namesBatchable(result: Either[String, Unit]) = assert(result)(isLeft(containsString("Batchable")))
+        namesBatchable(where) && namesBatchable(returning) && namesBatchable(upd) &&
+        assertTrue(plain.isRight, whereAlone.isRight, returningAlone.isRight, updAlone.isRight)
+      }
     }
   )
 }

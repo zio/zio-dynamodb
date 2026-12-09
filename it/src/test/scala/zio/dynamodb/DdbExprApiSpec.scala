@@ -140,6 +140,32 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             )
           )
         }
+      },
+      test("with a renamed key, batch puts and deletes match what get and batchGet read") {
+        // Article.articleId is stored as "id", the table's key: a hand-written PrimaryKey("articleId" -> ...)
+        // would miss it.
+        withSingleIdKeyTable { (tableName, interpreter) =>
+          val table    = configuredArticleTable(tableName)
+          val articles =
+            List(Article("a1", "First", ArticleStatus.Draft), Article("a2", "Second", ArticleStatus.Published))
+          for {
+            written <- interpreter.run(DynamoDBQuery.batchWriteItem(articles)(a => DdbExprApi.put(table, a)))
+            a1      <- interpreter.run(DdbExprApi.get(table)(Article.articleId.partitionKey === "a1"))
+            both    <- interpreter.run(DdbExprApi.batchGet(table)(List("a1", "a2"))(Article.articleId.partitionKey === _))
+            deleted <- interpreter.run(
+                         DynamoDBQuery.batchWriteItem(List("a1"))(id =>
+                           DdbExprApi.deleteFrom(table)(Article.articleId.partitionKey === id)
+                         )
+                       )
+            gone    <- interpreter.run(DdbExprApi.get(table)(Article.articleId.partitionKey === "a1"))
+          } yield assertTrue(
+            written.outcome == Batch.BatchOutcome.Complete,
+            a1.contains(Right(articles.head)),
+            both.items.toSet == articles.map(a => Right(a): Either[DynamoDBError.DecodingError, Article]).toSet,
+            deleted.outcome == Batch.BatchOutcome.Complete,
+            gone.isEmpty
+          )
+        }
       }
     )
 
