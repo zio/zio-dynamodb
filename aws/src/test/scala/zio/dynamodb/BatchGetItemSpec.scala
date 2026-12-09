@@ -302,24 +302,24 @@ object BatchGetItemSpec extends ZIOSpecDefault {
         DynamoDBQuery.batchGetItem(List("a", "b"))(strongGet).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
       val result      = new DummyIOInterpreter(client).run(query).unsafeRun()
       assert(result.outcome)(
-        isSubtype[Batch.BatchOutcome.Incomplete[Map[String, DynamoDBQuery.BatchGetItem.TableGet]]](
-          hasField[Batch.BatchOutcome.Incomplete[Map[String, DynamoDBQuery.BatchGetItem.TableGet]], Option[
-            DynamoDBQuery.BatchGetItem.TableGet
+        isSubtype[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]]](
+          hasField[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]], Option[
+            Batch.TableGet
           ]](
             "unprocessed t",
             _.unprocessed.get("t"),
             isSome(
-              hasField[DynamoDBQuery.BatchGetItem.TableGet, ConsistencyMode](
+              hasField[Batch.TableGet, ConsistencyMode](
                 "consistency",
                 _.consistency,
                 equalTo(ConsistencyMode.Strong: ConsistencyMode)
               ) &&
-                hasField[DynamoDBQuery.BatchGetItem.TableGet, Boolean](
+                hasField[Batch.TableGet, Boolean](
                   "projected",
                   _.projectionExpressionSet.nonEmpty,
                   equalTo(true)
                 ) &&
-                hasField[DynamoDBQuery.BatchGetItem.TableGet, Set[PrimaryKey]](
+                hasField[Batch.TableGet, Set[PrimaryKey]](
                   "keys",
                   _.keysSet,
                   equalTo(Set(PrimaryKey("id" -> "a")))

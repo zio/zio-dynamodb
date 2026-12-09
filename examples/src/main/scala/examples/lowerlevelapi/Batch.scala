@@ -94,4 +94,34 @@ object Batch {
   // matching item is simply absent. `result.outcome` says whether any keys are left over.
   def ordersAndCustomers(result: DynamoDBBatch.GetResult): (Chunk[Item], Chunk[Item]) =
     (result.items.getOrElse(table, Chunk.empty), result.items.getOrElse(customerTable, Chunk.empty))
+
+  // What a batch left over: unprocessed when its resubmissions ran out, or outstanding when a call failed. Outstanding
+  // writes aren't confirmed either way - a timed-out request may have been applied - but puts and deletes are safe to
+  // send again.
+  def leftoverGets(result: DynamoDBBatch.GetResult): Map[String, DynamoDBBatch.TableGet] =
+    result.outcome match {
+      case DynamoDBBatch.BatchOutcome.Complete                     => Map.empty
+      case DynamoDBBatch.BatchOutcome.Incomplete(unprocessed)      => unprocessed
+      case DynamoDBBatch.BatchOutcome.Failed(_, outstanding, _, _) => outstanding
+    }
+
+  def leftoverWrites(result: DynamoDBBatch.WriteResult): Map[String, Chunk[DynamoDBBatch.Write]] =
+    result.outcome match {
+      case DynamoDBBatch.BatchOutcome.Complete                     => Map.empty
+      case DynamoDBBatch.BatchOutcome.Incomplete(unprocessed)      => unprocessed
+      case DynamoDBBatch.BatchOutcome.Failed(_, outstanding, _, _) => outstanding
+    }
+
+  // The next batch, built from the leftovers: each table's keys with that table's own projection and consistency.
+  def resendGets(leftovers: Map[String, DynamoDBBatch.TableGet]): DynamoDBQuery[Any, DynamoDBBatch.GetResult] =
+    DynamoDBQuery.batchGetItem(leftovers.toList.flatMap { case (table, get) => get.keysSet.map((table, get, _)) }) {
+      case (table, get, key) =>
+        DynamoDBQuery.getItem(table, key, get.projectionExpressionSet.toSeq: _*).consistency(get.consistency)
+    }
+
+  def resendWrites(leftovers: Map[String, Chunk[DynamoDBBatch.Write]]): DynamoDBQuery[Any, DynamoDBBatch.WriteResult] =
+    DynamoDBQuery.batchWriteItem(leftovers.toList.flatMap { case (table, writes) => writes.map(table -> _) }) {
+      case (table, DynamoDBBatch.Put(item))   => DynamoDBQuery.putItem(table, item)
+      case (table, DynamoDBBatch.Delete(key)) => DynamoDBQuery.deleteItem(table, key)
+    }
 }

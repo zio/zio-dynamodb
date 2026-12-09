@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.dynamodb.DynamoDBError.QueryBuilderError
-import zio.dynamodb.DynamoDBQuery.BatchWriteItem.{ Delete, Put }
+import zio.dynamodb.Batch.{ Delete, Put, TableGet }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.Utils.ListUtils
@@ -747,7 +747,7 @@ object DynamoDBQuery {
   }
 
   private[dynamodb] final case class BatchGetItem(
-    requestItems: ScalaMap[String, BatchGetItem.TableGet] = ScalaMap.empty,
+    requestItems: ScalaMap[String, Batch.TableGet] = ScalaMap.empty,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     private[dynamodb] val orderedGetItems: Chunk[GetItem] =
       Chunk.empty, // track order of added GetItems for later unpacking
@@ -770,7 +770,7 @@ object DynamoDBQuery {
       val projectionExpressionSet: ScalaSet[ProjectionExpression[_, _]] = getItem.projections.toSet
       val existing                                                      = self.requestItems.get(tableName)
       val tableGet                                                      = existing match {
-        case None    => BatchGetItem.TableGet(ScalaSet(getItem.key), projectionExpressionSet, getItem.consistency)
+        case None    => Batch.TableGet(ScalaSet(getItem.key), projectionExpressionSet, getItem.consistency)
         case Some(t) =>
           t.copy(
             keysSet = t.keysSet + getItem.key,
@@ -844,11 +844,6 @@ object DynamoDBQuery {
         case _                                         => None
       }
 
-    final case class TableGet(
-      keysSet: ScalaSet[PrimaryKey],
-      projectionExpressionSet: ScalaSet[ProjectionExpression[_, _]],
-      consistency: ConsistencyMode = ConsistencyMode.Weak
-    )
     final case class Response(
       // Note - if a requested item does not exist, it is not returned in the result
       responses: ScalaMap[String, Chunk[Item]] = ScalaMap.empty,
@@ -857,10 +852,10 @@ object DynamoDBQuery {
   }
 
   private[dynamodb] final case class BatchWriteItem(
-    requestItems: ScalaMap[String, Chunk[BatchWriteItem.Write]] = ScalaMap.empty,
+    requestItems: ScalaMap[String, Chunk[Batch.Write]] = ScalaMap.empty,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     itemMetrics: ReturnItemCollectionMetrics = ReturnItemCollectionMetrics.None,
-    addList: Chunk[BatchWriteItem.Write] = Chunk.empty,
+    addList: Chunk[Batch.Write] = Chunk.empty,
     retryPolicy: Option[RetryPolicy] = None,
     // Governs only the batch unprocessed retry — independent of
     // `retryPolicy`, which governs the effect-level loop. See `.withBatchUnprocessedRetryPolicy`.
@@ -946,12 +941,9 @@ object DynamoDBQuery {
           )
         )
       )
-    sealed trait Write
-    final case class Delete(key: PrimaryKey) extends Write
-    final case class Put(item: Item)         extends Write
 
     final case class Response(
-      unprocessedItems: Option[ScalaMap[String, Chunk[BatchWriteItem.Write]]]
+      unprocessedItems: Option[ScalaMap[String, Chunk[Batch.Write]]]
     )
 
   }

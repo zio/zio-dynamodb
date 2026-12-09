@@ -42,9 +42,9 @@ private[ddbexpr] object BuilderSupport {
     values: Iterable[K],
     gets: Chunk[DynamoDBQuery.GetItem]
   ): Batch.GetResult => Batch.DecodedGetResult[K, From] = { result =>
-    def valuesOf(leftovers: Option[DynamoDBQuery.BatchGetItem.TableGet]): Chunk[K] =
+    def valuesOf(leftovers: Option[Batch.TableGet]): Chunk[K] =
       leftovers.fold(Chunk.empty[K])(tableGet => valuesFor(table.name, tableGet.keysSet, values, gets))
-    val outcome                                                                    = result.outcome match {
+    val outcome                                               = result.outcome match {
       case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
       case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
         Batch.BatchOutcome.Incomplete(valuesOf(unprocessed.get(table.name)))

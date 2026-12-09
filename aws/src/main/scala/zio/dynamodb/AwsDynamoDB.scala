@@ -591,12 +591,12 @@ private[dynamodb] object AwsCodecs {
   def toBatchWriteItemRequest(q: DynamoDBQuery.BatchWriteItem): BatchWriteItemRequest = {
     val requestItems = q.requestItems.iterator.map { case (tableName, writes) =>
       tableName -> writes.toList.map {
-        case DynamoDBQuery.BatchWriteItem.Put(item)   =>
+        case Batch.Put(item)   =>
           WriteRequest
             .builder()
             .putRequest(PutRequest.builder().item(toAwsItem(item)).build())
             .build()
-        case DynamoDBQuery.BatchWriteItem.Delete(key) =>
+        case Batch.Delete(key) =>
           WriteRequest
             .builder()
             .deleteRequest(DeleteRequest.builder().key(toAwsItem(key)).build())
@@ -620,9 +620,9 @@ private[dynamodb] object AwsCodecs {
           r.unprocessedItems.asScala.map { case (tableName, writeRequests) =>
             tableName -> Chunk.fromIterable(writeRequests.asScala.flatMap { wr =>
               if (wr.putRequest != null)
-                Some(DynamoDBQuery.BatchWriteItem.Put(fromAwsItem(wr.putRequest.item)))
+                Some(Batch.Put(fromAwsItem(wr.putRequest.item)))
               else if (wr.deleteRequest != null)
-                Some(DynamoDBQuery.BatchWriteItem.Delete(fromAwsItem(wr.deleteRequest.key)))
+                Some(Batch.Delete(fromAwsItem(wr.deleteRequest.key)))
               else None
             })
           }.toMap
@@ -654,20 +654,20 @@ private[dynamodb] object AwsCodecs {
 
   def fromBatchGetItemResponse(r: BatchGetItemResponse): DynamoDBQuery.BatchGetItem.Response = {
     import scala.collection.immutable.{ Map => ScalaMap }
-    val responses: ScalaMap[String, Chunk[Item]]                               =
+    val responses: ScalaMap[String, Chunk[Item]]          =
       if (!r.hasResponses || r.responses.isEmpty)
         ScalaMap.empty
       else
         r.responses.asScala.map { case (tableName, items) =>
           tableName -> Chunk.fromIterable(items.asScala.map(fromAwsItem))
         }.toMap
-    val unprocessedKeys: ScalaMap[String, DynamoDBQuery.BatchGetItem.TableGet] =
+    val unprocessedKeys: ScalaMap[String, Batch.TableGet] =
       if (!r.hasUnprocessedKeys || r.unprocessedKeys.isEmpty)
         ScalaMap.empty
       else
         r.unprocessedKeys.asScala.map { case (tableName, keysAndAttrs) =>
           val keys = keysAndAttrs.keys.asScala.map(fromAwsItem).toSet
-          tableName -> DynamoDBQuery.BatchGetItem.TableGet(keys, Set.empty)
+          tableName -> Batch.TableGet(keys, Set.empty)
         }.toMap
     DynamoDBQuery.BatchGetItem.Response(responses, unprocessedKeys)
   }

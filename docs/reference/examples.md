@@ -62,6 +62,16 @@ no policy of its own. The batch's unprocessed keys are governed separately, by
 `defaultBatchUnprocessedRetryPolicy` (on by default; the no-retry interpreter sets it to `None`).
 See [Retries](retries.md#attachment-points).
 
+## Batches: `lowerlevelapi.Batch`, `highlevelapi.BatchWrites`, `highlevelapi.BatchGets`
+
+[Batch Operations](crud/batch.md) end to end. `lowerlevelapi.Batch` builds batch gets and writes
+(per-table consistency, mixed puts and deletes, gets across tables), reads the leftovers of an
+`Incomplete` or `Failed` batch (`leftoverGets` / `leftoverWrites`) and builds the next batch from
+them (`resendGets` / `resendWrites`). `BatchWrites` puts and deletes models through a table with a
+renamed key; `BatchGets` reads them back with `batchGet`, splitting the items that decode from those
+that don't and sending the leftover ids through the same call again. Their specs run them against a
+stub interpreter with canned batch responses.
+
 ## `ZIOBatchStreamingUtils`
 
 `batchGetItems` — grouping a `ZStream` of primary keys into `BatchGetItem` batches of up to

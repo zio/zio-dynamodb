@@ -153,8 +153,8 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
       val writes = result.unprocessedItems.flatMap(_.get("t"))
       assertTrue(
         writes.contains(
-          Chunk[DynamoDBQuery.BatchWriteItem.Write](
-            DynamoDBQuery.BatchWriteItem.Put(Item("id" -> "a", "v" -> "1"))
+          Chunk[Batch.Write](
+            Batch.Put(Item("id" -> "a", "v" -> "1"))
           )
         )
       )
@@ -164,8 +164,8 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
       val writes = result.unprocessedItems.flatMap(_.get("t"))
       assertTrue(
         writes.contains(
-          Chunk[DynamoDBQuery.BatchWriteItem.Write](
-            DynamoDBQuery.BatchWriteItem.Delete(PrimaryKey("id" -> "a"))
+          Chunk[Batch.Write](
+            Batch.Delete(PrimaryKey("id" -> "a"))
           )
         )
       )

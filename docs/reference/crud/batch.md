@@ -93,7 +93,7 @@ rather than parse an exception:
 ```scala
 final case class GetResult(
   items: Map[String, Chunk[Item]],                         // what was read, whatever the outcome
-  outcome: BatchOutcome[Map[String, BatchGetItem.TableGet]] // leftover keys, per table
+  outcome: BatchOutcome[Map[String, Batch.TableGet]] // leftover keys, per table
 )
 
 sealed trait BatchOutcome[+Leftovers]
@@ -124,12 +124,19 @@ key with no item in the table has no entry.
 write returns nothing, so the result is only the outcome:
 
 ```scala
-final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[BatchWriteItem.Write]]])
+final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[Batch.Write]]])
 ```
 
 Same three outcomes, same meaning — the leftovers are a table → pending put/delete map. On `Failed`,
 `outstanding` writes are not confirmed rather than known to be unwritten: a request that timed out
 may still have been applied. Puts and deletes are idempotent, so sending them again is safe.
+
+## Sending leftovers again
+
+The leftovers are `Batch.TableGet` (a table's keys, projection and consistency) and `Batch.Put` /
+`Batch.Delete`, so a new batch can be built from them: `resendGets` / `resendWrites` in the `examples`
+module's `lowerlevelapi.Batch` do exactly that (see [Examples](../examples.md)). For a High-Level
+`batchGet`, the leftovers are your own values: pass them to the same call.
 
 ## Batch and the High-Level API
 

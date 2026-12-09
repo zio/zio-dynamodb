@@ -18,7 +18,6 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.dynamodb.DynamoDBError.DecodingError
-import zio.dynamodb.DynamoDBQuery.{ BatchGetItem, BatchWriteItem }
 
 /**
  * Result types for batch execution with built-in retry.
@@ -44,6 +43,18 @@ import zio.dynamodb.DynamoDBQuery.{ BatchGetItem, BatchWriteItem }
  * to recover from them as ordinary batch failures.
  */
 object Batch {
+
+  /** The keys still to read from one table in a batch get, with that table's projection and consistency. */
+  final case class TableGet(
+    keysSet: Set[PrimaryKey],
+    projectionExpressionSet: Set[ProjectionExpression[_, _]],
+    consistency: ConsistencyMode = ConsistencyMode.Weak
+  )
+
+  /** One write still to apply in a batch write: `putItem(table, item)` or `deleteItem(table, key)` sends it again. */
+  sealed trait Write
+  final case class Put(item: Item)         extends Write
+  final case class Delete(key: PrimaryKey) extends Write
 
   sealed trait BatchOutcome[+Leftovers]
   object BatchOutcome {
@@ -74,11 +85,11 @@ object Batch {
    */
   final case class GetResult(
     items: Map[String, Chunk[Item]],
-    outcome: BatchOutcome[Map[String, BatchGetItem.TableGet]]
+    outcome: BatchOutcome[Map[String, TableGet]]
   )
 
   /** Any batch write, of Low-Level or High-Level items: a write returns nothing, so the result is only how it ended. */
-  final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[BatchWriteItem.Write]]])
+  final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[Write]]])
 
   /**
    * A High-Level batch get on one table: each item decoded on its own, so one that doesn't decode is a `Left` rather

@@ -51,7 +51,7 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
   private val ada   = Customer("c1", "Ada")
   private val grace = Customer("c2", "Grace")
 
-  private def writes(q: DynamoDBQuery[Any, Batch.WriteResult]): Chunk[BatchWriteItem.Write] =
+  private def writes(q: DynamoDBQuery[Any, Batch.WriteResult]): Chunk[Batch.Write] =
     q.asInstanceOf[BatchWriteItem].addList
 
   private def itemError(q: DynamoDBQuery[Any, Batch.WriteResult]): Option[DynamoDBError] =
@@ -62,8 +62,8 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
       val q = DynamoDBQuery.batchWriteItem(List(ada, grace))(c => put(customers, c))
       assertTrue(
         writes(q) == Chunk(
-          BatchWriteItem.Put(Item("customer_id" -> "c1", "name" -> "Ada")),
-          BatchWriteItem.Put(Item("customer_id" -> "c2", "name" -> "Grace"))
+          Batch.Put(Item("customer_id" -> "c1", "name" -> "Ada")),
+          Batch.Put(Item("customer_id" -> "c2", "name" -> "Grace"))
         ),
         itemError(q).isEmpty
       )
@@ -73,8 +73,8 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
         DynamoDBQuery.batchWriteItem(List("c1", "c2"))(id => deleteFrom(customers)(Customer.id.partitionKey === id))
       assertTrue(
         writes(q) == Chunk(
-          BatchWriteItem.Delete(PrimaryKey("customer_id" -> "c1")),
-          BatchWriteItem.Delete(PrimaryKey("customer_id" -> "c2"))
+          Batch.Delete(PrimaryKey("customer_id" -> "c1")),
+          Batch.Delete(PrimaryKey("customer_id" -> "c2"))
         ),
         itemError(q).isEmpty
       )
@@ -88,10 +88,10 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
       }
       assertTrue(
         writes(q) == Chunk(
-          BatchWriteItem.Put(Item("customer_id" -> "c1", "name" -> "Ada")),
-          BatchWriteItem.Delete(PrimaryKey("customer_id" -> "c2")),
-          BatchWriteItem.Put(Item("customer_id" -> "c3", "name" -> "Hopper")),
-          BatchWriteItem.Delete(PrimaryKey("customer_id" -> "c4"))
+          Batch.Put(Item("customer_id" -> "c1", "name" -> "Ada")),
+          Batch.Delete(PrimaryKey("customer_id" -> "c2")),
+          Batch.Put(Item("customer_id" -> "c3", "name" -> "Hopper")),
+          Batch.Delete(PrimaryKey("customer_id" -> "c4"))
         ),
         itemError(q).isEmpty
       )

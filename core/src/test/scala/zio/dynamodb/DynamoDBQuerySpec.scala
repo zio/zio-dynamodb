@@ -322,15 +322,15 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("single PutItem is added to requestItems and addList") {
       val batch = batchWriteNode(List(item1))(item => DynamoDBQuery.putItem(table1, item))
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.addList == Chunk(BatchWriteItem.Put(item1))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.addList == Chunk(Batch.Put(item1))
       )
     },
     test("single DeleteItem is added to requestItems and addList") {
       val batch = batchWriteNode(List(key1))(key => DynamoDBQuery.deleteItem(table1, key))
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Delete(key1))) &&
-          batch.addList == Chunk(BatchWriteItem.Delete(key1))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Delete(key1))) &&
+          batch.addList == Chunk(Batch.Delete(key1))
       )
     },
     test("multiple PutItems same table — all grouped under one key") {
@@ -339,10 +339,10 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Put(item1),
-              BatchWriteItem.Put(item2),
-              BatchWriteItem.Put(item3)
+            Chunk[Batch.Write](
+              Batch.Put(item1),
+              Batch.Put(item2),
+              Batch.Put(item3)
             )
           ) &&
           batch.addList.length == 3
@@ -354,9 +354,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Delete(key1),
-              BatchWriteItem.Delete(key2)
+            Chunk[Batch.Write](
+              Batch.Delete(key1),
+              Batch.Delete(key2)
             )
           ) &&
           batch.addList.length == 2
@@ -372,9 +372,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Put(item1),
-              BatchWriteItem.Delete(key2)
+            Chunk[Batch.Write](
+              Batch.Put(item1),
+              Batch.Delete(key2)
             )
           ) &&
           batch.addList.length == 2
@@ -384,8 +384,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       val entries = List(table1 -> item1, table2 -> item2)
       val batch   = batchWriteNode(entries) { case (tbl, item) => DynamoDBQuery.putItem(tbl, item) }
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.requestItems.get(table2).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item2)))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.requestItems.get(table2).contains(Chunk[Batch.Write](Batch.Put(item2)))
       )
     },
     test("mix of PutItem and DeleteItem different tables — bucketed separately") {
@@ -395,8 +395,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         case Right(key) => DynamoDBQuery.deleteItem(table2, key)
       }
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.requestItems.get(table2).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Delete(key2)))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.requestItems.get(table2).contains(Chunk[Batch.Write](Batch.Delete(key2)))
       )
     },
     test("addList preserves insertion order across mixed types") {
@@ -407,9 +407,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       }
       assertTrue(
         batch.addList == Chunk(
-          BatchWriteItem.Put(item1),
-          BatchWriteItem.Delete(key1),
-          BatchWriteItem.Put(item2)
+          Batch.Put(item1),
+          Batch.Delete(key1),
+          Batch.Put(item2)
         )
       )
     }

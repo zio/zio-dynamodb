@@ -54,7 +54,7 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
   private val boom                                     = new RuntimeException("boom")
   private val byId                                     = (id: String) => Customer.id.partitionKey === id
   private def leftover(keys: zio.dynamodb.PrimaryKey*) = Map(
-    "customers" -> BatchGetItem.TableGet(keys.toSet, Set.empty)
+    "customers" -> Batch.TableGet(keys.toSet, Set.empty)
   )
 
   private def runCanned[A](

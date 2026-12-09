@@ -338,7 +338,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("returns Complete after retrying unprocessed items — TestClock controls time") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -368,7 +368,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("returns Incomplete when batch unprocessed retry policy exhausted") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -496,7 +496,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("withBatchUnprocessedRetryPolicy alone drives batch unprocessed retry even without a retryPolicy") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -526,7 +526,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("withBatchUnprocessedRetryPolicy takes precedence over withRetryPolicy for the batch unprocessed retry") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -829,7 +829,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("defaultRetryPolicy no longer resubmits a batch's unprocessed keys") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -932,7 +932,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("onUnprocessedKeysRetry fires with unprocessed keys reshaped to Map[String, Set[PrimaryKey]]") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -976,9 +976,9 @@ object RetrySpec extends ZIOSpecDefault {
         val putItem          = Item("id" -> "a", "name" -> "alice")
         val deleteKey        = PrimaryKey("id" -> "b")
         val unprocessedItems = ScalaMap(
-          "t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](
-            DynamoDBQuery.BatchWriteItem.Put(putItem),
-            DynamoDBQuery.BatchWriteItem.Delete(deleteKey)
+          "t" -> Chunk[Batch.Write](
+            Batch.Put(putItem),
+            Batch.Delete(deleteKey)
           )
         )
         for {
@@ -1166,7 +1166,7 @@ object RetrySpec extends ZIOSpecDefault {
                         DynamoDBQuery.BatchWriteItem.Response(
                           Some(
                             Map(
-                              "t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item))
+                              "t" -> Chunk[Batch.Write](Batch.Put(item))
                             )
                           )
                         ),
@@ -1200,7 +1200,7 @@ object RetrySpec extends ZIOSpecDefault {
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
         } yield assert(result.outcome)(
-          isSubtype[Batch.BatchOutcome.Incomplete[Map[String, DynamoDBQuery.BatchGetItem.TableGet]]](
+          isSubtype[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]]](
             hasField("unprocessed keys", _.unprocessed.nonEmpty, equalTo(true))
           )
         )
@@ -1351,7 +1351,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("returns Complete after retrying unprocessed keys — TestClock controls time") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1386,7 +1386,7 @@ object RetrySpec extends ZIOSpecDefault {
         val itemA           = Item("id" -> "a")
         val itemB           = Item("id" -> "b")
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "b")),
             projectionExpressionSet = Set.empty
           )
@@ -1427,7 +1427,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("withBatchUnprocessedRetryPolicy alone drives batch unprocessed retry even without a retryPolicy") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1460,7 +1460,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("withBatchUnprocessedRetryPolicy takes precedence over withRetryPolicy for the batch unprocessed retry") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1595,11 +1595,11 @@ object RetrySpec extends ZIOSpecDefault {
   private val itemA = Item("id" -> "a")
   private val itemB = Item("id" -> "b")
 
-  private def tableGet(ids: String*): DynamoDBQuery.BatchGetItem.TableGet =
-    DynamoDBQuery.BatchGetItem.TableGet(ids.map(id => PrimaryKey("id" -> id)).toSet, Set.empty)
+  private def tableGet(ids: String*): Batch.TableGet =
+    Batch.TableGet(ids.map(id => PrimaryKey("id" -> id)).toSet, Set.empty)
 
-  private def putsOf(items: Item*): Chunk[DynamoDBQuery.BatchWriteItem.Write] =
-    Chunk.fromIterable(items.map(DynamoDBQuery.BatchWriteItem.Put(_)))
+  private def putsOf(items: Item*): Chunk[Batch.Write] =
+    Chunk.fromIterable(items.map(Batch.Put(_)))
 
   private val batchGetAB =
     DynamoDBQuery.batchGetItem(List("a", "b"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
@@ -1626,7 +1626,7 @@ object RetrySpec extends ZIOSpecDefault {
   private val unprocessedKeyA: DynamoDBQuery.BatchGetItem.Response =
     DynamoDBQuery.BatchGetItem.Response(unprocessedKeys =
       scala.collection.immutable.Map(
-        "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+        "t" -> Batch.TableGet(
           keysSet = Set(PrimaryKey("id" -> "a")),
           projectionExpressionSet = Set.empty
         )

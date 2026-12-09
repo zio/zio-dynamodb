@@ -710,8 +710,8 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
                     val (puts, deletes) = remaining.foldLeft(
                       (Map.empty[String, Chunk[Item]], Map.empty[String, Chunk[PrimaryKey]])
                     ) { case ((putsAcc, deletesAcc), (tableName, writes)) =>
-                      val tablePuts    = writes.collect { case DynamoDBQuery.BatchWriteItem.Put(item) => item }
-                      val tableDeletes = writes.collect { case DynamoDBQuery.BatchWriteItem.Delete(key) => key }
+                      val tablePuts    = writes.collect { case Batch.Put(item) => item }
+                      val tableDeletes = writes.collect { case Batch.Delete(key) => key }
                       (
                         if (tablePuts.isEmpty) putsAcc else putsAcc.updated(tableName, tablePuts),
                         if (tableDeletes.isEmpty) deletesAcc else deletesAcc.updated(tableName, tableDeletes)
