@@ -121,6 +121,23 @@ object RetrySpec extends ZIOSpecDefault {
     }
 
   def spec = suite("RetrySpec")(
+    suite("an empty batch")(
+      test("an empty batch get is Complete, with no call to DynamoDB (which rejects an empty batch)") {
+        for {
+          interp <- makeInterp(batchGetItemEffect = Some(ZIO.fail(boom)))
+          result <-
+            interp.run(
+              DynamoDBQuery.batchGetItem(List.empty[String])(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
+            )
+        } yield assertTrue(result.items.isEmpty, result.outcome == Batch.BatchOutcome.Complete)
+      },
+      test("an empty batch write is Complete, with no call to DynamoDB") {
+        for {
+          interp <- makeInterp(batchWriteItemEffect = Some(ZIO.fail(boom)))
+          result <- interp.run(DynamoDBQuery.batchWriteItem(List.empty[Item])(DynamoDBQuery.putItem("t", _)))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
+      }
+    ),
     suite("Failed keeps what was read and what is outstanding")(
       test("a get failing on the first submission: no items, every key outstanding") {
         for {

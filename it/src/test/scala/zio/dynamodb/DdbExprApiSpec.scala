@@ -121,6 +121,14 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
           )
         }
       },
+      test("batchGet with no values is Complete, so empty leftovers can go back into the same call") {
+        withSingleIdKeyTable { (tableName, interpreter) =>
+          val table = DdbExprApi.Table[Task](tableName)
+          interpreter
+            .run(DdbExprApi.batchGet(table)(List.empty[String])(Task.id.partitionKey === _))
+            .map(result => assertTrue(result.items.isEmpty, result.outcome == Batch.BatchOutcome.Complete))
+        }
+      },
       test("batchGet reads and decodes several items in one call; a key with no item has none") {
         withSingleIdKeyTable { (tableName, interpreter) =>
           val table = DdbExprApi.Table[Task](tableName)

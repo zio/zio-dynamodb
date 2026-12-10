@@ -547,16 +547,20 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case q: DynamoDBQuery.DescribeTable      => runDescribeTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.BatchGetItem       =>
         withProblems(q.itemError, pathProblems) match {
-          case Some(err) => fail(err)
-          case None      =>
+          case Some(err)                      => fail(err)
+          // DynamoDB rejects a batch with no requests; with nothing to read, the batch is complete.
+          case None if q.requestItems.isEmpty => pure(Batch.CompleteEmptyGet)
+          case None                           =>
             flatMap(newUnprocessedDelayFn(q.unprocessedRetryPolicy))(getDelay =>
               runBatchGetItemRetrying(q, getDelay, attempt = 0)
             ).asInstanceOf[F[Any]]
         }
       case q: DynamoDBQuery.BatchWriteItem     =>
         withProblems(q.itemError, pathProblems) match {
-          case Some(err) => fail(err)
-          case None      =>
+          case Some(err)                      => fail(err)
+          // As for gets: DynamoDB rejects an empty batch, and with nothing to write it's complete.
+          case None if q.requestItems.isEmpty => pure(Batch.CompleteWrite)
+          case None                           =>
             flatMap(newUnprocessedDelayFn(q.unprocessedRetryPolicy))(getDelay =>
               runBatchWriteItemRetrying(q, getDelay, attempt = 0)
             ).asInstanceOf[F[Any]]

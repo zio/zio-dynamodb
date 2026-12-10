@@ -101,5 +101,6 @@ object Batch {
     outcome: BatchOutcome[Chunk[K]]
   )
 
-  private[dynamodb] val CompleteWrite: WriteResult = WriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteWrite: WriteResult  = WriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteEmptyGet: GetResult = GetResult(Map.empty, BatchOutcome.Complete)
 }

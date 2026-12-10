@@ -107,7 +107,8 @@ object BatchOutcome {
 ```
 
 `items` holds every item read, including those read before an `Incomplete` or `Failed` ending; a
-key with no item in the table has no entry.
+key with no item in the table has no entry. A batch with nothing in it (no keys, or no writes) is `Complete` without
+a call to DynamoDB, which rejects an empty batch - so leftovers can be passed back until there are none.
 
 - **`Complete`** — every requested key was retrieved (or confirmed absent); nothing left over.
 - **`Incomplete`** — the retry policy ran out with keys still unprocessed. This is not a

@@ -41,6 +41,30 @@ object BatchSpec extends DynamoDBLocalSpec {
     }
 
   def spec = suite("Batch IT")(
+    test("an empty batch get or write is Complete: DynamoDB rejects an empty batch, so none is sent") {
+      for {
+        client <- ZIO.service[DynamoDbAsyncClient]
+        interp = ZioInterpreter.fromAsyncClient(client)
+        result <- withTable(interp) { (table, interp) =>
+                    for {
+                      get   <- interp.run(
+                                 DynamoDBQuery.batchGetItem(List.empty[String])(id =>
+                                   DynamoDBQuery.getItem(table, PrimaryKey("id" -> id))
+                                 )
+                               )
+                      write <- interp.run(
+                                 DynamoDBQuery.batchWriteItem(List.empty[String])(id =>
+                                   DynamoDBQuery.deleteItem(table, PrimaryKey("id" -> id))
+                                 )
+                               )
+                    } yield assertTrue(
+                      get.items.isEmpty,
+                      get.outcome == Batch.BatchOutcome.Complete,
+                      write.outcome == Batch.BatchOutcome.Complete
+                    )
+                  }
+      } yield result
+    },
     suite("BatchWriteItem")(
       test("returns Complete when all items processed") {
         for {
