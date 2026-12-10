@@ -574,7 +574,8 @@ object DynamoDBQuery {
    * One `BatchGetItem` with a `getItem` per value. It executes to a [[Batch.GetResult]] -
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
-   * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile.
+   * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
+   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs.
    * The batch is sent as one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
    */
   def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] =

@@ -361,8 +361,8 @@ trait DdbExprApiSyntax {
     // Leftovers are matched back to the values by position when the result is decoded, so a collection that could change
     // after this call is copied.
     val stable: Iterable[K] = values match {
-      case immutable: scala.collection.immutable.Iterable[K @unchecked] => immutable
-      case other                                                        => Chunk.fromIterable(other)
+      case immutableValues: scala.collection.immutable.Iterable[K @unchecked] => immutableValues
+      case other                                                              => Chunk.fromIterable(other)
     }
     val projections         = table.entry.projections.toList
     val batch               = stable.foldLeft(DynamoDBQuery.BatchGetItem()) { (batch, value) =>
