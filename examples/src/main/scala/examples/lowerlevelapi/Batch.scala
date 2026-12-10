@@ -96,8 +96,8 @@ object Batch {
     (result.items.getOrElse(table, Chunk.empty), result.items.getOrElse(customerTable, Chunk.empty))
 
   // What a batch left over: unprocessed when its resubmissions ran out, or outstanding when a call failed. Outstanding
-  // writes aren't confirmed either way - a timed-out request may have been applied - but puts and deletes are safe to
-  // send again.
+  // writes aren't confirmed either way - a timed-out request may have been applied. Sending a put or delete again
+  // leaves the item as the batch meant to write it, unless something else has written that item since.
   def leftoverGets(result: DynamoDBBatch.GetResult): Map[String, DynamoDBBatch.TableGet] =
     result.outcome match {
       case DynamoDBBatch.BatchOutcome.Complete                     => Map.empty

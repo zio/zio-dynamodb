@@ -132,7 +132,9 @@ final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[Batch.Write
 
 Same three outcomes, same meaning — the leftovers are a table → pending put/delete map. On `Failed`,
 `outstanding` writes are not confirmed rather than known to be unwritten: a request that timed out
-may still have been applied. Puts and deletes are idempotent, so sending them again is safe.
+may still have been applied. Sending a put or delete again leaves the item as the batch meant to write it, which is
+what you want unless something else may have written that item since: then a resent put overwrites the newer write,
+and a resent delete removes an item that was written again.
 
 ## Sending leftovers again
 
