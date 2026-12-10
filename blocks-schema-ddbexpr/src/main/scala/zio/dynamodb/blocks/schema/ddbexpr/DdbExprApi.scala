@@ -42,36 +42,41 @@ private[ddbexpr] object BuilderSupport {
     values: Iterable[K],
     gets: Chunk[DynamoDBQuery.GetItem]
   ): Batch.GetResult => Batch.DecodedGetResult[K, From] = { result =>
-    def valuesOf(leftovers: Option[Batch.TableGet]): Chunk[K] =
-      leftovers.fold(Chunk.empty[K])(tableGet => valuesFor(table.name, tableGet.keysSet, values, gets))
-    val outcome                                               = result.outcome match {
+    def leftovers(tableGet: Option[Batch.TableGet]): (Chunk[K], Set[PrimaryKey]) =
+      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keysSet, values, gets))
+    val outcome                                                                  = result.outcome match {
       case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
       case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
-        Batch.BatchOutcome.Incomplete(valuesOf(unprocessed.get(table.name)))
+        val (left, unmatched) = leftovers(unprocessed.get(table.name))
+        // Every unprocessed key should be one this batch sent. One that isn't means the response can't be trusted, so
+        // the batch is Failed, with a cause naming the keys; there were no failed calls, so no retries to count.
+        if (unmatched.isEmpty) Batch.BatchOutcome.Incomplete(left)
+        else Batch.BatchOutcome.Failed(unexpectedKeys(table.name, unmatched), left, 0, 0)
       case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
-        Batch.BatchOutcome.Failed(cause, valuesOf(outstanding.get(table.name)), unprocessedRetries, errorRetries)
+        // Outstanding is what this batch sent, so every key matches a value.
+        Batch.BatchOutcome.Failed(cause, leftovers(outstanding.get(table.name))._1, unprocessedRetries, errorRetries)
     }
     Batch.DecodedGetResult(result.items.getOrElse(table.name, Chunk.empty).map(decode(table, _)), outcome)
   }
 
+  // The values whose keys are among `keys`, and any of `keys` that no value has.
   private def valuesFor[K](
-    tableName: String,
     keys: Set[PrimaryKey],
     values: Iterable[K],
     gets: Chunk[DynamoDBQuery.GetItem]
-  ): Chunk[K] = {
-    // Every leftover is a key from the request, so one that isn't can only be a library bug or a DynamoDB response
-    // that breaks its contract; dropping it could report "nothing left" for keys that weren't read.
-    val unmatched = keys -- gets.iterator.map(_.key)
-    if (unmatched.nonEmpty)
-      throw new IllegalStateException(
-        s"batchGet on '$tableName': DynamoDB returned unprocessed keys that weren't in the request: " +
-          s"${unmatched.mkString(", ")}. This is a bug in zio-dynamodb or an unexpected DynamoDB response."
-      )
-    Chunk.fromIterator(
-      values.iterator.zip(gets.iterator).collect { case (value, get) if keys.contains(get.key) => value }
+  ): (Chunk[K], Set[PrimaryKey]) =
+    (
+      Chunk.fromIterator(
+        values.iterator.zip(gets.iterator).collect { case (value, get) if keys.contains(get.key) => value }
+      ),
+      keys -- gets.iterator.map(_.key)
     )
-  }
+
+  private def unexpectedKeys(tableName: String, keys: Set[PrimaryKey]): IllegalStateException =
+    new IllegalStateException(
+      s"batchGet on '$tableName': DynamoDB returned unprocessed keys that weren't in the request: " +
+        s"${keys.mkString(", ")}. This is a bug in zio-dynamodb or an unexpected DynamoDB response."
+    )
 
   def decodeReturned[From](
     table: Table[From]
@@ -352,7 +357,8 @@ trait DdbExprApiSyntax {
    * leftovers come back as the values themselves, so they can be passed to the same call again. Keys are resolved
    * through the table's codec, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs,
    * with every such key reported. A key shared by several values is read once, and they come back together if it's left
-   * over. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
+   * over; should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a
+   * cause naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
    * (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
    */
   def batchGet[K, From](table: Table[From])(values: Iterable[K])(

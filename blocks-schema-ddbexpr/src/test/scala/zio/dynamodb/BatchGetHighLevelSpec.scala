@@ -139,15 +139,26 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
         )
         assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c2", "c2")))
       },
-      test("an unprocessed key that wasn't in the request is an invariant break: it throws, naming the key") {
-        val foreign = zio.dynamodb.PrimaryKey("customer_id" -> "c9")
-        val outcome = Try(
-          runCanned(
-            batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
-            Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(foreign)))
+      test("an unprocessed key that wasn't in the request makes the batch Failed, naming it, keeping what's known") {
+        val foreign     = zio.dynamodb.PrimaryKey("customer_id" -> "c9")
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+          Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), leftover(c2, foreign)))
+        )
+        assert(result.outcome)(
+          isSubtype[Batch.BatchOutcome.Failed[Chunk[String]]](
+            hasField[Batch.BatchOutcome.Failed[Chunk[String]], Throwable](
+              "cause",
+              _.cause,
+              isSubtype[IllegalStateException](hasMessage(containsString("c9")))
+            ) &&
+              hasField[Batch.BatchOutcome.Failed[Chunk[String]], Chunk[String]](
+                "outstanding",
+                _.outstanding,
+                equalTo(Chunk("c2"))
+              )
           )
-        ).toEither
-        assert(outcome)(isLeft(isSubtype[IllegalStateException](hasMessage(containsString("c9")))))
+        ) && assertTrue(result.items == Chunk(Right(ada)))
       },
       test("Failed keeps the items read before the failure and the values still outstanding") {
         val resubmitOnce     = RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = 1.millis, jitter = false)
