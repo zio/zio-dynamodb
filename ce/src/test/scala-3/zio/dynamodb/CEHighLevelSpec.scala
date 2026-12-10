@@ -135,12 +135,10 @@ class CEHighLevelSpec extends CatsEffectSuite:
   // Opaque types: each encodes as its underlying primitive, not a Map wrapper
   opaque type Handle = String
   object Handle:
-    given Schema[Handle]         = Schema.string
     def apply(s: String): Handle = s
 
   opaque type Points = Int
   object Points:
-    given Schema[Points]      = Schema.int
     def apply(n: Int): Points = n
 
   case class Player(id: String, handle: Handle, score: Points) derives Schema
