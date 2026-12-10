@@ -169,6 +169,22 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
           )
         ) && assertTrue(result.items == Chunk(Right(ada)))
       },
+      test("an unprocessed key under another table makes the batch Failed too, rather than an empty Incomplete") {
+        val elsewhere   = Map("orders" -> Batch.TableGet(Set(zio.dynamodb.PrimaryKey("id" -> "o1")), Set.empty))
+        val (result, _) = runCanned(
+          batchGet(customers)(List("c1", "c2"))(byId).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+          Right(BatchGetItem.Response(Map("customers" -> Chunk(adaItem)), elsewhere))
+        )
+        assert(result.outcome)(
+          isSubtype[Batch.BatchOutcome.Failed[Chunk[String]]](
+            hasField[Batch.BatchOutcome.Failed[Chunk[String]], Throwable](
+              "cause",
+              _.cause,
+              isSubtype[IllegalStateException](hasMessage(containsString("on 'orders'")))
+            )
+          )
+        ) && assertTrue(result.items == Chunk(Right(ada)))
+      },
       test("Failed keeps the items read before the failure and the values still outstanding") {
         val resubmitOnce     = RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = 1.millis, jitter = false)
         val (result, interp) = runCanned(

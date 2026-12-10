@@ -48,10 +48,13 @@ private[ddbexpr] object BuilderSupport {
       case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
       case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
         val (left, unmatched) = leftovers(unprocessed.get(table.name))
-        // Every unprocessed key should be one this batch sent. One that isn't means the response can't be trusted, so
-        // the batch is Failed, with a cause naming the keys; there were no failed calls, so no retries to count.
-        if (unmatched.isEmpty) Batch.BatchOutcome.Incomplete(left)
-        else Batch.BatchOutcome.Failed(unexpectedKeys(table.name, unmatched), left, 0, 0)
+        // Every unprocessed key should be one this batch sent, on this batch's one table. One that isn't - including
+        // any key under another table - means the response can't be trusted, so the batch is Failed, with a cause
+        // naming the keys; there were no failed calls, so no retries to count.
+        val unexpected        = unmatched.map(table.name -> _) ++
+          (unprocessed - table.name).flatMap { case (otherTable, get) => get.keysSet.map(otherTable -> _) }
+        if (unexpected.isEmpty) Batch.BatchOutcome.Incomplete(left)
+        else Batch.BatchOutcome.Failed(unexpectedKeys(table.name, unexpected), left, 0, 0)
       case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
         // Outstanding is what this batch sent, so every key matches a value.
         Batch.BatchOutcome.Failed(cause, leftovers(outstanding.get(table.name))._1, unprocessedRetries, errorRetries)
@@ -72,10 +75,11 @@ private[ddbexpr] object BuilderSupport {
       keys -- gets.iterator.map(_.key)
     )
 
-  private def unexpectedKeys(tableName: String, keys: Set[PrimaryKey]): IllegalStateException =
+  private def unexpectedKeys(tableName: String, keys: Iterable[(String, PrimaryKey)]): IllegalStateException =
     new IllegalStateException(
       s"batchGet on '$tableName': DynamoDB returned unprocessed keys that weren't in the request: " +
-        s"${keys.mkString(", ")}. This is a bug in zio-dynamodb or an unexpected DynamoDB response."
+        s"${keys.map { case (table, key) => s"$key on '$table'" }.mkString(", ")}. This is a bug in zio-dynamodb or " +
+        "an unexpected DynamoDB response."
     )
 
   def decodeReturned[From](
