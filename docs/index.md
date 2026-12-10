@@ -171,10 +171,9 @@ Some specific pain points from 2.x drove the redesign:
 - Interpreters for ZIO, Cats Effect, and `Future`.
 - Retry policies with batch unprocessed retry built into query execution.
 
-Batch operations and `transactGetItems` are Low-Level only — see
-[Batch Operations](reference/crud/batch.md) and
-[Transactions](reference/crud/transactions.md). `transactWriteItems` accepts High-Level
-values directly. `Table#decode` / `Table#encode` bridge the raw `Item`s back to your models
+`batchGet` reads models from one table in a batch, and `batchWriteItem` and `transactWriteItems` accept
+High-Level values directly; `transactGetItems` is Low-Level only — see
+[Batch Operations](reference/crud/batch.md) and [Transactions](reference/crud/transactions.md). `Table#decode` / `Table#encode` bridge the raw `Item`s back to your models
 using the same codec configuration the High-Level API uses.
 
 Still ahead: additional effect-system interpreters (a Kyo interpreter is designed but not

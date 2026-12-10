@@ -153,16 +153,18 @@ object BatchGetItemSpec extends ZIOSpecDefault {
       def transactWriteItems(req: TransactWriteItemsRequest): DummyIO[TransactWriteItemsResponse] = DummyIO.succeed(???)
     }
 
-  // Unwraps the Batch.GetResult.Complete/Incomplete response — these tests exercise
+  // Rebuilds a Response from a Complete/Incomplete Batch.GetResult — these tests exercise
   // AwsInterpreter.runBatchGetItem end-to-end (codec + response propagation), not the
   // batch unprocessed retry, so both outcomes carry a response we can inspect.
   private def evalBatch(resp: BatchGetItemResponse): scala.util.Try[DynamoDBQuery.BatchGetItem.Response] = {
     val interp = new DummyIOInterpreter(stubClient(resp))
     val query  = DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id)))
     scala.util.Try(interp.run(query).unsafeRun()).map {
-      case Batch.GetResult.Complete(response)   => response
-      case Batch.GetResult.Incomplete(response) => response
-      case other                                => throw new RuntimeException(s"expected a response, got $other")
+      case Batch.GetResult(items, Batch.BatchOutcome.Complete)         => DynamoDBQuery.BatchGetItem.Response(items)
+      case Batch.GetResult(items, Batch.BatchOutcome.Incomplete(keys)) =>
+        DynamoDBQuery.BatchGetItem.Response(items, keys)
+      case other                                                       =>
+        throw new RuntimeException(s"expected a response, got $other")
     }
   }
 
@@ -223,30 +225,32 @@ object BatchGetItemSpec extends ZIOSpecDefault {
     }
   )
 
-  // Batch queries capture effect-level failures as a Batch.GetResult.Failed value rather
+  // Batch queries capture effect-level failures as a Batch.BatchOutcome.Failed value rather
   // than raising a failed effect (see Batch — errors are an inherently partial, multi-item
   // outcome, unlike single-item CRUD ops). interp.run(batchQuery) itself never fails here;
   // only a fatal (non-NonFatal) error would propagate as a failed effect.
   private val errorPropagationSuite = suite("error propagation")(
-    test("non-retryable exception from client is captured as GetResult.Failed, not a failed effect") {
+    test("non-retryable exception from client is captured as BatchOutcome.Failed, not a failed effect") {
       val boom   = new RuntimeException("ValidationException: invalid key")
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id)))
       val result = interp.run(query).unsafeRun()
-      assert(result)(
-        isSubtype[Batch.GetResult.Failed](hasField[Batch.GetResult.Failed, Throwable]("cause", _.cause, equalTo(boom)))
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Failed[_]](
+          hasField[Batch.BatchOutcome.Failed[_], Throwable]("cause", _.cause, equalTo(boom))
+        )
       )
     },
-    test("IO error (not a DynamoDB throttle) is captured as GetResult.Failed, not a failed effect") {
+    test("IO error (not a DynamoDB throttle) is captured as BatchOutcome.Failed, not a failed effect") {
       val boom   = new java.io.IOException("connection reset")
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id)))
       val result = interp.run(query).unsafeRun()
-      assert(result)(
-        isSubtype[Batch.GetResult.Failed](hasField("cause", _.cause, isSubtype[java.io.IOException](anything)))
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Failed[_]](hasField("cause", _.cause, isSubtype[java.io.IOException](anything)))
       )
     },
-    test("fatal error (OutOfMemoryError) propagates as a failed effect, not GetResult.Failed") {
+    test("fatal error (OutOfMemoryError) propagates as a failed effect, not BatchOutcome.Failed") {
       val boom                      = new OutOfMemoryError("heap space")
       val interp                    = new DummyIOInterpreter(failingClient(boom))
       val query                     = DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id)))
@@ -297,23 +301,25 @@ object BatchGetItemSpec extends ZIOSpecDefault {
       val query       =
         DynamoDBQuery.batchGetItem(List("a", "b"))(strongGet).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
       val result      = new DummyIOInterpreter(client).run(query).unsafeRun()
-      assert(result)(
-        isSubtype[Batch.GetResult.Incomplete](
-          hasField[Batch.GetResult.Incomplete, Option[DynamoDBQuery.BatchGetItem.TableGet]](
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]]](
+          hasField[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]], Option[
+            Batch.TableGet
+          ]](
             "unprocessed t",
-            _.response.unprocessedKeys.get("t"),
+            _.unprocessed.get("t"),
             isSome(
-              hasField[DynamoDBQuery.BatchGetItem.TableGet, ConsistencyMode](
+              hasField[Batch.TableGet, ConsistencyMode](
                 "consistency",
                 _.consistency,
                 equalTo(ConsistencyMode.Strong: ConsistencyMode)
               ) &&
-                hasField[DynamoDBQuery.BatchGetItem.TableGet, Boolean](
+                hasField[Batch.TableGet, Boolean](
                   "projected",
                   _.projectionExpressionSet.nonEmpty,
                   equalTo(true)
                 ) &&
-                hasField[DynamoDBQuery.BatchGetItem.TableGet, Set[PrimaryKey]](
+                hasField[Batch.TableGet, Set[PrimaryKey]](
                   "keys",
                   _.keysSet,
                   equalTo(Set(PrimaryKey("id" -> "a")))

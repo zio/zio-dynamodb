@@ -35,6 +35,53 @@ private[ddbexpr] object BuilderSupport {
   def decode[From](table: Table[From], item: Item): Either[DynamoDBError.DecodingError, From] =
     table.decode(item)
 
+  // `values` and `gets` line up by position: the result is only decoded when every key resolved, so each value added
+  // exactly one get.
+  def decodeBatch[K, From](
+    table: Table[From],
+    values: Iterable[K],
+    gets: Chunk[DynamoDBQuery.GetItem]
+  ): Batch.GetResult => Batch.DecodedGetResult[K, From] = { result =>
+    def leftovers(tableGet: Option[Batch.TableGet]): (Chunk[K], Set[PrimaryKey]) =
+      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keysSet, values, gets))
+    val outcome                                                                  = result.outcome match {
+      case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
+      case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
+        val (left, unmatched) = leftovers(unprocessed.get(table.name))
+        // Every unprocessed key should be one this batch sent, on this batch's one table. One that isn't - including
+        // any key under another table - means the response can't be trusted, so the batch is Failed, with a cause
+        // naming the keys; there were no failed calls, so no retries to count.
+        val unexpected        = unmatched.map(table.name -> _) ++
+          (unprocessed - table.name).flatMap { case (otherTable, get) => get.keysSet.map(otherTable -> _) }
+        if (unexpected.isEmpty) Batch.BatchOutcome.Incomplete(left)
+        else Batch.BatchOutcome.Failed(unexpectedKeys(table.name, unexpected), left, 0, 0)
+      case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
+        // Outstanding is what this batch sent, so every key matches a value.
+        Batch.BatchOutcome.Failed(cause, leftovers(outstanding.get(table.name))._1, unprocessedRetries, errorRetries)
+    }
+    Batch.DecodedGetResult(result.items.getOrElse(table.name, Chunk.empty).map(decode(table, _)), outcome)
+  }
+
+  // The values whose keys are among `keys`, and any of `keys` that no value has.
+  private def valuesFor[K](
+    keys: Set[PrimaryKey],
+    values: Iterable[K],
+    gets: Chunk[DynamoDBQuery.GetItem]
+  ): (Chunk[K], Set[PrimaryKey]) =
+    (
+      Chunk.fromIterator(
+        values.iterator.zip(gets.iterator).collect { case (value, get) if keys.contains(get.key) => value }
+      ),
+      keys -- gets.iterator.map(_.key)
+    )
+
+  private def unexpectedKeys(tableName: String, keys: Iterable[(String, PrimaryKey)]): IllegalStateException =
+    new IllegalStateException(
+      s"batchGet on '$tableName': DynamoDB returned unprocessed keys that weren't in the request: " +
+        s"${keys.map { case (table, key) => s"$key on '$table'" }.mkString(", ")}. This is a bug in zio-dynamodb or " +
+        "an unexpected DynamoDB response."
+    )
+
   def decodeReturned[From](
     table: Table[From]
   ): Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
@@ -307,6 +354,34 @@ trait DdbExprApiSyntax {
       case Left(error)   =>
         DynamoDBQuery.fail(error)
     }
+  }
+
+  /**
+   * Reads the key of each value in one `BatchGetItem` and decodes each item on its own (see [[Batch.DecodedGetResult]]);
+   * leftovers come back as the values themselves, so they can be passed to the same call again. Keys are resolved
+   * through the table's codec, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs,
+   * with every such key reported. A key shared by several values is read once, and they come back together if it's left
+   * over; should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a
+   * cause naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
+   * (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
+   */
+  def batchGet[K, From](table: Table[From])(values: Iterable[K])(
+    key: K => DdbKeyExpr.PrimaryKey[From]
+  ): DynamoDBQuery[From, Batch.DecodedGetResult[K, From]] = {
+    // Leftovers are matched back to the values by position when the result is decoded, so a collection that could change
+    // after this call is copied.
+    val stable: Iterable[K] = values match {
+      case immutableValues: scala.collection.immutable.Iterable[K @unchecked] => immutableValues
+      case other                                                              => Chunk.fromIterable(other)
+    }
+    val projections         = table.entry.projections.toList
+    val batch               = stable.foldLeft(DynamoDBQuery.BatchGetItem()) { (batch, value) =>
+      DdbKeyExprInterpreter.toPrimaryKeyExpr(key(value), table.exprCtx) match {
+        case Right(pkExpr) => batch + DynamoDBQuery.GetItem(table.name, pkExpr.asAttrMap, projections)
+        case Left(error)   => batch.withItemError(Some(error))
+      }
+    }
+    batch.map(BuilderSupport.decodeBatch(table, stable, batch.orderedGetItems))
   }
 
   /**

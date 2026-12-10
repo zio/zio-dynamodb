@@ -19,12 +19,26 @@ package zio.dynamodb
 import zio.blocks.chunk.Chunk
 import scala.concurrent.duration.FiniteDuration
 
-// Answers every get/put/update/delete with `item` and records the request nodes it received, so
-// HL decoding and the requests the builders produce can be checked without an AWS client.
-final class CannedItemInterpreter(item: Option[Item]) extends AbstractInterpreter[DummyIO] {
-  private var received: List[DynamoDBQuery[_, _]] = Nil
+// Answers every get/put/update/delete with `item`, and each batch get / batch write with the next of `batchGets` /
+// `batchWrites` (a response, or an exception the call fails with), and records the request nodes it received, so
+// decoding and the requests the builders produce can be checked without an AWS client.
+final class CannedItemInterpreter(
+  item: Option[Item],
+  batchGets: List[Either[Throwable, DynamoDBQuery.BatchGetItem.Response]] = Nil,
+  batchWrites: List[Either[Throwable, DynamoDBQuery.BatchWriteItem.Response]] = Nil
+) extends AbstractInterpreter[DummyIO] {
+  private var received: List[DynamoDBQuery[_, _]]                                             = Nil
+  private var batchGetsLeft: List[Either[Throwable, DynamoDBQuery.BatchGetItem.Response]]     = batchGets
+  private var batchWritesLeft: List[Either[Throwable, DynamoDBQuery.BatchWriteItem.Response]] = batchWrites
 
   def requests: List[DynamoDBQuery[_, _]] = received.reverse
+
+  // The keys of each batch get sent, and the writes of each batch write sent, in order - in public types, for specs
+  // outside this package.
+  def sentBatchGets: List[Map[String, Batch.TableGet]]       =
+    requests.collect { case b: DynamoDBQuery.BatchGetItem => b.requestItems }
+  def sentBatchWrites: List[Map[String, Chunk[Batch.Write]]] =
+    requests.collect { case b: DynamoDBQuery.BatchWriteItem => b.requestItems }
 
   private def answer(q: DynamoDBQuery[_, _]): DummyIO[Option[Item]] =
     DummyIO { () => received = q :: received; item }
@@ -56,9 +70,41 @@ final class CannedItemInterpreter(item: Option[Item]) extends AbstractInterprete
   protected def runDescribeTable(q: DynamoDBQuery.DescribeTable): DummyIO[DynamoDBQuery.DescribeTableResponse]     = unused(
     q
   )
-  protected def runBatchGetItem(q: DynamoDBQuery.BatchGetItem): DummyIO[DynamoDBQuery.BatchGetItem.Response]       = unused(q)
+  protected def runBatchGetItem(q: DynamoDBQuery.BatchGetItem): DummyIO[DynamoDBQuery.BatchGetItem.Response]       =
+    DummyIO { () =>
+      received = q :: received
+      batchGetsLeft match {
+        case next :: rest =>
+          batchGetsLeft = rest
+          next.fold(throw _, identity)
+        case Nil          => throw new UnsupportedOperationException(s"no batch get response left for: $q")
+      }
+    }
   protected def runBatchWriteItem(q: DynamoDBQuery.BatchWriteItem): DummyIO[DynamoDBQuery.BatchWriteItem.Response] =
-    unused(q)
+    DummyIO { () =>
+      received = q :: received
+      batchWritesLeft match {
+        case next :: rest =>
+          batchWritesLeft = rest
+          next.fold(throw _, identity)
+        case Nil          => throw new UnsupportedOperationException(s"no batch write response left for: $q")
+      }
+    }
   protected def runTransactGetItems(q: DynamoDBQuery.TransactGetItems): DummyIO[Chunk[Option[Item]]]               = unused(q)
   protected def runTransactWriteItems(q: DynamoDBQuery.TransactWriteItems): DummyIO[Unit]                          = unused(q)
+}
+
+object CannedItemInterpreter {
+
+  // Canned batch responses built from public types, for specs outside this package.
+  def batchGetReply(
+    items: Map[String, Chunk[Item]],
+    unprocessed: Map[String, Batch.TableGet] = Map.empty
+  ): Either[Throwable, DynamoDBQuery.BatchGetItem.Response] =
+    Right(DynamoDBQuery.BatchGetItem.Response(items, unprocessed))
+
+  def batchWriteReply(
+    unprocessed: Map[String, Chunk[Batch.Write]] = Map.empty
+  ): Either[Throwable, DynamoDBQuery.BatchWriteItem.Response] =
+    Right(DynamoDBQuery.BatchWriteItem.Response(if (unprocessed.isEmpty) None else Some(unprocessed)))
 }

@@ -41,6 +41,30 @@ object BatchSpec extends DynamoDBLocalSpec {
     }
 
   def spec = suite("Batch IT")(
+    test("an empty batch get or write is Complete: DynamoDB rejects an empty batch, so none is sent") {
+      for {
+        client <- ZIO.service[DynamoDbAsyncClient]
+        interp = ZioInterpreter.fromAsyncClient(client)
+        result <- withTable(interp) { (table, interp) =>
+                    for {
+                      get   <- interp.run(
+                                 DynamoDBQuery.batchGetItem(List.empty[String])(id =>
+                                   DynamoDBQuery.getItem(table, PrimaryKey("id" -> id))
+                                 )
+                               )
+                      write <- interp.run(
+                                 DynamoDBQuery.batchWriteItem(List.empty[String])(id =>
+                                   DynamoDBQuery.deleteItem(table, PrimaryKey("id" -> id))
+                                 )
+                               )
+                    } yield assertTrue(
+                      get.items.isEmpty,
+                      get.outcome == Batch.BatchOutcome.Complete,
+                      write.outcome == Batch.BatchOutcome.Complete
+                    )
+                  }
+      } yield result
+    },
     suite("BatchWriteItem")(
       test("returns Complete when all items processed") {
         for {
@@ -56,7 +80,7 @@ object BatchSpec extends DynamoDBLocalSpec {
                         .run(
                           DynamoDBQuery.batchWriteItem(items)(i => DynamoDBQuery.putItem(table, i))
                         )
-                        .map(r => assert(r)(isSubtype[Batch.WriteResult.Complete](anything)))
+                        .map(r => assertTrue(r.outcome == Batch.BatchOutcome.Complete))
                     }
         } yield result
       },
@@ -81,9 +105,9 @@ object BatchSpec extends DynamoDBLocalSpec {
         } yield result
       },
 
-      test("duplicate key in the same call surfaces as WriteResult.Failed, not a silent collapse") {
+      test("duplicate key in the same call surfaces as BatchOutcome.Failed, not a silent collapse") {
         // AWS rejects a duplicate key within one BatchWriteItem call with a 400
-        // DynamoDbException; batch ops surface that as a WriteResult.Failed value, not a
+        // DynamoDbException; batch ops surface that as a BatchOutcome.Failed value, not a
         // failed effect.
         for {
           client <- ZIO.service[DynamoDbAsyncClient]
@@ -93,8 +117,8 @@ object BatchSpec extends DynamoDBLocalSpec {
                       interp
                         .run(DynamoDBQuery.batchWriteItem(items)(i => DynamoDBQuery.putItem(table, i)))
                         .map(result =>
-                          assert(result)(
-                            isSubtype[Batch.WriteResult.Failed](
+                          assert(result.outcome)(
+                            isSubtype[Batch.BatchOutcome.Failed[_]](
                               hasField("cause message", _.cause.getMessage, containsString("duplicates"))
                             )
                           )
@@ -141,7 +165,7 @@ object BatchSpec extends DynamoDBLocalSpec {
                           interp.run(
                             DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.GetItem(table, PrimaryKey("id" -> id)))
                           )
-                      } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+                      } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
                     }
         } yield result
       },
@@ -161,11 +185,10 @@ object BatchSpec extends DynamoDBLocalSpec {
                           interp.run(
                             DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.GetItem(table, PrimaryKey("id" -> id)))
                           )
-                        found = result match {
-                                  case Batch.GetResult.Complete(r) => r.responses.getOrElse(table, Chunk.empty)
-                                  case _                           => Chunk.empty
-                                }
-                      } yield assertTrue(found.size == 2)
+                      } yield assertTrue(
+                        result.outcome == Batch.BatchOutcome.Complete,
+                        result.items.getOrElse(table, Chunk.empty).size == 2
+                      )
                     }
         } yield result
       },
@@ -185,11 +208,10 @@ object BatchSpec extends DynamoDBLocalSpec {
                               DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)).consistency(ConsistencyMode.Strong)
                             )
                           )
-                        found = result match {
-                                  case Batch.GetResult.Complete(r) => r.responses.getOrElse(table, Chunk.empty)
-                                  case _                           => Chunk.empty
-                                }
-                      } yield assertTrue(found.size == 2)
+                      } yield assertTrue(
+                        result.outcome == Batch.BatchOutcome.Complete,
+                        result.items.getOrElse(table, Chunk.empty).size == 2
+                      )
                     }
         } yield result
       },
@@ -212,13 +234,11 @@ object BatchSpec extends DynamoDBLocalSpec {
                                       case Order(id)    => DynamoDBQuery.getItem(orders, PrimaryKey("id" -> id))
                                       case Customer(id) => DynamoDBQuery.getItem(customers, PrimaryKey("id" -> id))
                                     })
-                        } yield assert(result)(
-                          isSubtype[Batch.GetResult.Complete](
-                            hasField[Batch.GetResult.Complete, Map[String, Int]](
-                              "item counts per table",
-                              _.response.responses.map { case (table, items) => table -> items.size },
-                              equalTo(Map(orders -> 2, customers -> 1))
-                            )
+                        } yield assertTrue(
+                          result.outcome == Batch.BatchOutcome.Complete,
+                          result.items.map { case (table, items) => table -> items.size } == Map(
+                            orders    -> 2,
+                            customers -> 1
                           )
                         )
                       }
@@ -235,7 +255,7 @@ object BatchSpec extends DynamoDBLocalSpec {
                         .run(
                           DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.GetItem(table, PrimaryKey("id" -> id)))
                         )
-                        .map(r => assert(r)(isSubtype[Batch.GetResult.Complete](anything)))
+                        .map(r => assertTrue(r.outcome == Batch.BatchOutcome.Complete))
                     }
         } yield result
       }

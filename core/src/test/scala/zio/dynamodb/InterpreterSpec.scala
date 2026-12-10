@@ -141,21 +141,12 @@ object InterpreterSpec extends ZIOSpecDefault {
         val page = eval(DynamoDBQuery.scan("t", limit = 10))
         assertTrue(page.items.isEmpty && page.lastEvaluatedKey.isEmpty)
       },
-      test("BatchGetItem returns a Complete result with an empty response") {
-        val q = DynamoDBQuery.BatchGetItem()
-        val r = eval(q)
-        assert(r)(
-          isSubtype[Batch.GetResult.Complete](
-            hasField("responses empty", _.response.responses.iterator.isEmpty, isTrue)
-          )
-        )
+      test("BatchGetItem returns a Complete result with no items") {
+        val r = eval(DynamoDBQuery.BatchGetItem())
+        assertTrue(r.outcome == Batch.BatchOutcome.Complete, r.items.isEmpty)
       },
-      test("BatchWriteItem returns a Complete result with an empty response") {
-        val q = DynamoDBQuery.BatchWriteItem()
-        val r = eval(q)
-        assert(r)(
-          isSubtype[Batch.WriteResult.Complete](hasField("unprocessedItems", _.response.unprocessedItems, isNone))
-        )
+      test("BatchWriteItem returns a Complete result") {
+        assertTrue(eval(DynamoDBQuery.BatchWriteItem()).outcome == Batch.BatchOutcome.Complete)
       }
     ),
 

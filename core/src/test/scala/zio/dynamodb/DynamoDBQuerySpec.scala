@@ -107,21 +107,52 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("withClientRequestToken fails with UnsupportedRequestParameter outside a transaction") {
       assert(GetItem(table1, pk).withClientRequestToken("tok"))(failsAsUnsupported("withClientRequestToken"))
     },
-    test("batchGetItem builds, then fails when run, for a get with a request parameter it doesn't support") {
-      val batch =
-        DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))
-      assert(runFailure(batch))(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
+    test("batchGetItem's callback accepts a plain get, with or without a consistency") {
+      for {
+        plain      <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)))"""
+          )
+        projected  <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id), ProjectionExpression.$("name")))"""
+          )
+        consistent <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).consistency(ConsistencyMode.Strong))"""
+          )
+        direct     <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.GetItem(table1, PrimaryKey("id" -> id)))"""
+          )
+      } yield assertTrue(plain.isRight, projected.isRight, consistent.isRight, direct.isRight)
     },
-    test("batchGetItem fails with UnbatchableQuery when run, for a callback that doesn't return a getItem") {
-      val batch =
-        DynamoDBQuery.batchGetItem(List("a"))(id =>
-          DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).map(_.isDefined)
-        )
-      assert(runFailure(batch))(
-        hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
-          hasField("message", _.message, containsString("must return a getItem"))
-        )
-      )
+    test("batchGetItem's callback rejects anything but a get: a mapped get, other request parameters, a write") {
+      def namesGetItem(result: Either[String, Unit]) = assert(result)(isLeft(containsString("GetItem")))
+      for {
+        mapped    <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).map(_.isDefined))"""
+          )
+        segment   <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).segment(1, 2))"""
+          )
+        capacity  <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).capacity(ReturnConsumedCapacity.Total))"""
+          )
+        retry     <-
+          typeCheck(
+            """DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)).withRetryPolicy(RetryPolicy.NoRetry))"""
+          )
+        write     <-
+          typeCheck("""DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.putItem(table1, Item("id" -> id)))""")
+        // controls: each rejected query compiles on its own, so the callback type is what rejects it
+        mappedOk  <- typeCheck("""DynamoDBQuery.getItem(table1, PrimaryKey("id" -> "a")).map(_.isDefined)""")
+        segmentOk <- typeCheck("""DynamoDBQuery.getItem(table1, PrimaryKey("id" -> "a")).segment(1, 2)""")
+      } yield namesGetItem(mapped) && namesGetItem(segment) && namesGetItem(capacity) && namesGetItem(retry) &&
+        namesGetItem(write) && assertTrue(mappedOk.isRight, segmentOk.isRight)
     },
     test("an item's capacity, metrics or retry policy inside batchWriteItem fails the batch when run") {
       def failsOn(
@@ -173,6 +204,25 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
             )
         )
       ) && assert(batch.itemError)(isNone)
+    },
+    test("a consistency set on the batch applies to every table it reads, in place of what the gets asked for") {
+      val batch = DynamoDBQuery
+        .batchGetItem(List(table1, table2))(table => GetItem(table, PrimaryKey("id" -> "a")))
+        .consistency(strong)
+      assert(batch)(
+        isSubtype[DynamoDBQuery.BatchGetItem](
+          hasField[DynamoDBQuery.BatchGetItem, Map[String, ConsistencyMode]](
+            "consistency per table",
+            _.requestItems.map { case (table, get) => table -> get.consistency },
+            equalTo(Map(table1 -> strong, table2 -> strong))
+          )
+        )
+      )
+    },
+    test("consistency on a batch write fails as unsupported: writes have no read consistency") {
+      assert(DynamoDBQuery.batchWriteItem(List(item1))(DynamoDBQuery.putItem(table1, _)).consistency(strong))(
+        failsAsUnsupported("consistency")
+      )
     },
     test("gets on one table with different consistency fail the batch with UnbatchableQuery when run") {
       val batch = DynamoDBQuery.batchGetItem(List("a", "b")) { id =>
@@ -234,8 +284,10 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         .batchGetItem(List("a"))(id => DynamoDBQuery.getItem(table1, PrimaryKey("id" -> id)))
         .capacity(total)
         .withRetryPolicy(RetryPolicy.NoRetry)
-      assert(DummyIOInterpreter.run(write).unsafeRun())(isSubtype[Batch.WriteResult.Complete](anything)) &&
-      assert(DummyIOInterpreter.run(get).unsafeRun())(isSubtype[Batch.GetResult.Complete](anything))
+      assertTrue(
+        DummyIOInterpreter.run(write).unsafeRun().outcome == Batch.BatchOutcome.Complete,
+        DummyIOInterpreter.run(get).unsafeRun().outcome == Batch.BatchOutcome.Complete
+      )
     },
     test("sortOrder reaches both legs of a zipPar") {
       val zipped = DynamoDBQuery.Query(table1, 10).zipPar(DynamoDBQuery.Query(table2, 10)).sortOrder(ascending = false)
@@ -289,15 +341,15 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
     test("single PutItem is added to requestItems and addList") {
       val batch = batchWriteNode(List(item1))(item => DynamoDBQuery.putItem(table1, item))
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.addList == Chunk(BatchWriteItem.Put(item1))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.addList == Chunk(Batch.Put(item1))
       )
     },
     test("single DeleteItem is added to requestItems and addList") {
       val batch = batchWriteNode(List(key1))(key => DynamoDBQuery.deleteItem(table1, key))
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Delete(key1))) &&
-          batch.addList == Chunk(BatchWriteItem.Delete(key1))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Delete(key1))) &&
+          batch.addList == Chunk(Batch.Delete(key1))
       )
     },
     test("multiple PutItems same table — all grouped under one key") {
@@ -306,10 +358,10 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Put(item1),
-              BatchWriteItem.Put(item2),
-              BatchWriteItem.Put(item3)
+            Chunk[Batch.Write](
+              Batch.Put(item1),
+              Batch.Put(item2),
+              Batch.Put(item3)
             )
           ) &&
           batch.addList.length == 3
@@ -321,9 +373,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Delete(key1),
-              BatchWriteItem.Delete(key2)
+            Chunk[Batch.Write](
+              Batch.Delete(key1),
+              Batch.Delete(key2)
             )
           ) &&
           batch.addList.length == 2
@@ -339,9 +391,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         batch.requestItems
           .get(table1)
           .contains(
-            Chunk[BatchWriteItem.Write](
-              BatchWriteItem.Put(item1),
-              BatchWriteItem.Delete(key2)
+            Chunk[Batch.Write](
+              Batch.Put(item1),
+              Batch.Delete(key2)
             )
           ) &&
           batch.addList.length == 2
@@ -351,8 +403,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       val entries = List(table1 -> item1, table2 -> item2)
       val batch   = batchWriteNode(entries) { case (tbl, item) => DynamoDBQuery.putItem(tbl, item) }
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.requestItems.get(table2).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item2)))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.requestItems.get(table2).contains(Chunk[Batch.Write](Batch.Put(item2)))
       )
     },
     test("mix of PutItem and DeleteItem different tables — bucketed separately") {
@@ -362,8 +414,8 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         case Right(key) => DynamoDBQuery.deleteItem(table2, key)
       }
       assertTrue(
-        batch.requestItems.get(table1).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Put(item1))) &&
-          batch.requestItems.get(table2).contains(Chunk[BatchWriteItem.Write](BatchWriteItem.Delete(key2)))
+        batch.requestItems.get(table1).contains(Chunk[Batch.Write](Batch.Put(item1))) &&
+          batch.requestItems.get(table2).contains(Chunk[Batch.Write](Batch.Delete(key2)))
       )
     },
     test("addList preserves insertion order across mixed types") {
@@ -374,9 +426,9 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
       }
       assertTrue(
         batch.addList == Chunk(
-          BatchWriteItem.Put(item1),
-          BatchWriteItem.Delete(key1),
-          BatchWriteItem.Put(item2)
+          Batch.Put(item1),
+          Batch.Delete(key1),
+          Batch.Put(item2)
         )
       )
     }

@@ -34,9 +34,6 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
         ZIO.fromFuture(_ => ceInterp.run(q).unsafeToFuture()(ceRuntime))
     }
 
-  // Unwraps a Batch.GetResult produced by interp.run(batchGetItemQuery) back to the raw
-  // response `toGetItemResponses` expects. Tests below only exercise the happy path
-  // (policy-less batches complete in one round trip), so Incomplete/Failed are unexpected.
   // A failed condition raises DynamoDBError.ConditionFailed; with AllOld its `item` is the existing item.
   private def failedWithExistingScore(score: Int): Assertion[Throwable] =
     Assertion.isSubtype[DynamoDBError.ConditionFailed](
@@ -47,10 +44,11 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
       )
     )
 
-  private def completeResponse(r: Batch.GetResult): DynamoDBQuery.BatchGetItem.Response =
-    r match {
-      case Batch.GetResult.Complete(response) => response
-      case other                              => throw new RuntimeException(s"expected GetResult.Complete, got $other")
+  // The items of a batch get that must have completed: these tests only exercise the happy path.
+  private def completeItems(r: Batch.GetResult): Map[String, Chunk[Item]] =
+    r.outcome match {
+      case Batch.BatchOutcome.Complete => r.items
+      case other                       => throw new RuntimeException(s"expected Complete, got $other")
     }
 
   private implicit val ec: scala.concurrent.ExecutionContext = scala.concurrent.ExecutionContext.global
@@ -345,7 +343,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.batchWriteItem(items)(item => DynamoDBQuery.putItem(table, item)))
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeResponse(result))
+            results = batch.toGetItemResponses(completeItems(result))
           } yield assertTrue(
             results.length == 3 &&
               results.forall(_.isDefined)
@@ -359,7 +357,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
             .asInstanceOf[DynamoDBQuery.BatchGetItem]
           for {
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeResponse(result))
+            results = batch.toGetItemResponses(completeItems(result))
           } yield assertTrue(results.length == 2 && results.forall(_.isEmpty))
         }
       },
@@ -371,7 +369,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, Item("id" -> "present", "v" -> 42)))
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeResponse(result))
+            results = batch.toGetItemResponses(completeItems(result))
           } yield assertTrue(
             results.length == 2 &&
               results(0).isDefined &&
@@ -845,7 +843,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.batchWriteItem(items)(i => DynamoDBQuery.putItem(table, i)))
             result <- interpreter.run(batch.asInstanceOf[DynamoDBQuery.BatchGetItem])
-            results = batch.asInstanceOf[DynamoDBQuery.BatchGetItem].toGetItemResponses(completeResponse(result))
+            results = batch.asInstanceOf[DynamoDBQuery.BatchGetItem].toGetItemResponses(completeItems(result))
           } yield assertTrue(results.length == 2 && results.forall(_.isDefined))
         }
       }

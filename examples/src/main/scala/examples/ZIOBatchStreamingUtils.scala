@@ -59,21 +59,23 @@ object ZIOBatchStreamingUtils {
       .grouped(BatchSize)
       .mapZIO { chunk =>
         val query = configure(DynamoDBQuery.batchGetItem(chunk)(pk => DynamoDBQuery.GetItem(tableName, pk)))
-        interp.run(query).flatMap {
-          case Batch.GetResult.Complete(response) =>
-            ZIO.succeed(response.responses.iterator.flatMap(_._2).toList)
-
-          case Batch.GetResult.Incomplete(response) =>
-            val unprocessedCount = response.unprocessedKeys.values.map(_.keysSet.size).sum
-            ZIO.logWarning(
-              s"batchGetItems[$tableName]: $unprocessedCount key(s) unprocessed after policy exhaustion"
-            ) *> ZIO.succeed(response.responses.iterator.flatMap(_._2).toList)
-
-          case Batch.GetResult.Failed(cause, unprocessedRetries, effectRetries) =>
-            ZIO.logError(
-              s"batchGetItems[$tableName]: batch failed " +
-                s"(unprocessedRetries=$unprocessedRetries, effectRetries=$effectRetries): ${cause.getMessage}"
-            ) *> ZIO.succeed(Nil)
+        interp.run(query).flatMap { result =>
+          // Whatever was read is in `items`, even when the batch didn't complete.
+          val read = result.items.iterator.flatMap(_._2).toList
+          result.outcome match {
+            case Batch.BatchOutcome.Complete                                                     => ZIO.succeed(read)
+            case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
+              val unprocessedCount = unprocessed.values.map(_.keysSet.size).sum
+              ZIO.logWarning(
+                s"batchGetItems[$tableName]: $unprocessedCount key(s) unprocessed after policy exhaustion"
+              ) *> ZIO.succeed(read)
+            case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
+              val outstandingCount = outstanding.values.map(_.keysSet.size).sum
+              ZIO.logError(
+                s"batchGetItems[$tableName]: batch failed with $outstandingCount key(s) outstanding " +
+                  s"(unprocessedRetries=$unprocessedRetries, errorRetries=$errorRetries): ${cause.getMessage}"
+              ) *> ZIO.succeed(read)
+          }
         }
       }
       .orDie

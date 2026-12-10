@@ -297,7 +297,7 @@ class CERetryPolicySpec extends CatsEffectSuite {
   test("fromAsyncClient resubmits unprocessed keys by default") {
     val calls = new AtomicInteger(0)
     CEInterpreter.fromAsyncClient[IO](unprocessedOnceClient(calls)).run(batchGetA).map { result =>
-      assert(result.isInstanceOf[Batch.GetResult.Complete], result)
+      assertEquals(result.outcome, Batch.BatchOutcome.Complete: Batch.BatchOutcome[Any])
       assertEquals(calls.get, 2)
     }
   }
@@ -308,7 +308,7 @@ class CERetryPolicySpec extends CatsEffectSuite {
       .fromAsyncClient[IO](unprocessedOnceClient(calls), defaultBatchUnprocessedRetryPolicy = None)
       .run(batchGetA)
       .map { result =>
-        assert(result.isInstanceOf[Batch.GetResult.Incomplete], result)
+        assert(result.outcome.isInstanceOf[Batch.BatchOutcome.Incomplete[_]], result)
         assertEquals(calls.get, 1)
       }
   }

@@ -94,7 +94,7 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
     DynamoDBQuery.BatchGetItem.Response(
       responses = ScalaMap(tableName -> Chunk.fromIterable(processed)),
       unprocessedKeys = ScalaMap(
-        tableName -> DynamoDBQuery.BatchGetItem.TableGet(
+        tableName -> Batch.TableGet(
           keysSet = unprocessedPks,
           projectionExpressionSet = Set.empty
         )

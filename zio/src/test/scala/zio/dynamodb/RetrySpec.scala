@@ -121,6 +121,79 @@ object RetrySpec extends ZIOSpecDefault {
     }
 
   def spec = suite("RetrySpec")(
+    suite("an empty batch")(
+      test("an empty batch get is Complete, with no call to DynamoDB (which rejects an empty batch)") {
+        for {
+          interp <- makeInterp(batchGetItemEffect = Some(ZIO.fail(boom)))
+          result <-
+            interp.run(
+              DynamoDBQuery.batchGetItem(List.empty[String])(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
+            )
+        } yield assertTrue(result.items.isEmpty, result.outcome == Batch.BatchOutcome.Complete)
+      },
+      test("an empty batch write is Complete, with no call to DynamoDB") {
+        for {
+          interp <- makeInterp(batchWriteItemEffect = Some(ZIO.fail(boom)))
+          result <- interp.run(DynamoDBQuery.batchWriteItem(List.empty[Item])(DynamoDBQuery.putItem("t", _)))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
+      }
+    ),
+    suite("Failed keeps what was read and what is outstanding")(
+      test("a get failing on the first submission: no items, every key outstanding") {
+        for {
+          interp <- makeInterp(batchGetItemEffect = Some(ZIO.fail(boom)))
+          result <- interp.run(batchGetAB)
+        } yield assertTrue(
+          result.items.isEmpty,
+          result.outcome == Batch.BatchOutcome.Failed(boom, Map("t" -> tableGet("a", "b")), 0, 0)
+        )
+      },
+      test("a get failing on a resubmission: the items already read, only the leftover keys outstanding") {
+        for {
+          calls  <- Ref.make(0)
+          interp <- makeInterp(batchGetItemEffect =
+                      Some(
+                        calls.getAndUpdate(_ + 1).flatMap { n =>
+                          if (n == 0)
+                            ZIO.succeed(
+                              DynamoDBQuery.BatchGetItem.Response(Map("t" -> Chunk(itemA)), Map("t" -> tableGet("b")))
+                            )
+                          else ZIO.fail(boom)
+                        }
+                      )
+                    )
+          fiber  <- interp.run(batchGetAB.withBatchUnprocessedRetryPolicy(resubmitOnce)).fork
+          _      <- TestClock.adjust(100.millis)
+          result <- fiber.join
+        } yield assertTrue(
+          result.items == Map("t" -> Chunk(itemA)),
+          result.outcome == Batch.BatchOutcome.Failed(boom, Map("t" -> tableGet("b")), 1, 0)
+        )
+      },
+      test("a write failing on the first submission: every write outstanding") {
+        for {
+          interp <- makeInterp(batchWriteItemEffect = Some(ZIO.fail(boom)))
+          result <- interp.run(batchWriteAB)
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Failed(boom, Map("t" -> putsOf(itemA, itemB)), 0, 0))
+      },
+      test("a write failing on a resubmission: only the leftover writes outstanding") {
+        for {
+          calls  <- Ref.make(0)
+          interp <- makeInterp(batchWriteItemEffect =
+                      Some(
+                        calls.getAndUpdate(_ + 1).flatMap { n =>
+                          if (n == 0)
+                            ZIO.succeed(DynamoDBQuery.BatchWriteItem.Response(Some(Map("t" -> putsOf(itemB)))))
+                          else ZIO.fail(boom)
+                        }
+                      )
+                    )
+          fiber  <- interp.run(batchWriteAB.withBatchUnprocessedRetryPolicy(resubmitOnce)).fork
+          _      <- TestClock.adjust(100.millis)
+          result <- fiber.join
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Failed(boom, Map("t" -> putsOf(itemB)), 1, 0))
+      }
+    ),
     suite("withRetry — effect-level")(
       test("NoRetry does not retry on failure") {
         for {
@@ -276,13 +349,13 @@ object RetrySpec extends ZIOSpecDefault {
           result <- interp.run(
                       DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(i => DynamoDBQuery.putItem("t", i))
                     )
-        } yield assert(result)(isSubtype[Batch.WriteResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("returns Complete after retrying unprocessed items — TestClock controls time") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -306,13 +379,13 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.WriteResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("returns Incomplete when batch unprocessed retry policy exhausted") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -336,10 +409,10 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.WriteResult.Incomplete](anything))
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything))
       },
 
-      test("fatal error propagates as a failed effect, not WriteResult.Failed") {
+      test("fatal error propagates as a failed effect, not BatchOutcome.Failed") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(
@@ -365,7 +438,7 @@ object RetrySpec extends ZIOSpecDefault {
         } yield assertTrue(result.isFailure && n == 1)
       },
 
-      test("non-retryable error fails immediately — effectRetries and unprocessedRetries are both 0") {
+      test("non-retryable error fails immediately — errorRetries and unprocessedRetries are both 0") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(
@@ -387,13 +460,13 @@ object RetrySpec extends ZIOSpecDefault {
                     )
           n      <- calls.get
         } yield result match {
-          case Batch.WriteResult.Failed(_, unprocessedRetries, effectRetries) =>
+          case Batch.WriteResult(Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
             assertTrue(
               n == 1 &&
                 unprocessedRetries == 0 &&
-                effectRetries == 0
+                errorRetries == 0
             )
-          case _                                                              =>
+          case _                                                                                    =>
             assertTrue(false)
         }
       },
@@ -425,14 +498,14 @@ object RetrySpec extends ZIOSpecDefault {
           result <- fiber.join
           n      <- calls.get
         } yield result match {
-          case Batch.WriteResult.Failed(cause, unprocessedRetries, effectRetries) =>
+          case Batch.WriteResult(Batch.BatchOutcome.Failed(cause, _, unprocessedRetries, errorRetries)) =>
             assertTrue(
               cause.getMessage.contains("ProvisionedThroughputExceededException") &&
                 n == 3 &&                  // 3 effect-level calls via withRetryTracked
                 unprocessedRetries == 0 && // failed on the first batch submission (no batch unprocessed retries)
-                effectRetries == 2         // 2 retries after the initial attempt
+                errorRetries == 2          // 2 retries after the initial attempt
             )
-          case _                                                                  =>
+          case _                                                                                        =>
             assertTrue(false)
         }
       },
@@ -440,7 +513,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("withBatchUnprocessedRetryPolicy alone drives batch unprocessed retry even without a retryPolicy") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -464,13 +537,13 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.WriteResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("withBatchUnprocessedRetryPolicy takes precedence over withRetryPolicy for the batch unprocessed retry") {
         val item        = Item("id" -> "a")
         val unprocessed = Some(
-          Map("t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item)))
+          Map("t" -> Chunk[Batch.Write](Batch.Put(item)))
         )
         for {
           interp <- makeInterp(
@@ -495,7 +568,7 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.WriteResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("withBatchUnprocessedRetryPolicy does not enable the effect-level retry loop") {
@@ -520,9 +593,9 @@ object RetrySpec extends ZIOSpecDefault {
                     )
           n      <- calls.get
         } yield result match {
-          case Batch.WriteResult.Failed(_, unprocessedRetries, effectRetries) =>
-            assertTrue(n == 1 && unprocessedRetries == 0 && effectRetries == 0)
-          case _                                                              =>
+          case Batch.WriteResult(Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
+            assertTrue(n == 1 && unprocessedRetries == 0 && errorRetries == 0)
+          case _                                                                                    =>
             assertTrue(false)
         }
       }
@@ -773,7 +846,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("defaultRetryPolicy no longer resubmits a batch's unprocessed keys") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -789,7 +862,7 @@ object RetrySpec extends ZIOSpecDefault {
                     )
           result <-
             interp.run(DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id))))
-        } yield assert(result)(isSubtype[Batch.GetResult.Incomplete](anything))
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything))
       }
     ),
 
@@ -876,7 +949,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("onUnprocessedKeysRetry fires with unprocessed keys reshaped to Map[String, Set[PrimaryKey]]") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -912,7 +985,7 @@ object RetrySpec extends ZIOSpecDefault {
           _             <- TestClock.adjust(50.millis)
           result        <- fiber.join
           log           <- batchRetryLog.get
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything)) &&
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete) &&
           assertTrue(log == Chunk((Map("t" -> Set(PrimaryKey("id" -> "a"))), 0)))
       },
       test("onUnprocessedItemsRetry fires with puts/deletes split from the order-preserving Chunk[Write]") {
@@ -920,9 +993,9 @@ object RetrySpec extends ZIOSpecDefault {
         val putItem          = Item("id" -> "a", "name" -> "alice")
         val deleteKey        = PrimaryKey("id" -> "b")
         val unprocessedItems = ScalaMap(
-          "t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](
-            DynamoDBQuery.BatchWriteItem.Put(putItem),
-            DynamoDBQuery.BatchWriteItem.Delete(deleteKey)
+          "t" -> Chunk[Batch.Write](
+            Batch.Put(putItem),
+            Batch.Delete(deleteKey)
           )
         )
         for {
@@ -962,7 +1035,7 @@ object RetrySpec extends ZIOSpecDefault {
           _             <- TestClock.adjust(50.millis)
           result        <- fiber.join
           log           <- batchRetryLog.get
-        } yield assert(result)(isSubtype[Batch.WriteResult.Complete](anything)) &&
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete) &&
           assertTrue(
             log == Chunk((Map("t" -> Chunk(putItem)), Map("t" -> Chunk(deleteKey)), 0))
           )
@@ -1099,7 +1172,7 @@ object RetrySpec extends ZIOSpecDefault {
                         .withBatchUnprocessedRetryPolicy(backoff2x100ms)
                     )
           n      <- log.get
-        } yield assert(result)(isSubtype[Batch.GetResult.Incomplete](anything)) && assertTrue(n == 0)
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything)) && assertTrue(n == 0)
       },
       test("an empty quota ends a batch write's unprocessed retry with Incomplete") {
         val item = Item("id" -> "a")
@@ -1110,7 +1183,7 @@ object RetrySpec extends ZIOSpecDefault {
                         DynamoDBQuery.BatchWriteItem.Response(
                           Some(
                             Map(
-                              "t" -> Chunk[DynamoDBQuery.BatchWriteItem.Write](DynamoDBQuery.BatchWriteItem.Put(item))
+                              "t" -> Chunk[Batch.Write](Batch.Put(item))
                             )
                           )
                         ),
@@ -1125,7 +1198,7 @@ object RetrySpec extends ZIOSpecDefault {
                         .withBatchUnprocessedRetryPolicy(backoff2x100ms)
                     )
           n      <- log.get
-        } yield assert(result)(isSubtype[Batch.WriteResult.Incomplete](anything)) && assertTrue(n == 0)
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything)) && assertTrue(n == 0)
       },
       test("each unprocessed resubmission costs 5 tokens") {
         for {
@@ -1143,9 +1216,9 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(
-          isSubtype[Batch.GetResult.Incomplete](
-            hasField("unprocessedKeys", _.response.unprocessedKeys.nonEmpty, equalTo(true))
+        } yield assert(result.outcome)(
+          isSubtype[Batch.BatchOutcome.Incomplete[Map[String, Batch.TableGet]]](
+            hasField("unprocessed keys", _.unprocessed.nonEmpty, equalTo(true))
           )
         )
       },
@@ -1166,7 +1239,7 @@ object RetrySpec extends ZIOSpecDefault {
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
           full   <- quota.tryConsume(5)
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything)) && assertTrue(full)
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete) && assertTrue(full)
       }
     ),
 
@@ -1230,10 +1303,10 @@ object RetrySpec extends ZIOSpecDefault {
           result <- interp.run(
                       DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
                     )
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
-      test("fatal error propagates as a failed effect, not GetResult.Failed") {
+      test("fatal error propagates as a failed effect, not BatchOutcome.Failed") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(
@@ -1259,7 +1332,7 @@ object RetrySpec extends ZIOSpecDefault {
         } yield assertTrue(result.isFailure && n == 1)
       },
 
-      test("non-retryable error fails immediately — effectRetries and unprocessedRetries are both 0") {
+      test("non-retryable error fails immediately — errorRetries and unprocessedRetries are both 0") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(
@@ -1281,13 +1354,13 @@ object RetrySpec extends ZIOSpecDefault {
                     )
           n      <- calls.get
         } yield result match {
-          case Batch.GetResult.Failed(_, unprocessedRetries, effectRetries) =>
+          case Batch.GetResult(_, Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
             assertTrue(
               n == 1 &&
                 unprocessedRetries == 0 &&
-                effectRetries == 0
+                errorRetries == 0
             )
-          case _                                                            =>
+          case _                                                                                     =>
             assertTrue(false)
         }
       },
@@ -1295,7 +1368,7 @@ object RetrySpec extends ZIOSpecDefault {
       test("returns Complete after retrying unprocessed keys — TestClock controls time") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1322,7 +1395,7 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("items fetched in an earlier attempt are not lost after retrying the residual keys") {
@@ -1330,7 +1403,7 @@ object RetrySpec extends ZIOSpecDefault {
         val itemA           = Item("id" -> "a")
         val itemB           = Item("id" -> "b")
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "b")),
             projectionExpressionSet = Set.empty
           )
@@ -1362,17 +1435,16 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(
-          isSubtype[Batch.GetResult.Complete](
-            hasField("responses", _.response.responses.getOrElse("t", Chunk.empty), equalTo(Chunk(itemA, itemB)))
-          )
+        } yield assertTrue(
+          result.outcome == Batch.BatchOutcome.Complete,
+          result.items.getOrElse("t", Chunk.empty) == Chunk(itemA, itemB)
         )
       },
 
       test("withBatchUnprocessedRetryPolicy alone drives batch unprocessed retry even without a retryPolicy") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1399,13 +1471,13 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("withBatchUnprocessedRetryPolicy takes precedence over withRetryPolicy for the batch unprocessed retry") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
-          "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+          "t" -> Batch.TableGet(
             keysSet = Set(PrimaryKey("id" -> "a")),
             projectionExpressionSet = Set.empty
           )
@@ -1433,7 +1505,7 @@ object RetrySpec extends ZIOSpecDefault {
                       .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("withBatchUnprocessedRetryPolicy does not enable the effect-level retry loop") {
@@ -1458,9 +1530,9 @@ object RetrySpec extends ZIOSpecDefault {
                     )
           n      <- calls.get
         } yield result match {
-          case Batch.GetResult.Failed(_, unprocessedRetries, effectRetries) =>
-            assertTrue(n == 1 && unprocessedRetries == 0 && effectRetries == 0)
-          case _                                                            =>
+          case Batch.GetResult(_, Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
+            assertTrue(n == 1 && unprocessedRetries == 0 && errorRetries == 0)
+          case _                                                                                     =>
             assertTrue(false)
         }
       },
@@ -1473,7 +1545,7 @@ object RetrySpec extends ZIOSpecDefault {
                         .batchGetItem(List("a"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
                         .withRetryPolicy(backoff2x100ms)
                     )
-        } yield assert(result)(isSubtype[Batch.GetResult.Incomplete](anything))
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything))
       },
 
       test("defaultBatchUnprocessedRetryPolicy resubmits unprocessed keys when the query sets no policy") {
@@ -1488,7 +1560,7 @@ object RetrySpec extends ZIOSpecDefault {
               .fork
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything))
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
       test("withBatchUnprocessedRetryPolicy takes precedence over defaultBatchUnprocessedRetryPolicy") {
@@ -1502,7 +1574,7 @@ object RetrySpec extends ZIOSpecDefault {
                         .batchGetItem(List("a"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
                         .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
                     )
-        } yield assert(result)(isSubtype[Batch.GetResult.Incomplete](anything))
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything))
       },
 
       test("fromAsyncClient resubmits unprocessed keys by default") {
@@ -1517,7 +1589,7 @@ object RetrySpec extends ZIOSpecDefault {
           _      <- TestClock.adjust(20.seconds)
           result <- fiber.join
           n      <- calls.get
-        } yield assert(result)(isSubtype[Batch.GetResult.Complete](anything)) && assertTrue(n == 2)
+        } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete) && assertTrue(n == 2)
       },
 
       test("fromAsyncClient with defaultBatchUnprocessedRetryPolicy = None returns Incomplete") {
@@ -1531,10 +1603,28 @@ object RetrySpec extends ZIOSpecDefault {
           result <-
             interp.run(DynamoDBQuery.batchGetItem(List("a"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id))))
           n      <- calls.get
-        } yield assert(result)(isSubtype[Batch.GetResult.Incomplete](anything)) && assertTrue(n == 1)
+        } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything)) && assertTrue(n == 1)
       }
     )
   )
+
+  private val boom  = new RuntimeException("boom")
+  private val itemA = Item("id" -> "a")
+  private val itemB = Item("id" -> "b")
+
+  private def tableGet(ids: String*): Batch.TableGet =
+    Batch.TableGet(ids.map(id => PrimaryKey("id" -> id)).toSet, Set.empty)
+
+  private def putsOf(items: Item*): Chunk[Batch.Write] =
+    Chunk.fromIterable(items.map(Batch.Put(_)))
+
+  private val batchGetAB =
+    DynamoDBQuery.batchGetItem(List("a", "b"))(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
+
+  private val batchWriteAB = DynamoDBQuery.batchWriteItem(List(itemA, itemB))(DynamoDBQuery.putItem("t", _))
+
+  private val resubmitOnce =
+    RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = FiniteDuration(100, MILLISECONDS), jitter = false)
 
   private def countingBatchInterceptor(calls: Ref[Int]): BatchUnprocessedRetryInterceptor[Task] =
     new BatchUnprocessedRetryInterceptor[Task] {
@@ -1553,7 +1643,7 @@ object RetrySpec extends ZIOSpecDefault {
   private val unprocessedKeyA: DynamoDBQuery.BatchGetItem.Response =
     DynamoDBQuery.BatchGetItem.Response(unprocessedKeys =
       scala.collection.immutable.Map(
-        "t" -> DynamoDBQuery.BatchGetItem.TableGet(
+        "t" -> Batch.TableGet(
           keysSet = Set(PrimaryKey("id" -> "a")),
           projectionExpressionSet = Set.empty
         )

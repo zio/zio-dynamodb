@@ -81,7 +81,7 @@ can't reach — ordered by how much work each takes:
 
 ## What already stays Low-Level only
 
-Batch operations, table management, and `transactGetItems` have no High-Level wrapper — see
-[Batch Operations](crud/batch.md) and [Transactions](crud/transactions.md). None of that is
-*this* page's FP-modeling restriction. `transactWriteItems` is the exception — it accepts
-High-Level values directly.
+Table management and `transactGetItems` have no High-Level wrapper — see
+[Transactions](crud/transactions.md). None of that is *this* page's FP-modeling restriction.
+Batches have High-Level forms (`batchGet`, and High-Level writes in `batchWriteItem` — see
+[Batch Operations](crud/batch.md)), and `transactWriteItems` accepts High-Level values directly.

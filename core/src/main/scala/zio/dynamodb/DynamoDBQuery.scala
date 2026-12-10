@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.dynamodb.DynamoDBError.QueryBuilderError
-import zio.dynamodb.DynamoDBQuery.BatchWriteItem.{ Delete, Put }
+import zio.dynamodb.Batch.{ Delete, Put, TableGet }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.Utils.ListUtils
@@ -328,20 +328,22 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         )
     }
 
-  final def consistency(consistency: ConsistencyMode): DynamoDBQuery[In, Out] =
+  def consistency(consistency: ConsistencyMode): DynamoDBQuery[In, Out] =
     self match {
       case ZipPar(left, right, zippable)    =>
         ZipPar(left.consistency(consistency), right.consistency(consistency), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].consistency(consistency)
       case DynamoDBQuery.Map(query, mapper) =>
         DynamoDBQuery.Map(query.consistency(consistency), mapper)
-      case g: DynamoDBQuery.GetItem         =>
-        g.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case s: DynamoDBQuery.Scan            =>
         s.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
         q.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedParameter("consistency", "getItem/query/scan")
+      // Set on a batch, it applies to every table the batch reads, in place of what its gets asked for.
+      case b: DynamoDBQuery.BatchGetItem    =>
+        b.copy(requestItems = b.requestItems.map { case (table, get) => table -> get.copy(consistency = consistency) })
+          .asInstanceOf[DynamoDBQuery[In, Out]]
+      case _                                => unsupportedParameter("consistency", "getItem/query/scan/batchGetItem")
     }
 
   private[dynamodb] final def returns(returnValues: ReturnValues): DynamoDBQuery[In, Out] =
@@ -575,29 +577,14 @@ object DynamoDBQuery {
   /**
    * One `BatchGetItem` with a `getItem` per value. It executes to a [[Batch.GetResult]] -
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
-   * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` must return a `getItem`:
-   * anything else fails the batch when it runs, with that query's own error if it already
-   * failed (e.g. an unsupported request parameter), otherwise with `UnbatchableQuery`. The batch is sent as
-   * one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
+   * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
+   * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
+   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs.
+   * The batch is sent as one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
    */
-  def batchGetItem[In, A, B](
-    values: Iterable[A]
-  )(body: A => DynamoDBQuery[In, B]): DynamoDBQuery[Any, Batch.GetResult] =
+  def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] =
     values.foldLeft(BatchGetItem()) { (batch, a) =>
-      body(a) match {
-        case g: GetItem => batch + g
-        case f: Fail    => batch.withItemError(Some(f.error()))
-        case other      =>
-          batch.withItemError(
-            Some(
-              QueryBuilderError(
-                new QueryBuilderError.UnbatchableQuery(
-                  s"batchGetItem's callback must return a getItem, got ${other.getClass.getSimpleName}"
-                )
-              )
-            )
-          )
-      }
+      batch + body(a)
     }
 
   /**
@@ -628,7 +615,11 @@ object DynamoDBQuery {
     consistency: ConsistencyMode = ConsistencyMode.Weak,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     retryPolicy: Option[RetryPolicy] = None
-  ) extends Constructor[Any, Option[Item]]
+  ) extends Constructor[Any, Option[Item]] {
+    // Returns GetItem rather than DynamoDBQuery, so a get with a consistency set is still accepted where a GetItem
+    // is required (batchGetItem, transactGetItems).
+    override def consistency(consistency: ConsistencyMode): GetItem = copy(consistency = consistency)
+  }
 
   private[dynamodb] final case class PutItem(
     tableName: String,
@@ -761,7 +752,7 @@ object DynamoDBQuery {
   }
 
   private[dynamodb] final case class BatchGetItem(
-    requestItems: ScalaMap[String, BatchGetItem.TableGet] = ScalaMap.empty,
+    requestItems: ScalaMap[String, Batch.TableGet] = ScalaMap.empty,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     private[dynamodb] val orderedGetItems: Chunk[GetItem] =
       Chunk.empty, // track order of added GetItems for later unpacking
@@ -784,7 +775,7 @@ object DynamoDBQuery {
       val projectionExpressionSet: ScalaSet[ProjectionExpression[_, _]] = getItem.projections.toSet
       val existing                                                      = self.requestItems.get(tableName)
       val tableGet                                                      = existing match {
-        case None    => BatchGetItem.TableGet(ScalaSet(getItem.key), projectionExpressionSet, getItem.consistency)
+        case None    => Batch.TableGet(ScalaSet(getItem.key), projectionExpressionSet, getItem.consistency)
         case Some(t) =>
           t.copy(
             keysSet = t.keysSet + getItem.key,
@@ -808,10 +799,10 @@ object DynamoDBQuery {
     /*
      for each added GetItem, check it's key exists in the response and create a corresponding Optional Item value
      */
-    def toGetItemResponses(response: BatchGetItem.Response): Chunk[Option[Item]] = {
+    def toGetItemResponses(items: ScalaMap[String, Chunk[Item]]): Chunk[Option[Item]] = {
       val chunk: Chunk[Option[Item]] = orderedGetItems.foldLeft[Chunk[Option[Item]]](Chunk.empty) {
         case (chunk, getItem) =>
-          val responsesForTable: Chunk[Item] = response.responses.getOrElse(getItem.tableName, Chunk.empty[Item])
+          val responsesForTable: Chunk[Item] = items.getOrElse(getItem.tableName, Chunk.empty[Item])
           // What if the projection expression for responsesForTable doesn't include the primaryKey?
           // Shouldn't the responseForTable have only the requested item?
           val found: Option[Item]            = responsesForTable.find { item =>
@@ -858,11 +849,6 @@ object DynamoDBQuery {
         case _                                         => None
       }
 
-    final case class TableGet(
-      keysSet: ScalaSet[PrimaryKey],
-      projectionExpressionSet: ScalaSet[ProjectionExpression[_, _]],
-      consistency: ConsistencyMode = ConsistencyMode.Weak
-    )
     final case class Response(
       // Note - if a requested item does not exist, it is not returned in the result
       responses: ScalaMap[String, Chunk[Item]] = ScalaMap.empty,
@@ -871,10 +857,10 @@ object DynamoDBQuery {
   }
 
   private[dynamodb] final case class BatchWriteItem(
-    requestItems: ScalaMap[String, Chunk[BatchWriteItem.Write]] = ScalaMap.empty,
+    requestItems: ScalaMap[String, Chunk[Batch.Write]] = ScalaMap.empty,
     capacity: ReturnConsumedCapacity = ReturnConsumedCapacity.None,
     itemMetrics: ReturnItemCollectionMetrics = ReturnItemCollectionMetrics.None,
-    addList: Chunk[BatchWriteItem.Write] = Chunk.empty,
+    addList: Chunk[Batch.Write] = Chunk.empty,
     retryPolicy: Option[RetryPolicy] = None,
     // Governs only the batch unprocessed retry — independent of
     // `retryPolicy`, which governs the effect-level loop. See `.withBatchUnprocessedRetryPolicy`.
@@ -960,12 +946,9 @@ object DynamoDBQuery {
           )
         )
       )
-    sealed trait Write
-    final case class Delete(key: PrimaryKey) extends Write
-    final case class Put(item: Item)         extends Write
 
     final case class Response(
-      unprocessedItems: Option[ScalaMap[String, Chunk[BatchWriteItem.Write]]]
+      unprocessedItems: Option[ScalaMap[String, Chunk[Batch.Write]]]
     )
 
   }
@@ -995,7 +978,7 @@ object DynamoDBQuery {
     tableName: String,
     key: PrimaryKey,
     projections: ProjectionExpression[_, _]*
-  ): DynamoDBQuery[Any, Option[Item]] =
+  ): GetItem =
     GetItem(tableName, key, projections.toList)
 
   def deleteItem(tableName: String, key: PrimaryKey): ItemWriteBuilder[Any, Unit, WriteOp.Delete] =
