@@ -33,7 +33,8 @@ methods don't compile (see below); a `GetItem` built directly with those fields 
 
 A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `ConsistentRead`, so every
 get on a table must ask for the same consistency; gets on one table that differ fail the batch with an
-`UnbatchableQuery` problem.
+`UnbatchableQuery` problem. `.consistency` set on the whole batch applies to every table it reads, in place of what the
+gets asked for.
 
 A `batchGetItem` callback returns a plain `getItem`, optionally with `.consistency`; anything else doesn't
 compile - a mapped get, another request parameter such as `.capacity`, or a High-Level `get`, whose decoded
@@ -149,7 +150,8 @@ every such key reported. It executes to a `Batch.DecodedGetResult[K, A]`: each i
 in a query's `Page`, so one that doesn't decode is a `Left` rather than a failed batch, plus the same
 `BatchOutcome`, whose leftovers are your own values whose keys weren't read - pass them to the same call to
 resend them. Items come back in no particular order, and a key with no item has none. The batch's
-request parameters (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
+request parameters (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the
+result.
 
 ```scala mdoc:compile-only
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }

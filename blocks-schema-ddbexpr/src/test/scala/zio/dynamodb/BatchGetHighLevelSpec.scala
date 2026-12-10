@@ -87,6 +87,15 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
         val (_, interp) = runCanned(batchGet(customers)(List("c1", "c2", "c1"))(byId), Right(BatchGetItem.Response()))
         assertTrue(interp.sentKeys == List(Set(c1, c2)))
       },
+      test("a consistency set on the result is sent for the table") {
+        val (_, interp) = runCanned(
+          batchGet(customers)(List("c1"))(byId).consistency(ConsistencyMode.Strong),
+          Right(BatchGetItem.Response())
+        )
+        assertTrue(
+          interp.sentBatchGets.map(_.get("customers").map(_.consistency)) == List(Some(ConsistencyMode.Strong))
+        )
+      },
       test("it asks for the same projection as a High-Level get") {
         val (_, batchInterp) = runCanned(batchGet(customers)(List("c1"))(byId), Right(BatchGetItem.Response()))
         val (_, getInterp)   = runCanned(get(customers)(byId("c1")))

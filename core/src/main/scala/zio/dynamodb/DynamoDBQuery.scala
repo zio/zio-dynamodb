@@ -339,7 +339,11 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
         s.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
       case q: DynamoDBQuery.Query           =>
         q.copy(consistency = consistency).asInstanceOf[DynamoDBQuery[In, Out]]
-      case _                                => unsupportedParameter("consistency", "getItem/query/scan")
+      // Set on a batch, it applies to every table the batch reads, in place of what its gets asked for.
+      case b: DynamoDBQuery.BatchGetItem    =>
+        b.copy(requestItems = b.requestItems.map { case (table, get) => table -> get.copy(consistency = consistency) })
+          .asInstanceOf[DynamoDBQuery[In, Out]]
+      case _                                => unsupportedParameter("consistency", "getItem/query/scan/batchGetItem")
     }
 
   private[dynamodb] final def returns(returnValues: ReturnValues): DynamoDBQuery[In, Out] =

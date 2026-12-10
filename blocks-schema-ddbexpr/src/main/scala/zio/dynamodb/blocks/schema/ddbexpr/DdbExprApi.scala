@@ -359,7 +359,7 @@ trait DdbExprApiSyntax {
    * with every such key reported. A key shared by several values is read once, and they come back together if it's left
    * over; should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a
    * cause naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
-   * (`.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
+   * (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
    */
   def batchGet[K, From](table: Table[From])(values: Iterable[K])(
     key: K => DdbKeyExpr.PrimaryKey[From]

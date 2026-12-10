@@ -205,6 +205,25 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       ) && assert(batch.itemError)(isNone)
     },
+    test("a consistency set on the batch applies to every table it reads, in place of what the gets asked for") {
+      val batch = DynamoDBQuery
+        .batchGetItem(List(table1, table2))(table => GetItem(table, PrimaryKey("id" -> "a")))
+        .consistency(strong)
+      assert(batch)(
+        isSubtype[DynamoDBQuery.BatchGetItem](
+          hasField[DynamoDBQuery.BatchGetItem, Map[String, ConsistencyMode]](
+            "consistency per table",
+            _.requestItems.map { case (table, get) => table -> get.consistency },
+            equalTo(Map(table1 -> strong, table2 -> strong))
+          )
+        )
+      )
+    },
+    test("consistency on a batch write fails as unsupported: writes have no read consistency") {
+      assert(DynamoDBQuery.batchWriteItem(List(item1))(DynamoDBQuery.putItem(table1, _)).consistency(strong))(
+        failsAsUnsupported("consistency")
+      )
+    },
     test("gets on one table with different consistency fail the batch with UnbatchableQuery when run") {
       val batch = DynamoDBQuery.batchGetItem(List("a", "b")) { id =>
         val get = GetItem(table1, PrimaryKey("id" -> id))

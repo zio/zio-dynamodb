@@ -129,6 +129,21 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             .map(result => assertTrue(result.items.isEmpty, result.outcome == Batch.BatchOutcome.Complete))
         }
       },
+      test("batchGet with a strongly consistent read sees a write made just before it") {
+        withSingleIdKeyTable { (tableName, interpreter) =>
+          val table = DdbExprApi.Table[Task](tableName)
+          for {
+            _      <- interpreter.run(DdbExprApi.put(table, Task("t1", Priority.High)))
+            result <-
+              interpreter.run(
+                DdbExprApi.batchGet(table)(List("t1"))(Task.id.partitionKey === _).consistency(ConsistencyMode.Strong)
+              )
+          } yield assertTrue(
+            result.items == Chunk(Right(Task("t1", Priority.High))),
+            result.outcome == Batch.BatchOutcome.Complete
+          )
+        }
+      },
       test("batchGet reads and decodes several items in one call; a key with no item has none") {
         withSingleIdKeyTable { (tableName, interpreter) =>
           val table = DdbExprApi.Table[Task](tableName)
