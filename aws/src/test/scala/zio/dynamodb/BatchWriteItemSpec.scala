@@ -205,7 +205,7 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
   // outcome, unlike single-item CRUD ops). interp.run(batchQuery) itself never fails here;
   // only a fatal (non-NonFatal) error would propagate as a failed effect.
   private val errorPropagationSuite = suite("error propagation")(
-    test("non-retryable exception from client is captured as WriteResult.Failed, not a failed effect") {
+    test("non-retryable exception from client is captured as BatchOutcome.Failed, not a failed effect") {
       val boom   = new RuntimeException("ValidationException: invalid attribute")
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))
@@ -216,7 +216,7 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
         )
       )
     },
-    test("IO error (not a DynamoDB throttle) is captured as WriteResult.Failed, not a failed effect") {
+    test("IO error (not a DynamoDB throttle) is captured as BatchOutcome.Failed, not a failed effect") {
       val boom   = new java.io.IOException("connection reset")
       val interp = new DummyIOInterpreter(failingClient(boom))
       val query  = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))
@@ -225,7 +225,7 @@ object BatchWriteItemSpec extends ZIOSpecDefault {
         isSubtype[Batch.BatchOutcome.Failed[_]](hasField("cause", _.cause, isSubtype[java.io.IOException](anything)))
       )
     },
-    test("fatal error (OutOfMemoryError) propagates as a failed effect, not WriteResult.Failed") {
+    test("fatal error (OutOfMemoryError) propagates as a failed effect, not BatchOutcome.Failed") {
       val boom                      = new OutOfMemoryError("heap space")
       val interp                    = new DummyIOInterpreter(failingClient(boom))
       val query                     = DynamoDBQuery.batchWriteItem(List(Item("id" -> "a")))(item => DynamoDBQuery.putItem("t", item))

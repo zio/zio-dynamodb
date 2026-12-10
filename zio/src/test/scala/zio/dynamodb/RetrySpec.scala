@@ -412,7 +412,7 @@ object RetrySpec extends ZIOSpecDefault {
         } yield assert(result.outcome)(isSubtype[Batch.BatchOutcome.Incomplete[_]](anything))
       },
 
-      test("fatal error propagates as a failed effect, not WriteResult.Failed") {
+      test("fatal error propagates as a failed effect, not BatchOutcome.Failed") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(
@@ -1306,7 +1306,7 @@ object RetrySpec extends ZIOSpecDefault {
         } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete)
       },
 
-      test("fatal error propagates as a failed effect, not GetResult.Failed") {
+      test("fatal error propagates as a failed effect, not BatchOutcome.Failed") {
         for {
           calls  <- Ref.make(0)
           interp <- makeInterp(

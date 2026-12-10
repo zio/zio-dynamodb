@@ -105,9 +105,9 @@ object BatchSpec extends DynamoDBLocalSpec {
         } yield result
       },
 
-      test("duplicate key in the same call surfaces as WriteResult.Failed, not a silent collapse") {
+      test("duplicate key in the same call surfaces as BatchOutcome.Failed, not a silent collapse") {
         // AWS rejects a duplicate key within one BatchWriteItem call with a 400
-        // DynamoDbException; batch ops surface that as a WriteResult.Failed value, not a
+        // DynamoDbException; batch ops surface that as a BatchOutcome.Failed value, not a
         // failed effect.
         for {
           client <- ZIO.service[DynamoDbAsyncClient]
