@@ -41,6 +41,7 @@ class AwsCodecsBench extends BaseBenchmark {
   var putItemQueries: List[DynamoDBQuery.PutItem] = uninitialized
   var getItemResponses: List[GetItemResponse]     = uninitialized
   var putItemResponses: List[PutItemResponse]     = uninitialized
+  var listItemResponses: List[GetItemResponse]    = uninitialized
 
   @Setup
   def setup(): Unit = {
@@ -70,6 +71,20 @@ class AwsCodecsBench extends BaseBenchmark {
       GetItemResponse.builder().item(awsItem).build()
     }.toList
 
+    // An item holding a list of 10 strings and a list of 3 maps, to measure decoding lists.
+    listItemResponses = (1 to size).map { i =>
+      val tags    = (1 to 10).map(t => AwsAttrValue.builder().s(s"tag-$t").build()).asJava
+      val entries = (1 to 3).map { e =>
+        AwsAttrValue.builder().m(Map("n" -> AwsAttrValue.builder().n(e.toString).build()).asJava).build()
+      }.asJava
+      val awsItem = Map(
+        "id"      -> AwsAttrValue.builder().s(s"user-$i").build(),
+        "tags"    -> AwsAttrValue.builder().l(tags).build(),
+        "entries" -> AwsAttrValue.builder().l(entries).build()
+      ).asJava
+      GetItemResponse.builder().item(awsItem).build()
+    }.toList
+
     putItemResponses = (1 to size).map { _ =>
       PutItemResponse.builder().build()
     }.toList
@@ -82,6 +97,10 @@ class AwsCodecsBench extends BaseBenchmark {
   // GetItem decode: AWS SDK GetItemResponse → domain Option[Item]
   @Benchmark def decodingGetItem: List[Option[Item]] =
     getItemResponses.map(AwsCodecs.fromGetItemResponse)
+
+  // GetItem decode of an item holding lists
+  @Benchmark def decodingListItem: List[Option[Item]] =
+    listItemResponses.map(AwsCodecs.fromGetItemResponse)
 
   // PutItem encode: domain query → AWS SDK PutItemRequest
   @Benchmark def encodingPutItem: List[PutItemRequest] =

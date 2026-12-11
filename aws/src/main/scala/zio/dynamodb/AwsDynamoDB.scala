@@ -176,7 +176,7 @@ private[dynamodb] object AwsCodecs {
       )
     else if (av.hasSs) Some(AttributeValue.StringSet(av.ss.asScala.toSet))
     else if (av.hasNs) Some(AttributeValue.NumberSet(av.ns.asScala.map(BigDecimal(_)).toSet))
-    else if (av.hasL) Some(AttributeValue.List(av.l.asScala.flatMap(fromAwsAttrValue)))
+    else if (av.hasL) Some(fromAwsList(av.l))
     else if (av.hasM)
       // Keys come as Predef.String; wrap in AttributeValue.String for the Map key type
       Some(
@@ -185,6 +185,22 @@ private[dynamodb] object AwsCodecs {
         )
       )
     else None
+
+  // An immutable Seq, so a decoded list equals one built with a Chunk or an ArraySeq both ways round: Chunk's equals
+  // accepts only an immutable Seq, so a mutable Buffer here would equal a Chunk-built list in one direction only.
+  private def fromAwsList(values: java.util.List[AwsAttrValue]): AttributeValue.List = {
+    val out = new Array[AttributeValue](values.size)
+    var n   = 0
+    val it  = values.iterator
+    while (it.hasNext)
+      fromAwsAttrValue(it.next()) match {
+        case Some(v) => out(n) = v; n += 1
+        case None    => ()
+      }
+    AttributeValue.List(
+      scala.collection.immutable.ArraySeq.unsafeWrapArray(if (n == out.length) out else java.util.Arrays.copyOf(out, n))
+    )
+  }
 
   // AttrMap ↔ AWS item map (Predef.String keys)
   def toAwsItem(attrMap: AttrMap): JMap[String, AwsAttrValue] = {
