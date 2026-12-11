@@ -87,12 +87,10 @@ object DynamoDBCodecDeriverVersionSpecificSpec extends ZIOSpecDefault {
 
   opaque type InvoiceId = String
   object InvoiceId:
-    given Schema[InvoiceId]         = Schema.string
     def apply(s: String): InvoiceId = s
 
   opaque type Quantity = Int
   object Quantity:
-    given Schema[Quantity]      = Schema.int
     def apply(n: Int): Quantity = n
 
   case class LineItem(invoiceId: InvoiceId, qty: Quantity) derives Schema

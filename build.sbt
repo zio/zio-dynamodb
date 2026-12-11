@@ -7,14 +7,18 @@ addCommandAlias("cov", "; coverage; test; coverageAggregate")
 
 val zioVersion        = "2.1.27"
 val zioPreludeVersion = "1.0.0-RC48"
-val zioBlocksVersion  = "0.0.56"
+// A snapshot with zio/zio-blocks#2033 (optic literal comparisons use the field's own schema), resolved from Central
+// Snapshots below. Temporary: RC1 must use the first zio-blocks release that includes it, since a release on Maven
+// Central can't depend on a snapshot.
+val zioBlocksVersion  = "0.0.58+7-5976462e-SNAPSHOT"
 val awsSdkVersion     = "2.56.0"
 val catsEffectVersion = "3.7.1"
 val fs2Version        = "3.14.0"
 val scala213Version   = "2.13.18"
-val scala3Version     = "3.3.9" // Scala 3.3 LTS
+val scala3Version     = "3.9.0" // Scala 3.9 LTS
 
 ThisBuild / version       := "3.0.0-SNAPSHOT"
+ThisBuild / resolvers += "Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/"
 ThisBuild / organization  := "dev.zio"
 // Scala 3 LTS is the primary/default version; later Scala 3 compilers read its artifacts. 2.13 is the
 // secondary cross-build target. `benchmarks` is Scala 3 only: it isn't in root's aggregate, so `+` /
@@ -41,7 +45,8 @@ ThisBuild / scalacOptions ++= {
         "-Wconf:msg=`_` is deprecated for wildcard arguments:s",
         "-Wconf:msg=Ignoring .*this.* qualifier:s",
         "-Wconf:msg=Implicit parameters should be provided with a `using` clause:s",
-        "-Wconf:msg=The syntax `.*` is no longer supported for vararg splices:s"
+        "-Wconf:msg=The syntax `.*` is no longer supported for vararg splices:s",
+        "-Wconf:msg=The trailing ` _` for eta-expansion is unnecessary:s"
       )
     case _            => Seq.empty
   }

@@ -197,16 +197,11 @@ object CodecPathSpec extends ZIOSpecDefault {
   // first test also stands in for the key-condition name-resolution path.
 
   opaque type ProductSku = String
-  object ProductSku:
-    given Schema[ProductSku] = Schema.string
 
   @Modifier.fieldNaming("snake_case")
   final case class Packaging(boxType: String) derives Schema
 
   opaque type Boxed = Packaging
-  object Boxed:
-    // Packaging's own given, by name: inside this object Boxed = Packaging, so summon could pick this given itself
-    given Schema[Boxed] = Packaging.derived$Schema
 
   final case class Widget(productSku: ProductSku, packaging: Boxed) derives Schema
 

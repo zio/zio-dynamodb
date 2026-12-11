@@ -26,9 +26,10 @@ import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
  */
 object WrappedScalarsOpaqueType {
 
+  // No `given Schema[WidgetId]`: the record's derived schema sees through the opaque type, and comparisons encode the
+  // literal with the field's own schema.
   opaque type WidgetId = String
   object WidgetId {
-    given Schema[WidgetId]         = Schema.string
     def apply(s: String): WidgetId = s
   }
 

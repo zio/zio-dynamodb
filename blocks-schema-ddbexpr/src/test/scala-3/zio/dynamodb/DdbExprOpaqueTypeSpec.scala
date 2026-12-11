@@ -28,12 +28,10 @@ import zio.test.Assertion._
 // Defined at file scope to avoid macro circular init with CompanionOptics.
 opaque type InvoiceId = String
 object InvoiceId:
-  given Schema[InvoiceId]         = Schema.string
   def apply(s: String): InvoiceId = s
 
 opaque type Amount = Int
 object Amount:
-  given Schema[Amount]      = Schema.int
   def apply(n: Int): Amount = n
 
 case class Invoice(id: InvoiceId, amount: Amount) derives Schema
