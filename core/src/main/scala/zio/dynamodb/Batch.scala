@@ -101,6 +101,71 @@ object Batch {
     outcome: BatchOutcome[Chunk[K]]
   )
 
-  private[dynamodb] val CompleteWrite: WriteResult  = WriteResult(BatchOutcome.Complete)
-  private[dynamodb] val CompleteEmptyGet: GetResult = GetResult(Map.empty, BatchOutcome.Complete)
+  /** A [[DynamoDBQuery.batchWrite]]: leftovers are the caller's own values whose writes weren't confirmed. */
+  final case class ValueWriteResult[+K](outcome: BatchOutcome[Chunk[K]])
+
+  private[dynamodb] val CompleteWrite: WriteResult                    = WriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteEmptyGet: GetResult                   = GetResult(Map.empty, BatchOutcome.Complete)
+  private[dynamodb] val CompleteValueWrite: ValueWriteResult[Nothing] = ValueWriteResult(BatchOutcome.Complete)
+
+  // `values`, `tables` and `writes` line up by position: the result is only mapped when every write built, so each
+  // value added exactly one write.
+  private[dynamodb] def valueWriteResult[K](
+    values: Iterable[K],
+    tables: Chunk[String],
+    writes: Chunk[Write]
+  ): WriteResult => ValueWriteResult[K] = { result =>
+    result.outcome match {
+      case BatchOutcome.Complete                                                     => CompleteValueWrite
+      case BatchOutcome.Incomplete(unprocessed)                                      =>
+        val left       = valuesFor(unprocessed, values, tables, writes)
+        // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
+        // the response can't be trusted, so the batch is Failed, with a cause naming the writes; there were no failed
+        // calls, so no retries to count.
+        val unexpected = unexpectedWrites(unprocessed, tables, writes)
+        if (unexpected.isEmpty) ValueWriteResult(BatchOutcome.Incomplete(left))
+        else ValueWriteResult(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
+      case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
+        // Outstanding is what this batch sent, so every write matches a value.
+        ValueWriteResult(
+          BatchOutcome.Failed(cause, valuesFor(outstanding, values, tables, writes), unprocessedRetries, errorRetries)
+        )
+    }
+  }
+
+  // The values whose write, under its table, is among `leftovers`.
+  private def valuesFor[K](
+    leftovers: Map[String, Chunk[Write]],
+    values: Iterable[K],
+    tables: Chunk[String],
+    writes: Chunk[Write]
+  ): Chunk[K] = {
+    val leftoverSets = leftovers.map { case (table, ws) => table -> ws.toSet }
+    val out          = zio.blocks.chunk.ChunkBuilder.make[K]()
+    val it           = values.iterator
+    var i            = 0
+    while (it.hasNext) {
+      val value = it.next()
+      if (leftoverSets.get(tables(i)).exists(_.contains(writes(i)))) out.addOne(value)
+      i += 1
+    }
+    out.result()
+  }
+
+  // The leftover writes this batch didn't send under that table.
+  private def unexpectedWrites(
+    leftovers: Map[String, Chunk[Write]],
+    tables: Chunk[String],
+    writes: Chunk[Write]
+  ): List[(String, Write)] = {
+    val sent = tables.iterator.zip(writes.iterator).toSet
+    leftovers.toList.flatMap { case (table, ws) => ws.toList.collect { case w if !sent((table, w)) => table -> w } }
+  }
+
+  private def unexpectedWritesError(writes: List[(String, Write)]): IllegalStateException =
+    new IllegalStateException(
+      "batchWrite: DynamoDB returned unprocessed writes that weren't in the request: " +
+        s"${writes.map { case (table, write) => s"$write on '$table'" }.mkString(", ")}. This is a bug in zio-dynamodb " +
+        "or an unexpected DynamoDB response."
+    )
 }

@@ -33,7 +33,8 @@ import zio.test.Assertion._
  * High-Level `put` / `deleteFrom` as the items of a Low-Level `batchWriteItem`: each write goes
  * through the table's codec (so a renamed key field is respected), Low-Level `putItem` /
  * `deleteItem` still work alongside them, and only plain puts and deletes compile - the batch has
- * no conditions, ReturnValues or updates. The batch itself (`Batch.WriteResult`) stays Low-Level.
+ * no conditions, ReturnValues or updates. `batchWriteItem`'s leftovers are stored items; `batchWrite`'s are the
+ * caller's own values.
  */
 object BatchWriteHighLevelSpec extends ZIOSpecDefault {
 
@@ -160,6 +161,53 @@ object BatchWriteHighLevelSpec extends ZIOSpecDefault {
         namesBatchable(where) && namesBatchable(returning) && namesBatchable(upd) &&
         assertTrue(plain.isRight, whereAlone.isRight, returningAlone.isRight, updAlone.isRight)
       }
+    },
+    test("batchWrite hands back the models whose puts are left over, matched through the renamed key") {
+      val interp = new CannedItemInterpreter(
+        None,
+        batchWrites = List(
+          CannedItemInterpreter.batchWriteReply(
+            Map("customers" -> Chunk(Batch.Put(Item("customer_id" -> "c2", "name" -> "Grace"))))
+          )
+        )
+      )
+      val result =
+        interp
+          .run(
+            DynamoDBQuery
+              .batchWrite(List(ada, grace))(c => put(customers, c))
+              .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
+          )
+          .unsafeRun()
+      assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk(grace)))
+    },
+    test("batchWrite hands back the ids whose deletes are left over") {
+      val interp = new CannedItemInterpreter(
+        None,
+        batchWrites = List(
+          CannedItemInterpreter.batchWriteReply(
+            Map("customers" -> Chunk(Batch.Delete(PrimaryKey("customer_id" -> "c1"))))
+          )
+        )
+      )
+      val result =
+        interp
+          .run(
+            DynamoDBQuery
+              .batchWrite(List("c1", "c2"))(id => deleteFrom(customers)(Customer.id.partitionKey === id))
+              .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
+          )
+          .unsafeRun()
+      assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c1")))
+    },
+    test("batchWrite fails in F, reporting every write that doesn't build, rather than returning a result") {
+      val q = DynamoDBQuery.batchWrite(List(1, 2)) {
+        case 1 => put(notARecord, ada)
+        case _ => deleteFrom(notARecord)(Customer.id.partitionKey === "c2")
+      }
+      assert(scala.util.Try(new CannedItemInterpreter(None).run(q).unsafeRun()).toEither)(
+        isLeft(hasProblemKinds(classOf[UnencodableValue], classOf[InvalidPath]))
+      )
     }
   )
 }

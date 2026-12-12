@@ -603,6 +603,33 @@ object DynamoDBQuery {
       batch + body(a)
     }
 
+  /**
+   * [[batchWriteItem]], with the leftovers as your own values: a value is left over when its write wasn't confirmed,
+   * so the leftovers go straight back into the same call. It executes to a [[Batch.ValueWriteResult]]. `body` takes
+   * the same writes as [[batchWriteItem]]; values whose writes are identical are left over together.
+   */
+  def batchWrite[A](values: Iterable[A])(
+    body: A => WriteBuilder[_, Unit, _ <: WriteOp.Batchable]
+  ): DynamoDBQuery[Any, Batch.ValueWriteResult[A]] = {
+    // Leftovers are matched back to the values by position when the result is mapped, so a collection that could
+    // change after this call is copied.
+    val stable: Iterable[A] = values match {
+      case immutableValues: scala.collection.immutable.Iterable[A @unchecked] => immutableValues
+      case other                                                              => Chunk.fromIterable(other)
+    }
+    val tables              = zio.blocks.chunk.ChunkBuilder.make[String]()
+    val batch               = stable.foldLeft(BatchWriteItem()) { (batch, a) =>
+      val write = body(a)
+      write.write match {
+        case p: PutItem    => tables.addOne(p.tableName)
+        case d: DeleteItem => tables.addOne(d.tableName)
+        case _             => () // fails the batch when it runs, so the result is never mapped
+      }
+      batch + write
+    }
+    batch.map(Batch.valueWriteResult(stable, tables.result(), batch.addList))
+  }
+
   sealed trait Constructor[-In, +A] extends DynamoDBQuery[In, A]
 
   sealed trait Write[-In, +A] extends Constructor[In, A]
