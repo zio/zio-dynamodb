@@ -24,7 +24,7 @@ import java.util.{ HashMap => JHashMap }
 import scala.collection.immutable.ArraySeq
 
 // An item AWS hands back (an unprocessed write, say) is decoded into different collections than the ones the item was
-// built with - a List's values come back in a mutable Buffer, a Map's in an immutable Map - yet it must equal, and hash
+// built with - a List's values come back in an ArraySeq, a Map's in an immutable Map - yet it must equal, and hash
 // like, the item that was sent, so a returned write can be found among the writes a batch sent.
 object AwsItemRoundTripEqualitySpec extends ZIOSpecDefault {
 

@@ -32,8 +32,8 @@ class BatchBench {
   private val items = (1 to 25).map(i => Item("id" -> i.toString, "name" -> "b")).toList
   private val ids   = (1 to 100).map(_.toString).toList
 
-  private val prebuiltWrite = DynamoDBQuery.batchWriteItem(items)(DynamoDBQuery.putItem(table, _))
-  private val prebuiltGet   = DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
+  private val prebuiltWrite      = DynamoDBQuery.batchWriteItem(items)(DynamoDBQuery.putItem(table, _))
+  private val prebuiltGet        = DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
   private val prebuiltValueWrite = DynamoDBQuery.batchWrite(items)(DynamoDBQuery.putItem(table, _))
 
   @Benchmark def batchWrite25ConstructOnly: DynamoDBQuery[_, _] =
