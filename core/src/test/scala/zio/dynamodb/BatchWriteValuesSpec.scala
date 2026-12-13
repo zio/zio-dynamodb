@@ -174,6 +174,35 @@ object BatchWriteValuesSpec extends ZIOSpecDefault {
         result.outcome == Batch.BatchOutcome.Failed(boom, Chunk[Change](Remove("c2")), 1, 0)
       )
     },
+    test("a write that wasn't in the request, still outstanding when a resubmission fails, is named in the cause") {
+      val foreign          = Batch.Delete(PrimaryKey("id" -> "c9"))
+      val resubmitOnce     = RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = 1.millis, jitter = false)
+      val (result, interp) = runCanned(
+        batchWrite(List(Upsert("c1"), Upsert("c2")))(write).withBatchUnprocessedRetryPolicy(resubmitOnce),
+        CannedItemInterpreter.batchWriteReply(Map("customers" -> Chunk(written(Upsert("c2"))._2, foreign))),
+        Left(boom)
+      )
+      assert(interp.sentBatchWrites.size)(equalTo(2)) &&
+      assert(result.outcome)(
+        isSubtype[Batch.BatchOutcome.Failed[Chunk[Change]]](
+          hasField[Batch.BatchOutcome.Failed[Chunk[Change]], Throwable](
+            "cause",
+            _.cause,
+            isSubtype[IllegalStateException](hasMessage(containsString("c9")) && hasThrowableCause(equalTo(boom)))
+          ) &&
+            hasField[Batch.BatchOutcome.Failed[Chunk[Change]], Chunk[Change]](
+              "outstanding",
+              _.outstanding,
+              equalTo(Chunk[Change](Upsert("c2")))
+            ) &&
+            hasField[Batch.BatchOutcome.Failed[Chunk[Change]], (Int, Int)](
+              "retries",
+              f => (f.unprocessedRetries, f.errorRetries),
+              equalTo((1, 0))
+            )
+        )
+      )
+    },
     test("no values is Complete, with no call") {
       val (result, interp) = runCanned(batchWrite(List.empty[Change])(write))
       assertTrue(result.outcome == Batch.BatchOutcome.Complete, interp.requests.isEmpty)

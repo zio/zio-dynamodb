@@ -147,11 +147,16 @@ object Batch {
         // calls, so no retries to count.
         val unexpected = unexpectedWrites(unprocessed, tables, sent)
         if (unexpected.isEmpty) WriteResultOf(BatchOutcome.Incomplete(left))
-        else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
+        else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected, null), left, 0, 0))
       case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
-        // Outstanding is what this batch sent, so every write matches a value.
-        val left = valuesFor(outstanding, values, tables, writes.map(asSent))
-        WriteResultOf(BatchOutcome.Failed(cause, left, unprocessedRetries, errorRetries))
+        // After a resubmission, outstanding is what DynamoDB last returned as unprocessed, so it is checked the same
+        // way. Writes the batch didn't send make the cause an exception naming them, with the call's own error as its
+        // cause, as on the Incomplete path.
+        val sent       = writes.map(asSent)
+        val left       = valuesFor(outstanding, values, tables, sent)
+        val unexpected = unexpectedWrites(outstanding, tables, sent)
+        val reported   = if (unexpected.isEmpty) cause else unexpectedWritesError(unexpected, cause)
+        WriteResultOf(BatchOutcome.Failed(reported, left, unprocessedRetries, errorRetries))
     }
   }
 
@@ -224,10 +229,12 @@ object Batch {
     case other                  => Some(other)
   }
 
-  private def unexpectedWritesError(writes: List[(String, Write)]): IllegalStateException =
+  // `cause` is the failed call's own error, or null when no call failed.
+  private def unexpectedWritesError(writes: List[(String, Write)], cause: Throwable): IllegalStateException =
     new IllegalStateException(
       "batchWrite: DynamoDB returned unprocessed writes that weren't in the request: " +
         s"${writes.map { case (table, write) => s"$write on '$table'" }.mkString(", ")}. This is a bug in zio-dynamodb " +
-        "or an unexpected DynamoDB response."
+        "or an unexpected DynamoDB response.",
+      cause
     )
 }
