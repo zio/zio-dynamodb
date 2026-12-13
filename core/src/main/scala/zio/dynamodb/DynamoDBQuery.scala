@@ -643,8 +643,11 @@ object DynamoDBQuery {
       }
       batch = batch + write
     }
-    val tables                                          = if (perValue eq null) Chunk.empty[String] else perValue.result()
-    batch.map(Batch.valueWriteResult(stable, firstTable, tables, batch.addList))
+    val tables                                          =
+      if (perValue ne null) Batch.ValueTables.ByPosition(perValue.result())
+      else if (firstTable ne null) Batch.ValueTables.One(firstTable)
+      else Batch.ValueTables.NoValues
+    batch.map(Batch.valueWriteResult(stable, tables, batch.addList))
   }
 
   sealed trait Constructor[-In, +A] extends DynamoDBQuery[In, A]
