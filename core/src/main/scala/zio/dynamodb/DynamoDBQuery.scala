@@ -575,7 +575,7 @@ object DynamoDBQuery {
   private[dynamodb] final case class Succeed[A](value: () => A) extends Constructor[Any, A]
 
   /**
-   * One `BatchGetItem` with a `getItem` per value. It executes to a [[Batch.GetResult]] -
+   * One `BatchGetItem` with a `getItem` per value. Running it gives a [[Batch.GetResult]] -
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
    * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
@@ -588,7 +588,7 @@ object DynamoDBQuery {
     }
 
   /**
-   * One `BatchWriteItem` with a put or delete per value. It executes to a [[Batch.WriteResult]]
+   * One `BatchWriteItem` with a put or delete per value. Running it gives a [[Batch.WriteResult]]
    * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request, so
    * AWS's limit of 25 writes per call applies.
    *
@@ -604,9 +604,9 @@ object DynamoDBQuery {
     }
 
   /**
-   * [[batchWriteItem]], with the leftovers as your own values: a value is left over when its write wasn't confirmed,
-   * so the leftovers go straight back into the same call. It executes to a [[Batch.WriteResultOf]]. `body` takes
-   * the same writes as [[batchWriteItem]]; values whose writes are identical are left over together.
+   * [[batchWriteItem]], with the leftovers as your own values, so they go straight back into the same call. Running
+   * it gives a [[Batch.WriteResultOf]]. `body` takes the same writes as [[batchWriteItem]]; values whose writes are
+   * identical are left over together.
    */
   def batchWrite[A](values: Iterable[A])(
     body: A => WriteBuilder[_, Unit, _ <: WriteOp.Batchable]

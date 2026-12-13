@@ -139,8 +139,8 @@ and a resent delete removes an item that was written again.
 ## batchWrite
 
 `batchWrite(values)(body)` takes the same values and callback as `batchWriteItem` - Low-Level or High-Level puts and
-deletes, on any tables - but its leftovers are your own values whose writes weren't confirmed, so they go straight
-back into the same call. It executes to a `Batch.WriteResultOf[A]`:
+deletes, on any tables - but its leftovers are your own values, so they go straight back into the same call.
+Running it gives a `Batch.WriteResultOf[A]`:
 
 ```scala
 final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
@@ -177,10 +177,9 @@ High-Level `batchGet`, the leftovers are your own values: pass them to the same 
 To read models from one table in a batch, use `batchGet(table)(values)(value => key)`, the same shape as
 `batchGetItem`. Each value's key is a typed key expression, resolved through the table's codec as with
 `get`, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs, with
-every such key reported. It executes to a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
+every such key reported. Running it gives a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
 in a query's `Page`, so one that doesn't decode is a `Left` rather than a failed batch, plus the same
-`BatchOutcome`, whose leftovers are your own values whose keys weren't read - pass them to the same call to
-resend them. Items come back in no particular order, and a key with no item has none. The batch's
+`BatchOutcome`, whose leftovers are your own values - pass them to the same call to resend them. Items come back in no particular order, and a key with no item has none. The batch's
 request parameters (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the
 result.
 

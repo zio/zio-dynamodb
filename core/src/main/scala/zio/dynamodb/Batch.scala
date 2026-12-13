@@ -80,28 +80,36 @@ object Batch {
   }
 
   /**
-   * A batch get: the items read, per table, and per-table leftovers with their projection and consistency.
-   * A key with no item in the table has no entry in `items`.
+   * The result of running a [[DynamoDBQuery.batchGetItem]]: the items read, per table, and how the batch ended, with
+   * per-table leftovers that keep their projection and consistency. A key with no item in the table has no entry in
+   * `items`.
    */
   final case class GetResult(
     items: Map[String, Chunk[Item]],
     outcome: BatchOutcome[Map[String, TableGet]]
   )
 
-  /** Any batch write, of Low-Level or High-Level items: a write returns nothing, so the result is only how it ended. */
+  /**
+   * The result of running a [[DynamoDBQuery.batchWriteItem]], of Low-Level or High-Level items: a write returns
+   * nothing, so it holds only how the batch ended.
+   */
   final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[Write]]])
 
   /**
-   * A High-Level batch get on one table: each item decoded on its own, so one that doesn't decode is a `Left` rather
-   * than a failed batch. Leftovers are the caller's own values (`K`) whose keys weren't read, so they can be passed
-   * straight back to the same call. Items come back in no particular order; a key with no item in the table has none.
+   * The result of running a High-Level `batchGet` on one table: each item decoded on its own, so one that doesn't
+   * decode is a `Left` rather than a failed batch, and how the batch ended, with the leftovers as the caller's own
+   * values (`K`), so they can be passed straight back to the same call. Items come back in no particular order; a key
+   * with no item in the table has none.
    */
   final case class DecodedGetResult[+K, +A](
     items: Chunk[Either[DecodingError, A]],
     outcome: BatchOutcome[Chunk[K]]
   )
 
-  /** A [[DynamoDBQuery.batchWrite]]: leftovers are the caller's own values whose writes weren't confirmed. */
+  /**
+   * The result of running a [[DynamoDBQuery.batchWrite]]: how the batch ended, with the leftovers as the caller's own
+   * values, so they can be passed straight back to the same call.
+   */
   final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
 
   private[dynamodb] val CompleteWrite: WriteResult              = WriteResult(BatchOutcome.Complete)
