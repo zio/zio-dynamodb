@@ -140,10 +140,10 @@ and a resent delete removes an item that was written again.
 
 `batchWrite(values)(body)` takes the same values and callback as `batchWriteItem` - Low-Level or High-Level puts and
 deletes, on any tables - but its leftovers are your own values whose writes weren't confirmed, so they go straight
-back into the same call. It executes to a `Batch.ValueWriteResult[A]`:
+back into the same call. It executes to a `Batch.WriteResultOf[A]`:
 
 ```scala
-final case class ValueWriteResult[+K](outcome: BatchOutcome[Chunk[K]])
+final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
 ```
 
 Values whose writes are identical are left over together. The same caveat applies to `Failed`: the values in

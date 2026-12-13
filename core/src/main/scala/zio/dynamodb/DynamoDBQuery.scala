@@ -605,12 +605,12 @@ object DynamoDBQuery {
 
   /**
    * [[batchWriteItem]], with the leftovers as your own values: a value is left over when its write wasn't confirmed,
-   * so the leftovers go straight back into the same call. It executes to a [[Batch.ValueWriteResult]]. `body` takes
+   * so the leftovers go straight back into the same call. It executes to a [[Batch.WriteResultOf]]. `body` takes
    * the same writes as [[batchWriteItem]]; values whose writes are identical are left over together.
    */
   def batchWrite[A](values: Iterable[A])(
     body: A => WriteBuilder[_, Unit, _ <: WriteOp.Batchable]
-  ): DynamoDBQuery[Any, Batch.ValueWriteResult[A]] = {
+  ): DynamoDBQuery[Any, Batch.WriteResultOf[A]] = {
     // Leftovers are matched back to the values by position when the result is mapped, so a collection that could
     // change after this call is copied.
     val stable: Iterable[A]                             = values match {
@@ -647,7 +647,7 @@ object DynamoDBQuery {
       if (perValue ne null) Batch.ValueTables.ByPosition(perValue.result())
       else if (firstTable ne null) Batch.ValueTables.One(firstTable)
       else Batch.ValueTables.NoValues
-    batch.map(Batch.valueWriteResult(stable, tables, batch.addList))
+    batch.map(Batch.writeResultOf(stable, tables, batch.addList))
   }
 
   sealed trait Constructor[-In, +A] extends DynamoDBQuery[In, A]

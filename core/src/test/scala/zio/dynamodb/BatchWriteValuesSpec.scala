@@ -61,7 +61,7 @@ object BatchWriteValuesSpec extends ZIOSpecDefault {
     (interp.run(q).unsafeRun(), interp)
   }
 
-  private def leftovers[K](result: Batch.ValueWriteResult[K]): Chunk[K] = result.outcome match {
+  private def leftovers[A](result: Batch.WriteResultOf[A]): Chunk[A] = result.outcome match {
     case Batch.BatchOutcome.Incomplete(values) => values
     case _                                     => Chunk.empty
   }

@@ -102,11 +102,11 @@ object Batch {
   )
 
   /** A [[DynamoDBQuery.batchWrite]]: leftovers are the caller's own values whose writes weren't confirmed. */
-  final case class ValueWriteResult[+K](outcome: BatchOutcome[Chunk[K]])
+  final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
 
-  private[dynamodb] val CompleteWrite: WriteResult                    = WriteResult(BatchOutcome.Complete)
-  private[dynamodb] val CompleteEmptyGet: GetResult                   = GetResult(Map.empty, BatchOutcome.Complete)
-  private[dynamodb] val CompleteValueWrite: ValueWriteResult[Nothing] = ValueWriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteWrite: WriteResult              = WriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteEmptyGet: GetResult             = GetResult(Map.empty, BatchOutcome.Complete)
+  private[dynamodb] val CompleteWriteOf: WriteResultOf[Nothing] = WriteResultOf(BatchOutcome.Complete)
 
   // The table of each value in a batchWrite, by position. A batch on one table keeps just that name.
   private[dynamodb] sealed trait ValueTables {
@@ -124,37 +124,37 @@ object Batch {
 
   // `values`, the tables and `writes` line up by position: the result is only mapped when every write built, so each
   // value added exactly one write.
-  private[dynamodb] def valueWriteResult[K](
-    values: Iterable[K],
+  private[dynamodb] def writeResultOf[A](
+    values: Iterable[A],
     tables: ValueTables,
     writes: Chunk[Write]
-  ): WriteResult => ValueWriteResult[K] = { result =>
+  ): WriteResult => WriteResultOf[A] = { result =>
     result.outcome match {
-      case BatchOutcome.Complete                                                     => CompleteValueWrite
+      case BatchOutcome.Complete                                                     => CompleteWriteOf
       case BatchOutcome.Incomplete(unprocessed)                                      =>
         val left       = valuesFor(unprocessed, values, tables, writes)
         // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
         // the response can't be trusted, so the batch is Failed, with a cause naming the writes; there were no failed
         // calls, so no retries to count.
         val unexpected = unexpectedWrites(unprocessed, tables, writes)
-        if (unexpected.isEmpty) ValueWriteResult(BatchOutcome.Incomplete(left))
-        else ValueWriteResult(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
+        if (unexpected.isEmpty) WriteResultOf(BatchOutcome.Incomplete(left))
+        else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
       case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
         // Outstanding is what this batch sent, so every write matches a value.
         val left = valuesFor(outstanding, values, tables, writes)
-        ValueWriteResult(BatchOutcome.Failed(cause, left, unprocessedRetries, errorRetries))
+        WriteResultOf(BatchOutcome.Failed(cause, left, unprocessedRetries, errorRetries))
     }
   }
 
   // The values whose write, under its table, is among `leftovers`.
-  private def valuesFor[K](
+  private def valuesFor[A](
     leftovers: Map[String, Chunk[Write]],
-    values: Iterable[K],
+    values: Iterable[A],
     tables: ValueTables,
     writes: Chunk[Write]
-  ): Chunk[K] = {
+  ): Chunk[A] = {
     val leftoverSets = leftovers.map { case (table, ws) => table -> ws.toSet }
-    val out          = zio.blocks.chunk.ChunkBuilder.make[K]()
+    val out          = zio.blocks.chunk.ChunkBuilder.make[A]()
     val it           = values.iterator
     var i            = 0
     while (it.hasNext) {

@@ -47,14 +47,14 @@ object BatchWrites {
 
   val customers: List[Customer] = List(Customer("c1", "Ada"), Customer("c2", "Grace"))
 
-  def putCustomers(customers: Iterable[Customer]): DynamoDBQuery[Any, Batch.ValueWriteResult[Customer]] =
+  def putCustomers(customers: Iterable[Customer]): DynamoDBQuery[Any, Batch.WriteResultOf[Customer]] =
     DynamoDBQuery.batchWrite(customers)(c => put(customerTable, c)) // max 25 per batch
 
-  def deleteCustomers(ids: Iterable[String]): DynamoDBQuery[Any, Batch.ValueWriteResult[String]] =
+  def deleteCustomers(ids: Iterable[String]): DynamoDBQuery[Any, Batch.WriteResultOf[String]] =
     DynamoDBQuery.batchWrite(ids)(id => deleteFrom(customerTable)(Customer.id.partitionKey === id))
 
   // The values to send again: those not written yet, and on Failed those not confirmed (they may have been written).
-  def leftOver[A](result: Batch.ValueWriteResult[A]): Chunk[A] =
+  def leftOver[A](result: Batch.WriteResultOf[A]): Chunk[A] =
     result.outcome match {
       case Batch.BatchOutcome.Complete                     => Chunk.empty
       case Batch.BatchOutcome.Incomplete(unprocessed)      => unprocessed

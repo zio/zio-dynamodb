@@ -54,7 +54,7 @@ class BatchBench {
   @Benchmark def batchWrite25RunPrebuilt: Batch.WriteResult =
     DummyIOInterpreter.run(prebuiltWrite).unsafeRun()
 
-  @Benchmark def batchValueWrite25RunPrebuilt: Batch.ValueWriteResult[Item] =
+  @Benchmark def batchValueWrite25RunPrebuilt: Batch.WriteResultOf[Item] =
     DummyIOInterpreter.run(prebuiltValueWrite).unsafeRun()
 
   @Benchmark def batchGet100RunPrebuilt: Batch.GetResult =
