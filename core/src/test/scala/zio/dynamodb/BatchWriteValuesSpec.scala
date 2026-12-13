@@ -107,6 +107,17 @@ object BatchWriteValuesSpec extends ZIOSpecDefault {
       )
       assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk[Change](Upsert("c1"), Upsert("c1"))))
     },
+    test("a put with an empty set is matched when DynamoDB returns it without that attribute, as AWS sends it") {
+      val tagged      = Item("id" -> "c1", "tags" -> Set.empty[String], "name" -> "Ada")
+      val (result, _) = runCanned(
+        batchWrite(List("c1", "c2"))(id => putItem("customers", if (id == "c1") tagged else Item("id" -> id)))
+          .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry),
+        CannedItemInterpreter.batchWriteReply(
+          Map("customers" -> Chunk[Batch.Write](Batch.Put(Item("id" -> "c1", "name" -> "Ada"))))
+        )
+      )
+      assertTrue(result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c1")))
+    },
     test("the same write under another table isn't a leftover of this one") {
       // "orders" gets Put(Item("id" -> "o1")); the same item left over under "customers" wasn't sent there.
       val elsewhere   = Map("customers" -> Chunk[Batch.Write](Batch.Put(Item("id" -> "o1"))))

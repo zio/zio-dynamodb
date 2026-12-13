@@ -92,6 +92,41 @@ object AwsItemRoundTripEqualitySpec extends ZIOSpecDefault {
         fromAws("1.5") == decimal,
         fromAws("1.5").hashCode == decimal.hashCode
       )
+    },
+    test(
+      "leaves out an empty set, at the top level and inside a List or Map, yet a batchWrite leftover still matches"
+    ) {
+      val withEmptySets = Item(
+        Map[String, AttributeValue](
+          "id"   -> AttributeValue.String("c1"),
+          "tags" -> AttributeValue.StringSet(Set.empty),
+          "list" -> AttributeValue.List(Chunk(AttributeValue.NumberSet(Set.empty), AttributeValue.String("kept"))),
+          "map"  -> AttributeValue.Map(Map(AttributeValue.String("bytes") -> AttributeValue.BinarySet(Set.empty)))
+        )
+      )
+      val asSent        = Item(
+        Map[String, AttributeValue](
+          "id"   -> AttributeValue.String("c1"),
+          "list" -> AttributeValue.List(Chunk(AttributeValue.String("kept"))),
+          "map"  -> AttributeValue.Map.empty
+        )
+      )
+      val interp        = new CannedItemInterpreter(
+        None,
+        batchWrites =
+          List(CannedItemInterpreter.batchWriteReply(Map("t" -> Chunk(Batch.Put(roundTrip(withEmptySets))))))
+      )
+      val result        = interp
+        .run(
+          DynamoDBQuery
+            .batchWrite(List("c1"))(_ => DynamoDBQuery.putItem("t", withEmptySets))
+            .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
+        )
+        .unsafeRun()
+      assertTrue(
+        roundTrip(withEmptySets) == asSent,
+        result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c1"))
+      )
     }
   )
 }

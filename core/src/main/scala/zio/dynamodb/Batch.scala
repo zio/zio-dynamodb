@@ -140,16 +140,17 @@ object Batch {
     result.outcome match {
       case BatchOutcome.Complete                                                     => CompleteWriteOf
       case BatchOutcome.Incomplete(unprocessed)                                      =>
-        val left       = valuesFor(unprocessed, values, tables, writes)
+        val sent       = writes.map(asSent)
+        val left       = valuesFor(unprocessed, values, tables, sent)
         // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
         // the response can't be trusted, so the batch is Failed, with a cause naming the writes; there were no failed
         // calls, so no retries to count.
-        val unexpected = unexpectedWrites(unprocessed, tables, writes)
+        val unexpected = unexpectedWrites(unprocessed, tables, sent)
         if (unexpected.isEmpty) WriteResultOf(BatchOutcome.Incomplete(left))
         else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
       case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
         // Outstanding is what this batch sent, so every write matches a value.
-        val left = valuesFor(outstanding, values, tables, writes)
+        val left = valuesFor(outstanding, values, tables, writes.map(asSent))
         WriteResultOf(BatchOutcome.Failed(cause, left, unprocessedRetries, errorRetries))
     }
   }
@@ -169,10 +170,12 @@ object Batch {
     tables: ValueTables,
     writes: Chunk[Write]
   ): Chunk[A] = {
-    val leftoversByTable = leftovers.map { case (table, ws) => table -> ws.toSet } // only for membership checks
+    val leftoversByTable = leftovers.map { case (table, ws) =>
+      table -> ws.map(asSent).toSet
+    } // only for membership checks
     val out              = zio.blocks.chunk.ChunkBuilder.make[A]()
     val it               = values.iterator
-    var i                = 0                                                       // position of `value` in `values`, `tables` and `writes`
+    var i                = 0 // position of `value` in `values`, `tables` and `writes`
     while (it.hasNext) {
       val value = it.next()
       if (leftoversByTable.get(tables(i)).exists(_.contains(writes(i)))) out.addOne(value)
@@ -188,7 +191,37 @@ object Batch {
     writes: Chunk[Write]
   ): List[(String, Write)] = {
     val sent = writes.iterator.zipWithIndex.map { case (w, i) => (tables(i), w) }.toSet
-    leftovers.toList.flatMap { case (table, ws) => ws.toList.collect { case w if !sent((table, w)) => table -> w } }
+    leftovers.toList.flatMap { case (table, ws) =>
+      ws.toList.collect { case w if !sent((table, asSent(w))) => table -> w }
+    }
+  }
+
+  // DynamoDB rejects an empty set, so the AWS encoder leaves one out (a List or Map keeps its other elements), and a put
+  // comes back as unprocessed without it. Writes are compared in that form; an item with no empty set is returned as is.
+  private def asSent(write: Write): Write = write match {
+    case Put(item) if item.map.valuesIterator.exists(hasEmptySet) =>
+      Put(AttrMap(item.map.flatMap { case (name, av) => withoutEmptySets(av).map(name -> _) }))
+    case other                                                    => other
+  }
+
+  private def isEmptySet(av: AttributeValue): Boolean = av match {
+    case AttributeValue.StringSet(v) => v.isEmpty
+    case AttributeValue.NumberSet(v) => v.isEmpty
+    case b: AttributeValue.BinarySet => b.value.isEmpty
+    case _                           => false
+  }
+
+  private def hasEmptySet(av: AttributeValue): Boolean = av match {
+    case AttributeValue.List(v) => v.exists(hasEmptySet)
+    case AttributeValue.Map(v)  => v.valuesIterator.exists(hasEmptySet)
+    case other                  => isEmptySet(other)
+  }
+
+  private def withoutEmptySets(av: AttributeValue): Option[AttributeValue] = av match {
+    case _ if isEmptySet(av)    => None
+    case AttributeValue.List(v) => Some(AttributeValue.List(Chunk.fromIterable(v.flatMap(withoutEmptySets))))
+    case AttributeValue.Map(v)  => Some(AttributeValue.Map(v.flatMap { case (k, x) => withoutEmptySets(x).map(k -> _) }))
+    case other                  => Some(other)
   }
 
   private def unexpectedWritesError(writes: List[(String, Write)]): IllegalStateException =
