@@ -154,20 +154,28 @@ object Batch {
     }
   }
 
-  // The values whose write, under its table, is among `leftovers`.
+  // The values whose write, under its table, is among `leftovers`, in the order of `values`.
+  //
+  // `leftovers` is DynamoDB's answer: writes grouped by table, in no particular order. It's only ever asked "is this
+  // write here?", never iterated for order, so neither the map's order nor the order within a table matters. The
+  // order comes from walking `values`, and `tables(i)` and `writes(i)` are that value's table and write (they line up
+  // by position, see `writeResultOf`).
+  //
+  // A write is matched with its table, so the same item put to two tables is two different leftovers. Two values with
+  // the same write to the same table both match, so both come back: DynamoDB can't say which of them it skipped.
   private def valuesFor[A](
     leftovers: Map[String, Chunk[Write]],
     values: Iterable[A],
     tables: ValueTables,
     writes: Chunk[Write]
   ): Chunk[A] = {
-    val leftoverSets = leftovers.map { case (table, ws) => table -> ws.toSet }
-    val out          = zio.blocks.chunk.ChunkBuilder.make[A]()
-    val it           = values.iterator
-    var i            = 0
+    val leftoversByTable = leftovers.map { case (table, ws) => table -> ws.toSet } // only for membership checks
+    val out              = zio.blocks.chunk.ChunkBuilder.make[A]()
+    val it               = values.iterator
+    var i                = 0                                                       // position of `value` in `values`, `tables` and `writes`
     while (it.hasNext) {
       val value = it.next()
-      if (leftoverSets.get(tables(i)).exists(_.contains(writes(i)))) out.addOne(value)
+      if (leftoversByTable.get(tables(i)).exists(_.contains(writes(i)))) out.addOne(value)
       i += 1
     }
     out.result()
