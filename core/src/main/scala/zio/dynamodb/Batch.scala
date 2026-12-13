@@ -143,8 +143,8 @@ object Batch {
         val sent       = writes.map(asSent)
         val left       = valuesFor(unprocessed, values, tables, sent)
         // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
-        // the response can't be trusted, so the batch is Failed, with a cause naming the writes; there were no failed
-        // calls, so no retries to count.
+        // the response can't be trusted, so the batch is Failed, with a cause naming the writes. An Incomplete result
+        // doesn't record how many times leftovers were resubmitted, so both retry counts are 0 here.
         val unexpected = unexpectedWrites(unprocessed, tables, sent)
         if (unexpected.isEmpty) WriteResultOf(BatchOutcome.Incomplete(left))
         else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected, null), left, 0, 0))

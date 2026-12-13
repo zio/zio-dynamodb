@@ -149,7 +149,7 @@ final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
 Values whose writes are identical are left over together. The same caveat applies to `Failed`: the values in
 `outstanding` are not confirmed, not known to be unwritten. If DynamoDB returns an unprocessed write the batch didn't
 send, the batch is `Failed` with an `IllegalStateException` naming it; if a call had also failed, that call's error
-is its cause.
+is its cause and the retry counts are that call's, otherwise both counts are 0.
 
 ```scala mdoc:compile-only
 import zio.dynamodb._
