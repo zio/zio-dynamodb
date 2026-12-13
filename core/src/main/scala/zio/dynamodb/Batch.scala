@@ -80,27 +80,161 @@ object Batch {
   }
 
   /**
-   * A batch get: the items read, per table, and per-table leftovers with their projection and consistency.
-   * A key with no item in the table has no entry in `items`.
+   * The result of running a [[DynamoDBQuery.batchGetItem]]: the items read, per table, and how the batch ended, with
+   * per-table leftovers that keep their projection and consistency. A key with no item in the table has no entry in
+   * `items`.
    */
   final case class GetResult(
     items: Map[String, Chunk[Item]],
     outcome: BatchOutcome[Map[String, TableGet]]
   )
 
-  /** Any batch write, of Low-Level or High-Level items: a write returns nothing, so the result is only how it ended. */
+  /**
+   * The result of running a [[DynamoDBQuery.batchWriteItem]], of Low-Level or High-Level items: a write returns
+   * nothing, so it holds only how the batch ended.
+   */
   final case class WriteResult(outcome: BatchOutcome[Map[String, Chunk[Write]]])
 
   /**
-   * A High-Level batch get on one table: each item decoded on its own, so one that doesn't decode is a `Left` rather
-   * than a failed batch. Leftovers are the caller's own values (`K`) whose keys weren't read, so they can be passed
-   * straight back to the same call. Items come back in no particular order; a key with no item in the table has none.
+   * The result of running a High-Level `batchGet` on one table: each item decoded on its own, so one that doesn't
+   * decode is a `Left` rather than a failed batch, and how the batch ended, with the leftovers as the caller's own
+   * values (`K`), so they can be passed straight back to the same call. Items come back in no particular order; a key
+   * with no item in the table has none.
    */
   final case class DecodedGetResult[+K, +A](
     items: Chunk[Either[DecodingError, A]],
     outcome: BatchOutcome[Chunk[K]]
   )
 
-  private[dynamodb] val CompleteWrite: WriteResult  = WriteResult(BatchOutcome.Complete)
-  private[dynamodb] val CompleteEmptyGet: GetResult = GetResult(Map.empty, BatchOutcome.Complete)
+  /**
+   * The result of running a [[DynamoDBQuery.batchWrite]]: how the batch ended, with the leftovers as the caller's own
+   * values, so they can be passed straight back to the same call.
+   */
+  final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
+
+  private[dynamodb] val CompleteWrite: WriteResult              = WriteResult(BatchOutcome.Complete)
+  private[dynamodb] val CompleteEmptyGet: GetResult             = GetResult(Map.empty, BatchOutcome.Complete)
+  private[dynamodb] val CompleteWriteOf: WriteResultOf[Nothing] = WriteResultOf(BatchOutcome.Complete)
+
+  // The table of each value in a batchWrite, by position. A batch on one table keeps just that name.
+  private[dynamodb] sealed trait ValueTables {
+    def apply(i: Int): String
+  }
+  private[dynamodb] object ValueTables       {
+    final case class One(table: String)                extends ValueTables {
+      def apply(i: Int): String = table
+    }
+    final case class ByPosition(tables: Chunk[String]) extends ValueTables {
+      def apply(i: Int): String = tables(i)
+    }
+    val NoValues: ValueTables = ByPosition(Chunk.empty)
+  }
+
+  // `values`, the tables and `writes` line up by position: the result is only mapped when every write built, so each
+  // value added exactly one write.
+  private[dynamodb] def writeResultOf[A](
+    values: Iterable[A],
+    tables: ValueTables,
+    writes: Chunk[Write]
+  ): WriteResult => WriteResultOf[A] = { result =>
+    result.outcome match {
+      case BatchOutcome.Complete                                                     => CompleteWriteOf
+      case BatchOutcome.Incomplete(unprocessed)                                      =>
+        val sent       = writes.map(asSent)
+        val left       = valuesFor(unprocessed, values, tables, sent)
+        // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
+        // the response can't be trusted, so the batch is Failed, with a cause naming the writes. An Incomplete result
+        // doesn't record how many times leftovers were resubmitted, so both retry counts are 0 here.
+        val unexpected = unexpectedWrites(unprocessed, tables, sent)
+        if (unexpected.isEmpty) WriteResultOf(BatchOutcome.Incomplete(left))
+        else WriteResultOf(BatchOutcome.Failed(unexpectedWritesError(unexpected, null), left, 0, 0))
+      case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
+        // After a resubmission, outstanding is what DynamoDB last returned as unprocessed, so it is checked the same
+        // way. Writes the batch didn't send make the cause an exception naming them, with the call's own error as its
+        // cause, as on the Incomplete path.
+        val sent       = writes.map(asSent)
+        val left       = valuesFor(outstanding, values, tables, sent)
+        val unexpected = unexpectedWrites(outstanding, tables, sent)
+        val reported   = if (unexpected.isEmpty) cause else unexpectedWritesError(unexpected, cause)
+        WriteResultOf(BatchOutcome.Failed(reported, left, unprocessedRetries, errorRetries))
+    }
+  }
+
+  // The values whose write, under its table, is among `leftovers`, in the order of `values`.
+  //
+  // `leftovers` is DynamoDB's answer: writes grouped by table, in no particular order. It's only ever asked "is this
+  // write here?", never iterated for order, so neither the map's order nor the order within a table matters. The
+  // order comes from walking `values`, and `tables(i)` and `writes(i)` are that value's table and write (they line up
+  // by position, see `writeResultOf`).
+  //
+  // A write is matched with its table, so the same item put to two tables is two different leftovers. Two values with
+  // the same write to the same table both match, so both come back: DynamoDB can't say which of them it skipped.
+  private def valuesFor[A](
+    leftovers: Map[String, Chunk[Write]],
+    values: Iterable[A],
+    tables: ValueTables,
+    writes: Chunk[Write]
+  ): Chunk[A] = {
+    val leftoversByTable = leftovers.map { case (table, ws) =>
+      table -> ws.map(asSent).toSet
+    } // only for membership checks
+    val out              = zio.blocks.chunk.ChunkBuilder.make[A]()
+    val it               = values.iterator
+    var i                = 0 // position of `value` in `values`, `tables` and `writes`
+    while (it.hasNext) {
+      val value = it.next()
+      if (leftoversByTable.get(tables(i)).exists(_.contains(writes(i)))) out.addOne(value)
+      i += 1
+    }
+    out.result()
+  }
+
+  // The leftover writes this batch didn't send under that table.
+  private def unexpectedWrites(
+    leftovers: Map[String, Chunk[Write]],
+    tables: ValueTables,
+    writes: Chunk[Write]
+  ): List[(String, Write)] = {
+    val sent = writes.iterator.zipWithIndex.map { case (w, i) => (tables(i), w) }.toSet
+    leftovers.toList.flatMap { case (table, ws) =>
+      ws.toList.collect { case w if !sent((table, asSent(w))) => table -> w }
+    }
+  }
+
+  // DynamoDB rejects an empty set, so the AWS encoder leaves one out (a List or Map keeps its other elements), and a put
+  // comes back as unprocessed without it. Writes are compared in that form; an item with no empty set is returned as is.
+  private def asSent(write: Write): Write = write match {
+    case Put(item) if item.map.valuesIterator.exists(hasEmptySet) =>
+      Put(AttrMap(item.map.flatMap { case (name, av) => withoutEmptySets(av).map(name -> _) }))
+    case other                                                    => other
+  }
+
+  private def isEmptySet(av: AttributeValue): Boolean = av match {
+    case AttributeValue.StringSet(v) => v.isEmpty
+    case AttributeValue.NumberSet(v) => v.isEmpty
+    case b: AttributeValue.BinarySet => b.value.isEmpty
+    case _                           => false
+  }
+
+  private def hasEmptySet(av: AttributeValue): Boolean = av match {
+    case AttributeValue.List(v) => v.exists(hasEmptySet)
+    case AttributeValue.Map(v)  => v.valuesIterator.exists(hasEmptySet)
+    case other                  => isEmptySet(other)
+  }
+
+  private def withoutEmptySets(av: AttributeValue): Option[AttributeValue] = av match {
+    case _ if isEmptySet(av)    => None
+    case AttributeValue.List(v) => Some(AttributeValue.List(Chunk.fromIterable(v.flatMap(withoutEmptySets))))
+    case AttributeValue.Map(v)  => Some(AttributeValue.Map(v.flatMap { case (k, x) => withoutEmptySets(x).map(k -> _) }))
+    case other                  => Some(other)
+  }
+
+  // `cause` is the failed call's own error, or null when no call failed.
+  private def unexpectedWritesError(writes: List[(String, Write)], cause: Throwable): IllegalStateException =
+    new IllegalStateException(
+      "batchWrite: DynamoDB returned unprocessed writes that weren't in the request: " +
+        s"${writes.map { case (table, write) => s"$write on '$table'" }.mkString(", ")}. This is a bug in zio-dynamodb " +
+        "or an unexpected DynamoDB response.",
+      cause
+    )
 }

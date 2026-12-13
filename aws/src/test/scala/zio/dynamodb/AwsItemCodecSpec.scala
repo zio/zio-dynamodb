@@ -55,20 +55,8 @@ object AwsItemCodecSpec extends ZIOSpecDefault {
       )
     },
     test("toAwsItem andThen fromAwsItem round-trips an Item") {
-      // compared per-field via typed accessors rather than raw AttrMap equality:
-      // List's underlying collection representation differs from the ArrayBuffer
-      // produced by decoding, which is a known equality quirk, not a real bug.
-      val item         = Item("id" -> "a", "tags" -> List("x", "y"), "score" -> 3.5)
-      val roundTripped = AwsCodecs.fromAwsItem(AwsCodecs.toAwsItem(item))
-      val tags         = roundTripped.map.get("tags") match {
-        case Some(AttributeValue.List(values)) => values.collect { case AttributeValue.String(s) => s }.toList
-        case _                                 => Nil
-      }
-      assertTrue(
-        roundTripped.get[String]("id") == Right("a"),
-        tags == List("x", "y"),
-        roundTripped.get[Double]("score") == Right(3.5)
-      )
+      val item = Item("id" -> "a", "tags" -> List("x", "y"), "score" -> 3.5)
+      assertTrue(AwsCodecs.fromAwsItem(AwsCodecs.toAwsItem(item)) == item)
     },
     test("fromAwsItem on an empty map produces an empty Item") {
       assertTrue(AwsCodecs.fromAwsItem(new JHashMap[String, AwsAttrValue]()) == Item(Map.empty[String, AttributeValue]))

@@ -16,17 +16,17 @@
 
 package examples.highlevelapi
 
+import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema }
 import zio.dynamodb.{ Batch, DynamoDBQuery }
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
 import zio.dynamodb.blocks.schema.ddbexpr.dsl._
 
 /**
- * High-Level `put` / `deleteFrom` as the items of a `batchWriteItem`. Each write goes through the
- * table's codec - so the renamed key field below (`customer_id`) is used for both puts and
- * deletes, where a hand-written `PrimaryKey("id" -> ...)` would silently delete nothing. The batch
- * itself stays Low-Level: it executes to a `Batch.WriteResult`, and what to do with unprocessed
- * items is your call. Only plain puts and deletes compile here - no `.where`, `.returning` or update.
+ * High-Level `put` / `deleteFrom` in a `batchWrite`. Each write goes through the table's codec - so the renamed key
+ * field below (`customer_id`) is used for both puts and deletes, where a hand-written `PrimaryKey("id" -> ...)` would
+ * silently delete nothing. Whatever is left over comes back as your own customers or ids, ready for the same call
+ * again. Only plain puts and deletes compile here - no `.where`, `.returning` or update.
  */
 object BatchWrites {
 
@@ -47,9 +47,17 @@ object BatchWrites {
 
   val customers: List[Customer] = List(Customer("c1", "Ada"), Customer("c2", "Grace"))
 
-  val putAll: DynamoDBQuery[Any, Batch.WriteResult] =
-    DynamoDBQuery.batchWriteItem(customers)(c => put(customerTable, c)) // max 25 per batch
+  def putCustomers(customers: Iterable[Customer]): DynamoDBQuery[Any, Batch.WriteResultOf[Customer]] =
+    DynamoDBQuery.batchWrite(customers)(c => put(customerTable, c)) // max 25 per batch
 
-  val deleteAll: DynamoDBQuery[Any, Batch.WriteResult] =
-    DynamoDBQuery.batchWriteItem(List("c1", "c2"))(id => deleteFrom(customerTable)(Customer.id.partitionKey === id))
+  def deleteCustomers(ids: Iterable[String]): DynamoDBQuery[Any, Batch.WriteResultOf[String]] =
+    DynamoDBQuery.batchWrite(ids)(id => deleteFrom(customerTable)(Customer.id.partitionKey === id))
+
+  // The values to send again: those not written yet, and on Failed those not confirmed (they may have been written).
+  def leftOver[A](result: Batch.WriteResultOf[A]): Chunk[A] =
+    result.outcome match {
+      case Batch.BatchOutcome.Complete                     => Chunk.empty
+      case Batch.BatchOutcome.Incomplete(unprocessed)      => unprocessed
+      case Batch.BatchOutcome.Failed(_, outstanding, _, _) => outstanding
+    }
 }

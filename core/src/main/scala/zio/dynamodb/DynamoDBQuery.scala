@@ -575,7 +575,7 @@ object DynamoDBQuery {
   private[dynamodb] final case class Succeed[A](value: () => A) extends Constructor[Any, A]
 
   /**
-   * One `BatchGetItem` with a `getItem` per value. It executes to a [[Batch.GetResult]] -
+   * One `BatchGetItem` with a `getItem` per value. Running it gives a [[Batch.GetResult]] -
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
    * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
@@ -588,7 +588,7 @@ object DynamoDBQuery {
     }
 
   /**
-   * One `BatchWriteItem` with a put or delete per value. It executes to a [[Batch.WriteResult]]
+   * One `BatchWriteItem` with a put or delete per value. Running it gives a [[Batch.WriteResult]]
    * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request, so
    * AWS's limit of 25 writes per call applies.
    *
@@ -602,6 +602,53 @@ object DynamoDBQuery {
     values.foldLeft(BatchWriteItem()) { (batch, a) =>
       batch + body(a)
     }
+
+  /**
+   * [[batchWriteItem]], with the leftovers as your own values, so they go straight back into the same call. Running
+   * it gives a [[Batch.WriteResultOf]]. `body` takes the same writes as [[batchWriteItem]]; values whose writes are
+   * identical are left over together.
+   */
+  def batchWrite[A](values: Iterable[A])(
+    body: A => WriteBuilder[_, Unit, _ <: WriteOp.Batchable]
+  ): DynamoDBQuery[Any, Batch.WriteResultOf[A]] = {
+    // Leftovers are matched back to the values by position when the result is mapped, so a collection that could
+    // change after this call is copied.
+    val stable: Iterable[A]                             = values match {
+      case immutableValues: scala.collection.immutable.Iterable[A @unchecked] => immutableValues
+      case other                                                              => Chunk.fromIterable(other)
+    }
+    // Each value's table, kept per value only once a second table appears: a batch on one table records just its name.
+    var firstTable: String                              = null
+    var perValue: zio.blocks.chunk.ChunkBuilder[String] = null
+    var count                                           = 0
+    var batch                                           = BatchWriteItem()
+    val it                                              = stable.iterator
+    while (it.hasNext) {
+      val write = body(it.next())
+      val table = write.write match {
+        case p: PutItem    => p.tableName
+        case d: DeleteItem => d.tableName
+        case _             => null // fails the batch when it runs, so the result is never mapped
+      }
+      if (table ne null) {
+        if (perValue ne null) perValue.addOne(table)
+        else if (firstTable eq null) firstTable = table
+        else if (table != firstTable) {
+          perValue = zio.blocks.chunk.ChunkBuilder.make[String]()
+          var i = 0
+          while (i < count) { perValue.addOne(firstTable); i += 1 }
+          perValue.addOne(table)
+        }
+        count += 1
+      }
+      batch = batch + write
+    }
+    val tables                                          =
+      if (perValue ne null) Batch.ValueTables.ByPosition(perValue.result())
+      else if (firstTable ne null) Batch.ValueTables.One(firstTable)
+      else Batch.ValueTables.NoValues
+    batch.map(Batch.writeResultOf(stable, tables, batch.addList))
+  }
 
   sealed trait Constructor[-In, +A] extends DynamoDBQuery[In, A]
 

@@ -44,7 +44,7 @@ result a batch of raw items can't keep.
 import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 
-def strongReads(personIds: List[String])(implicit interp: Interpreter[zio.Task]) =
+def strongReads(personIds: List[String])(implicit interp: Interpreter[zio.Task]): zio.Task[Batch.GetResult] =
   DynamoDBQuery
     .batchGetItem(personIds)(id =>
       DynamoDBQuery.getItem("customers", PrimaryKey("customerId" -> id)).consistency(ConsistencyMode.Strong)
@@ -64,13 +64,13 @@ case class Person(id: String, name: String)
 val people    = List(Person("alice", "Alice"), Person("bob", "Bob"), Person("carol", "Carol"))
 val personIds = people.map(_.id)
 
-def getExample(implicit interp: Interpreter[zio.Task]) =
+def getExample(implicit interp: Interpreter[zio.Task]): zio.Task[Batch.GetResult] =
   DynamoDBQuery
     .batchGetItem(personIds)(id => DynamoDBQuery.GetItem("customers", PrimaryKey("customerId" -> id)))
     .withRetryPolicy(RetryPolicy.ExponentialBackoff(maxRetries = 5, initialDelay = 50.millis))
     .execute
 
-def writeExample(implicit interp: Interpreter[zio.Task]) =
+def writeExample(implicit interp: Interpreter[zio.Task]): zio.Task[Batch.WriteResult] =
   DynamoDBQuery
     .batchWriteItem(people)(person =>
       DynamoDBQuery.putItem("customers", Item("customerId" -> person.id, "active" -> true))
@@ -136,22 +136,51 @@ may still have been applied. Sending a put or delete again leaves the item as th
 what you want unless something else may have written that item since: then a resent put overwrites the newer write,
 and a resent delete removes an item that was written again.
 
+## batchWrite
+
+`batchWrite(values)(body)` takes the same values and callback as `batchWriteItem` - Low-Level or High-Level puts and
+deletes, on any tables - but its leftovers are your own values, so they go straight back into the same call.
+Running it gives a `Batch.WriteResultOf[A]`:
+
+```scala
+final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
+```
+
+Values whose writes are identical are left over together. The same caveat applies to `Failed`: the values in
+`outstanding` are not confirmed, not known to be unwritten. If DynamoDB returns an unprocessed write the batch didn't
+send, the batch is `Failed` with an `IllegalStateException` naming it; if a call had also failed, that call's error
+is its cause and the retry counts are that call's, otherwise both counts are 0.
+
+```scala mdoc:compile-only
+import zio.dynamodb._
+import zio.dynamodb.ExecuteSyntax.*
+
+def writeAll(customerIds: List[String])(implicit interp: Interpreter[zio.Task]): zio.Task[List[String]] =
+  DynamoDBQuery
+    .batchWrite(customerIds)(id => DynamoDBQuery.putItem("customers", Item("customerId" -> id, "active" -> true)))
+    .execute
+    .map(_.outcome match {
+      case Batch.BatchOutcome.Complete                    => Nil
+      case Batch.BatchOutcome.Incomplete(idsLeft)         => idsLeft.toList // pass to writeAll again on the next call
+      case Batch.BatchOutcome.Failed(_, outstanding, _, _) => outstanding.toList
+    })
+```
+
 ## Sending leftovers again
 
 The leftovers are `Batch.TableGet` (a table's keys, projection and consistency) and `Batch.Put` /
 `Batch.Delete`, so a new batch can be built from them: `resendGets` / `resendWrites` in the `examples`
-module's `lowerlevelapi.Batch` do exactly that (see [Examples](../examples.md)). For a High-Level
-`batchGet`, the leftovers are your own values: pass them to the same call.
+module's `lowerlevelapi.Batch` do exactly that (see [Examples](../examples.md)). For `batchWrite` and the
+High-Level `batchGet`, the leftovers are your own values: pass them to the same call.
 
 ## Batch and the High-Level API
 
 To read models from one table in a batch, use `batchGet(table)(values)(value => key)`, the same shape as
 `batchGetItem`. Each value's key is a typed key expression, resolved through the table's codec as with
 `get`, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs, with
-every such key reported. It executes to a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
+every such key reported. Running it gives a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
 in a query's `Page`, so one that doesn't decode is a `Left` rather than a failed batch, plus the same
-`BatchOutcome`, whose leftovers are your own values whose keys weren't read - pass them to the same call to
-resend them. Items come back in no particular order, and a key with no item has none. The batch's
+`BatchOutcome`, whose leftovers are your own values - pass them to the same call to resend them. Items come back in no particular order, and a key with no item has none. The batch's
 request parameters (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the
 result.
 
@@ -169,7 +198,8 @@ object Customer extends CompanionOptics[Customer] {
 val customers   = Table[Customer]("customers")
 val customerIds = List("c1", "c2", "c3")
 
-def readAll(ids: List[String]) = batchGet(customers)(ids)(id => Customer.id.partitionKey === id)
+def readAll(ids: List[String]): DynamoDBQuery[Customer, Batch.DecodedGetResult[String, Customer]] =
+  batchGet(customers)(ids)(id => Customer.id.partitionKey === id)
 
 def describe(result: Batch.DecodedGetResult[String, Customer]): String = {
   val (bad, good) = result.items.partitionMap(identity) // a Left is one item that didn't decode
@@ -196,8 +226,8 @@ goes through the table's codec, so renamed fields and key attributes match what 
 hand-written `PrimaryKey("orderId" -> ...)` for a renamed key would delete nothing, and DynamoDB
 reports that as a success. Only plain writes are accepted: `.where`, `.returning` and `update` don't
 compile in a batch, just as with Low-Level `putItem` / `deleteItem` (which still work, and mix with
-High-Level writes). A write that fails to encode fails the batch when it runs. The batch itself stays
-Low-Level: it executes to a `Batch.WriteResult`, and what to do with `Incomplete` is your call.
+High-Level writes). A write that fails to encode fails the batch when it runs. With `batchWriteItem` the leftovers
+are stored items (`Batch.Put` / `Batch.Delete`); with `batchWrite` they are your models or ids, ready to resend.
 
 ```scala mdoc:compile-only
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
@@ -214,9 +244,9 @@ object Order extends CompanionOptics[Order] {
 val table     = Table[Order]("orders")
 val newOrders = List(Order("cust-42", "ord-1", 129.99), Order("cust-42", "ord-2", 15.0))
 
-val putAll = DynamoDBQuery.batchWriteItem(newOrders)(order => put(table, order))
+val putAll = DynamoDBQuery.batchWrite(newOrders)(order => put(table, order)) // leftovers: Chunk[Order]
 
-val deleteAll = DynamoDBQuery.batchWriteItem(List("ord-1", "ord-2")) { id =>
+val deleteAll = DynamoDBQuery.batchWrite(List("ord-1", "ord-2")) { id => // leftovers: Chunk[String]
   deleteFrom(table)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === id)
 }
 ```
