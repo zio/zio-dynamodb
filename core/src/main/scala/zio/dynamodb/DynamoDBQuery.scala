@@ -613,21 +613,38 @@ object DynamoDBQuery {
   ): DynamoDBQuery[Any, Batch.ValueWriteResult[A]] = {
     // Leftovers are matched back to the values by position when the result is mapped, so a collection that could
     // change after this call is copied.
-    val stable: Iterable[A] = values match {
+    val stable: Iterable[A]                             = values match {
       case immutableValues: scala.collection.immutable.Iterable[A @unchecked] => immutableValues
       case other                                                              => Chunk.fromIterable(other)
     }
-    val tables              = zio.blocks.chunk.ChunkBuilder.make[String]()
-    val batch               = stable.foldLeft(BatchWriteItem()) { (batch, a) =>
-      val write = body(a)
-      write.write match {
-        case p: PutItem    => tables.addOne(p.tableName)
-        case d: DeleteItem => tables.addOne(d.tableName)
-        case _             => () // fails the batch when it runs, so the result is never mapped
+    // Each value's table, kept per value only once a second table appears: a batch on one table records just its name.
+    var firstTable: String                              = null
+    var perValue: zio.blocks.chunk.ChunkBuilder[String] = null
+    var count                                           = 0
+    var batch                                           = BatchWriteItem()
+    val it                                              = stable.iterator
+    while (it.hasNext) {
+      val write = body(it.next())
+      val table = write.write match {
+        case p: PutItem    => p.tableName
+        case d: DeleteItem => d.tableName
+        case _             => null // fails the batch when it runs, so the result is never mapped
       }
-      batch + write
+      if (table ne null) {
+        if (perValue ne null) perValue.addOne(table)
+        else if (firstTable eq null) firstTable = table
+        else if (table != firstTable) {
+          perValue = zio.blocks.chunk.ChunkBuilder.make[String]()
+          var i = 0
+          while (i < count) { perValue.addOne(firstTable); i += 1 }
+          perValue.addOne(table)
+        }
+        count += 1
+      }
+      batch = batch + write
     }
-    batch.map(Batch.valueWriteResult(stable, tables.result(), batch.addList))
+    val tables                                          = if (perValue eq null) Chunk.empty[String] else perValue.result()
+    batch.map(Batch.valueWriteResult(stable, firstTable, tables, batch.addList))
   }
 
   sealed trait Constructor[-In, +A] extends DynamoDBQuery[In, A]

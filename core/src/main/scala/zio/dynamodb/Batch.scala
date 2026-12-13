@@ -108,16 +108,23 @@ object Batch {
   private[dynamodb] val CompleteEmptyGet: GetResult                   = GetResult(Map.empty, BatchOutcome.Complete)
   private[dynamodb] val CompleteValueWrite: ValueWriteResult[Nothing] = ValueWriteResult(BatchOutcome.Complete)
 
-  // `values`, `tables` and `writes` line up by position: the result is only mapped when every write built, so each
+  // Each value's table: `perValue`, or `firstTable` for every value when the batch writes one table (`perValue` empty).
+  private final class Tables(firstTable: String, perValue: Chunk[String]) {
+    def apply(i: Int): String = if (perValue.isEmpty) firstTable else perValue(i)
+  }
+
+  // `values`, the tables and `writes` line up by position: the result is only mapped when every write built, so each
   // value added exactly one write.
   private[dynamodb] def valueWriteResult[K](
     values: Iterable[K],
-    tables: Chunk[String],
+    firstTable: String,
+    perValue: Chunk[String],
     writes: Chunk[Write]
   ): WriteResult => ValueWriteResult[K] = { result =>
     result.outcome match {
       case BatchOutcome.Complete                                                     => CompleteValueWrite
       case BatchOutcome.Incomplete(unprocessed)                                      =>
+        val tables     = new Tables(firstTable, perValue)
         val left       = valuesFor(unprocessed, values, tables, writes)
         // Every unprocessed write should be one this batch sent, under the table it was sent to. One that isn't means
         // the response can't be trusted, so the batch is Failed, with a cause naming the writes; there were no failed
@@ -127,9 +134,8 @@ object Batch {
         else ValueWriteResult(BatchOutcome.Failed(unexpectedWritesError(unexpected), left, 0, 0))
       case BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
         // Outstanding is what this batch sent, so every write matches a value.
-        ValueWriteResult(
-          BatchOutcome.Failed(cause, valuesFor(outstanding, values, tables, writes), unprocessedRetries, errorRetries)
-        )
+        val left = valuesFor(outstanding, values, new Tables(firstTable, perValue), writes)
+        ValueWriteResult(BatchOutcome.Failed(cause, left, unprocessedRetries, errorRetries))
     }
   }
 
@@ -137,7 +143,7 @@ object Batch {
   private def valuesFor[K](
     leftovers: Map[String, Chunk[Write]],
     values: Iterable[K],
-    tables: Chunk[String],
+    tables: Tables,
     writes: Chunk[Write]
   ): Chunk[K] = {
     val leftoverSets = leftovers.map { case (table, ws) => table -> ws.toSet }
@@ -155,10 +161,10 @@ object Batch {
   // The leftover writes this batch didn't send under that table.
   private def unexpectedWrites(
     leftovers: Map[String, Chunk[Write]],
-    tables: Chunk[String],
+    tables: Tables,
     writes: Chunk[Write]
   ): List[(String, Write)] = {
-    val sent = tables.iterator.zip(writes.iterator).toSet
+    val sent = writes.iterator.zipWithIndex.map { case (w, i) => (tables(i), w) }.toSet
     leftovers.toList.flatMap { case (table, ws) => ws.toList.collect { case w if !sent((table, w)) => table -> w } }
   }
 
