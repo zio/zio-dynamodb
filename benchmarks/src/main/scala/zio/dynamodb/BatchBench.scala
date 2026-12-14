@@ -32,16 +32,11 @@ class BatchBench {
   private val items = (1 to 25).map(i => Item("id" -> i.toString, "name" -> "b")).toList
   private val ids   = (1 to 100).map(_.toString).toList
 
-  private val prebuiltWrite      = DynamoDBQuery.batchWriteItem(items)(DynamoDBQuery.putItem(table, _))
-  private val prebuiltGet        = DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
-  private val prebuiltValueWrite = DynamoDBQuery.batchWrite(items)(DynamoDBQuery.putItem(table, _))
+  private val prebuiltWrite = DynamoDBQuery.batchWriteItem(items)(DynamoDBQuery.putItem(table, _))
+  private val prebuiltGet   = DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
 
   @Benchmark def batchWrite25ConstructOnly: DynamoDBQuery[_, _] =
     DynamoDBQuery.batchWriteItem(items)(DynamoDBQuery.putItem(table, _))
-
-  // batchWrite: the same batch, plus each value's table and the mapping to value leftovers.
-  @Benchmark def batchValueWrite25ConstructOnly: DynamoDBQuery[_, _] =
-    DynamoDBQuery.batchWrite(items)(DynamoDBQuery.putItem(table, _))
 
   @Benchmark def batchGet100ConstructOnly: DynamoDBQuery[_, _] =
     DynamoDBQuery.batchGetItem(ids)(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
@@ -53,9 +48,6 @@ class BatchBench {
 
   @Benchmark def batchWrite25RunPrebuilt: Batch.WriteResult =
     DummyIOInterpreter.run(prebuiltWrite).unsafeRun()
-
-  @Benchmark def batchValueWrite25RunPrebuilt: Batch.WriteResultOf[Item] =
-    DummyIOInterpreter.run(prebuiltValueWrite).unsafeRun()
 
   @Benchmark def batchGet100RunPrebuilt: Batch.GetResult =
     DummyIOInterpreter.run(prebuiltGet).unsafeRun()

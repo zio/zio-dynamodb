@@ -190,29 +190,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
           )
         }
       },
-      test("batchWrite puts and deletes through a renamed key, and is Complete") {
-        withSingleIdKeyTable { (tableName, interpreter) =>
-          val table    = configuredArticleTable(tableName)
-          val articles =
-            List(Article("a1", "First", ArticleStatus.Draft), Article("a2", "Second", ArticleStatus.Published))
-          for {
-            written <- interpreter.run(DynamoDBQuery.batchWrite(articles)(a => DdbExprApi.put(table, a)))
-            both    <- interpreter.run(DdbExprApi.batchGet(table)(List("a1", "a2"))(Article.articleId.partitionKey === _))
-            deleted <- interpreter.run(
-                         DynamoDBQuery.batchWrite(List("a1"))(id =>
-                           DdbExprApi.deleteFrom(table)(Article.articleId.partitionKey === id)
-                         )
-                       )
-            gone    <- interpreter.run(DdbExprApi.get(table)(Article.articleId.partitionKey === "a1"))
-          } yield assertTrue(
-            written.outcome == Batch.BatchOutcome.Complete,
-            both.items.toSet == articles.map(a => Right(a): Either[DynamoDBError.DecodingError, Article]).toSet,
-            deleted.outcome == Batch.BatchOutcome.Complete,
-            gone.isEmpty
-          )
-        }
-      },
-      test("batchWrite that DynamoDB rejects is Failed, with every value outstanding") {
+      test("a batch DynamoDB rejects is Failed, with every write outstanding") {
         // DynamoDB rejects a batch that writes the same key twice, so nothing is confirmed.
         withSingleIdKeyTable { (tableName, interpreter) =>
           val table    = configuredArticleTable(tableName)
@@ -221,15 +199,15 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
             Article("a1", "Again", ArticleStatus.Draft),
             Article("a2", "Second", ArticleStatus.Published)
           )
-          interpreter.run(DynamoDBQuery.batchWrite(articles)(a => DdbExprApi.put(table, a))).map { result =>
+          interpreter.run(DynamoDBQuery.batchWriteItem(articles)(a => DdbExprApi.put(table, a))).map { result =>
             assert(result.outcome)(
-              isSubtype[Batch.BatchOutcome.Failed[Chunk[Article]]](
-                hasField[Batch.BatchOutcome.Failed[Chunk[Article]], Chunk[Article]](
+              isSubtype[Batch.BatchOutcome.Failed[Map[String, Chunk[Batch.Write]]]](
+                hasField[Batch.BatchOutcome.Failed[Map[String, Chunk[Batch.Write]]], Option[Set[Batch.Write]]](
                   "outstanding",
-                  _.outstanding,
-                  equalTo(Chunk.fromIterable(articles))
+                  _.outstanding.get(tableName).map(_.toSet),
+                  isSome(equalTo(articles.map(a => Batch.Put(table.encode(a)): Batch.Write).toSet))
                 ) &&
-                  hasField[Batch.BatchOutcome.Failed[Chunk[Article]], String](
+                  hasField[Batch.BatchOutcome.Failed[Map[String, Chunk[Batch.Write]]], String](
                     "cause message",
                     _.cause.getMessage,
                     containsString("duplicates")

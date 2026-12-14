@@ -16,56 +16,45 @@
 
 package examples.highlevelapi
 
-import examples.highlevelapi.BatchWrites.Customer
+import examples.lowerlevelapi.{ Batch => LowLevelBatch }
 import zio.blocks.chunk.Chunk
-import zio.dynamodb.{ Batch, CannedItemInterpreter, Item, PrimaryKey, RetryPolicy }
+import zio.dynamodb.{ Batch, CannedItemInterpreter, Item, RetryPolicy }
 import zio.test._
 
 /**
  * Runs `BatchWrites` against canned batch responses - no network call, no Docker. Round-tripping against a real table
- * is covered in `it` (`DdbExprApiSpec`, "batchWrite puts and deletes through a renamed key").
+ * is covered in `it` (`DdbExprApiSpec`, "with a renamed key, batch puts and deletes match what get and batchGet read").
  */
 object BatchWritesSpec extends ZIOSpecDefault {
 
-  private val grace = Customer("c2", "Grace")
+  // stored with the renamed key
+  private val graceStored: Batch.Write = Batch.Put(Item("customer_id" -> "c2", "name" -> "Grace"))
 
-  def spec = suite("BatchWrites - sending the leftover customers and ids again")(
-    test("a put left over comes back as the customer, and goes into the same call") {
+  def spec = suite("BatchWrites")(
+    test("batch put and batch delete run to Complete") {
+      val interp = new CannedItemInterpreter(
+        None,
+        batchWrites = List(CannedItemInterpreter.batchWriteReply(), CannedItemInterpreter.batchWriteReply())
+      )
+      val put    = interp.run(BatchWrites.putAll).unsafeRun()
+      val delete = interp.run(BatchWrites.deleteAll).unsafeRun()
+      assertTrue(put.outcome == Batch.BatchOutcome.Complete, delete.outcome == Batch.BatchOutcome.Complete)
+    },
+    test("a put left over comes back as the stored item, and is sent again as it is") {
       val interp = new CannedItemInterpreter(
         None,
         batchWrites = List(
-          // stored with the renamed key
-          CannedItemInterpreter.batchWriteReply(
-            Map("customers" -> Chunk(Batch.Put(Item("customer_id" -> "c2", "name" -> "Grace"))))
-          ),
+          CannedItemInterpreter.batchWriteReply(Map("customers" -> Chunk(graceStored))),
           CannedItemInterpreter.batchWriteReply()
         )
       )
-      val first  = interp
-        .run(BatchWrites.putCustomers(BatchWrites.customers).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry))
-        .unsafeRun()
-      val second = interp.run(BatchWrites.putCustomers(BatchWrites.leftOver(first))).unsafeRun()
+      val first  = interp.run(BatchWrites.putAll.withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)).unsafeRun()
+      val second = interp.run(LowLevelBatch.resendWrites(LowLevelBatch.leftoverWrites(first))).unsafeRun()
       assertTrue(
-        BatchWrites.leftOver(first) == Chunk(grace),
-        interp.sentBatchWrites.last == Map(
-          "customers" -> Chunk[Batch.Write](Batch.Put(Item("customer_id" -> "c2", "name" -> "Grace")))
-        ),
+        first.outcome == Batch.BatchOutcome.Incomplete(Map("customers" -> Chunk(graceStored))),
+        interp.sentBatchWrites.last == Map("customers" -> Chunk(graceStored)),
         second.outcome == Batch.BatchOutcome.Complete
       )
-    },
-    test("a delete left over comes back as the id") {
-      val interp = new CannedItemInterpreter(
-        None,
-        batchWrites = List(
-          CannedItemInterpreter.batchWriteReply(
-            Map("customers" -> Chunk(Batch.Delete(PrimaryKey("customer_id" -> "c1"))))
-          )
-        )
-      )
-      val result = interp
-        .run(BatchWrites.deleteCustomers(List("c1", "c2")).withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry))
-        .unsafeRun()
-      assertTrue(BatchWrites.leftOver(result) == Chunk("c1"))
     }
   )
 }
