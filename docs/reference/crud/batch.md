@@ -6,6 +6,10 @@ title: "Batch Operations"
 AWS reference: [`BatchGetItem`](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html),
 [`BatchWriteItem`](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchWriteItem.html).
 
+`batchGetItem` and `batchWriteItem` mirror those calls: their leftovers are what DynamoDB returned, per table, ready to
+send again. The High-Level `batchGet` is the convenience on top: it reads one table, decodes each item, and hands
+leftovers back as your own values (see [Batch and the High-Level API](#batch-and-the-high-level-api)).
+
 ## Retry behavior
 
 AWS's batch APIs cap out at 100 keys (`BatchGetItem`) / 25 writes (`BatchWriteItem`) per call
@@ -136,42 +140,16 @@ may still have been applied. Sending a put or delete again leaves the item as th
 what you want unless something else may have written that item since: then a resent put overwrites the newer write,
 and a resent delete removes an item that was written again.
 
-## batchWrite
-
-`batchWrite(values)(body)` takes the same values and callback as `batchWriteItem` - Low-Level or High-Level puts and
-deletes, on any tables - but its leftovers are your own values, so they go straight back into the same call.
-Running it gives a `Batch.WriteResultOf[A]`:
-
-```scala
-final case class WriteResultOf[+A](outcome: BatchOutcome[Chunk[A]])
-```
-
-Values whose writes are identical are left over together. The same caveat applies to `Failed`: the values in
-`outstanding` are not confirmed, not known to be unwritten. If DynamoDB returns an unprocessed write the batch didn't
-send, the batch is `Failed` with an `IllegalStateException` naming it; if a call had also failed, that call's error
-is its cause and the retry counts are that call's, otherwise both counts are 0.
-
-```scala mdoc:compile-only
-import zio.dynamodb._
-import zio.dynamodb.ExecuteSyntax.*
-
-def writeAll(customerIds: List[String])(implicit interp: Interpreter[zio.Task]): zio.Task[List[String]] =
-  DynamoDBQuery
-    .batchWrite(customerIds)(id => DynamoDBQuery.putItem("customers", Item("customerId" -> id, "active" -> true)))
-    .execute
-    .map(_.outcome match {
-      case Batch.BatchOutcome.Complete                    => Nil
-      case Batch.BatchOutcome.Incomplete(idsLeft)         => idsLeft.toList // pass to writeAll again on the next call
-      case Batch.BatchOutcome.Failed(_, outstanding, _, _) => outstanding.toList
-    })
-```
+A put's leftover is the item as it was sent: an empty set (which DynamoDB can't store) is left out, so it may not
+equal the `Item` you built. To find which of your inputs were left over, match on the key: key attributes are never
+sets, so they come back unchanged, and a batch can't hold the same key twice.
 
 ## Sending leftovers again
 
 The leftovers are `Batch.TableGet` (a table's keys, projection and consistency) and `Batch.Put` /
 `Batch.Delete`, so a new batch can be built from them: `resendGets` / `resendWrites` in the `examples`
-module's `lowerlevelapi.Batch` do exactly that (see [Examples](../examples.md)). For `batchWrite` and the
-High-Level `batchGet`, the leftovers are your own values: pass them to the same call.
+module's `lowerlevelapi.Batch` do exactly that (see [Examples](../examples.md)). For the High-Level `batchGet`, the
+leftovers are your own values: pass them to the same call.
 
 ## Batch and the High-Level API
 
@@ -226,8 +204,8 @@ goes through the table's codec, so renamed fields and key attributes match what 
 hand-written `PrimaryKey("orderId" -> ...)` for a renamed key would delete nothing, and DynamoDB
 reports that as a success. Only plain writes are accepted: `.where`, `.returning` and `update` don't
 compile in a batch, just as with Low-Level `putItem` / `deleteItem` (which still work, and mix with
-High-Level writes). A write that fails to encode fails the batch when it runs. With `batchWriteItem` the leftovers
-are stored items (`Batch.Put` / `Batch.Delete`); with `batchWrite` they are your models or ids, ready to resend.
+High-Level writes). A write that fails to encode fails the batch when it runs. The leftovers are stored items
+(`Batch.Put` / `Batch.Delete`, with the table's attribute names), ready to send again.
 
 ```scala mdoc:compile-only
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
@@ -244,9 +222,11 @@ object Order extends CompanionOptics[Order] {
 val table     = Table[Order]("orders")
 val newOrders = List(Order("cust-42", "ord-1", 129.99), Order("cust-42", "ord-2", 15.0))
 
-val putAll = DynamoDBQuery.batchWrite(newOrders)(order => put(table, order)) // leftovers: Chunk[Order]
+val putAll: DynamoDBQuery[Any, Batch.WriteResult] =
+  DynamoDBQuery.batchWriteItem(newOrders)(order => put(table, order))
 
-val deleteAll = DynamoDBQuery.batchWrite(List("ord-1", "ord-2")) { id => // leftovers: Chunk[String]
-  deleteFrom(table)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === id)
-}
+val deleteAll: DynamoDBQuery[Any, Batch.WriteResult] =
+  DynamoDBQuery.batchWriteItem(List("ord-1", "ord-2")) { id =>
+    deleteFrom(table)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === id)
+  }
 ```
