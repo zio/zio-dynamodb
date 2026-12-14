@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import software.amazon.awssdk.services.dynamodb.model.{ AttributeValue => AwsAttrValue }
+import software.amazon.awssdk.services.dynamodb.model.{ AttributeValue => AwsAttrValue, BatchWriteItemResponse }
 import zio.blocks.chunk.Chunk
 import zio.test._
 
@@ -94,7 +94,7 @@ object AwsItemRoundTripEqualitySpec extends ZIOSpecDefault {
       )
     },
     test(
-      "leaves out an empty set, at the top level and inside a List or Map, yet a batchWrite leftover still matches"
+      "leaves out an empty set, at the top level and inside a List or Map, so a batchWriteItem leftover is the item as sent"
     ) {
       val withEmptySets = Item(
         Map[String, AttributeValue](
@@ -111,21 +111,13 @@ object AwsItemRoundTripEqualitySpec extends ZIOSpecDefault {
           "map"  -> AttributeValue.Map.empty
         )
       )
-      val interp        = new CannedItemInterpreter(
-        None,
-        batchWrites =
-          List(CannedItemInterpreter.batchWriteReply(Map("t" -> Chunk(Batch.Put(roundTrip(withEmptySets))))))
-      )
-      val result        = interp
-        .run(
-          DynamoDBQuery
-            .batchWrite(List("c1"))(_ => DynamoDBQuery.putItem("t", withEmptySets))
-            .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
-        )
-        .unsafeRun()
+      // DynamoDB returns unprocessed writes in the form they were sent.
+      val request       =
+        AwsCodecs.toBatchWriteItemRequest(DynamoDBQuery.BatchWriteItem() + DynamoDBQuery.putItem("t", withEmptySets))
+      val response      = BatchWriteItemResponse.builder().unprocessedItems(request.requestItems).build()
       assertTrue(
         roundTrip(withEmptySets) == asSent,
-        result.outcome == Batch.BatchOutcome.Incomplete(Chunk("c1"))
+        AwsCodecs.fromBatchWriteItemResponse(response).unprocessedItems.contains(Map("t" -> Chunk(Batch.Put(asSent))))
       )
     }
   )
