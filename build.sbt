@@ -103,7 +103,7 @@ addCommandAlias("fmt", "all scalafmtSbt scalafmt test:scalafmt")
 addCommandAlias("check", "all scalafmtSbtCheck scalafmtCheck test:scalafmtCheck")
 addCommandAlias("lint", "; scalafmtSbtCheck; scalafmtCheckAll")
 
-val zioVersion             = "2.1.27"
+val zioVersion             = "2.1.28"
 val zioAwsVersion          = "7.59.14.1"
 val zioSchemaVersion       = "1.9.2"
 val zioPreludeVersion      = "1.0.0-RC49"
