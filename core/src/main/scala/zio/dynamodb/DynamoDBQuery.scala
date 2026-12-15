@@ -852,18 +852,25 @@ object DynamoDBQuery {
     private[dynamodb] def projectionConflict(existing: Option[TableGet], g: GetItem): Option[DynamoDBError] =
       existing.flatMap(t => projectionConflict(t.projections, g))
 
-    // AWS takes one ProjectionExpression per table, so gets on one table must ask for the same projections.
+    // AWS takes one ProjectionExpression per table: the first get's projections are what's sent, and only those are
+    // checked for invalid paths when the batch runs. A get asking for others fails the batch, and since its other
+    // projections are never sent, their invalid paths are reported here, with the conflict.
     private def projectionConflict(tableProjections: Chunk[ProjectionExpression[_, _]], g: GetItem) =
       if (sameProjections(tableProjections, g.projections)) None
-      else
+      else {
+        val notSent = g.projections.filterNot(tableProjections.contains)
         Some(
           QueryBuilderError(
-            new QueryBuilderError.UnbatchableQuery(
-              s"gets on table '${g.tableName}' ask for different projections; batchGetItem sends one " +
-                "ProjectionExpression per table"
+            ::(
+              new QueryBuilderError.UnbatchableQuery(
+                s"gets on table '${g.tableName}' ask for different projections; batchGetItem sends one " +
+                  "ProjectionExpression per table"
+              ),
+              InvalidPaths(g.copy(projections = notSent))
             )
           )
         )
+      }
 
     private def sameProjections(sent: Chunk[ProjectionExpression[_, _]], asked: List[ProjectionExpression[_, _]]) =
       if (sent.isEmpty) asked.isEmpty else sent.iterator.sameElements(asked)

@@ -267,6 +267,18 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
+    test("an invalid path in a later get's projections is reported with the projection conflict") {
+      val batch = DynamoDBQuery.batchGetItem(List("a", "b")) { id =>
+        val projection = if (id == "a") ProjectionExpression.$("name") else ProjectionExpression.$("a..b")
+        GetItem(table1, PrimaryKey("id" -> id), projections = List(projection))
+      }
+      assert(runFailure(batch))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.InvalidPath]
+        )
+      )
+    },
     test("each table keeps its keys and projections as added, in order") {
       val name  = ProjectionExpression.$("name")
       val batch = DynamoDBQuery.batchGetItem(List("c", "a", "b"))(id =>
