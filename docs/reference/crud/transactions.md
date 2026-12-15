@@ -32,7 +32,9 @@ val orders = Table[Order]("orders")
 Reads multiple items, across tables, in one atomically-consistent call — Low-Level only:
 
 ```scala mdoc:compile-only
-def readExample(implicit interp: Interpreter[zio.Task]) =
+import zio.blocks.chunk.Chunk
+
+def readExample(implicit interp: Interpreter[zio.Task]): zio.Task[Chunk[Option[Item]]] =
   DynamoDBQuery
     .transactGetItems(
       DynamoDBQuery.GetItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1")),
@@ -48,7 +50,9 @@ the table's configured, cached codec, so the hand-rolled path stays consistent w
 of your High-Level code:
 
 ```scala mdoc:compile-only
-def decodeExample(implicit interp: Interpreter[zio.Task]) =
+import zio.blocks.chunk.Chunk
+
+def decodeExample(implicit interp: Interpreter[zio.Task]): zio.Task[Chunk[Either[DynamoDBError.DecodingError, Order]]] =
   DynamoDBQuery
     .transactGetItems(
       DynamoDBQuery.GetItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1"))
@@ -65,7 +69,7 @@ call as Low-Level `putItem`/`updateItem`/`deleteItem`, even mixing models from d
 tables in one transaction:
 
 ```scala mdoc:compile-only
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .transactWriteItems(
       put(orders, Order("cust-42", "ord-2", 42.0, "open")),
@@ -82,7 +86,7 @@ whole transaction on another item's state — also available as a High-Level bui
 interpreted with the calling `Table`'s deriver configuration exactly like `.where`:
 
 ```scala mdoc:compile-only
-def guardedExample(implicit interp: Interpreter[zio.Task]) =
+def guardedExample(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .transactWriteItems(
       conditionCheck(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1")(

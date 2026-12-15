@@ -27,7 +27,7 @@ import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Item]] =
   DynamoDBQuery.getItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1")).execute
 ```
 
@@ -38,7 +38,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Item]] =
   DynamoDBQuery
     .getItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1"), $("total"), $("status"))
     .execute
@@ -50,7 +50,7 @@ def example(implicit interp: Interpreter[zio.Task]) =
 import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .putItem("orders", Item("customerId" -> "cust-42", "orderId" -> "ord-1", "total" -> 129.99, "status" -> "Pending"))
     .execute
@@ -73,7 +73,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .putItem("orders", Item("customerId" -> "cust-42", "orderId" -> "ord-1", "status" -> "Shipped"))
     .where($("status") === "Pending")                           // existing item returned on failure by default
@@ -95,7 +95,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .updateItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1"))($("status").set("Shipped"))
     .execute
@@ -116,7 +116,7 @@ failure can double-apply it. `updateItem` never retries automatically for this r
 import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery.deleteItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1")).execute
 ```
 
@@ -140,7 +140,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Item]] =
   DynamoDBQuery
     .updateItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1"))($("status").set("Shipped"))
     .returning(ReturnValues.AllNew)
@@ -171,7 +171,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Page[Item]] =
   DynamoDBQuery
     .query("orders", limit = 20)
     .whereKey($("customerId").partitionKey === "cust-42" && $("orderId").sortKey > "ord-0")
@@ -190,7 +190,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.ProjectionExpression.$
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Page[Item]] =
   DynamoDBQuery
     .scan("orders", limit = 20)
     .filter($("status") === "Pending")
@@ -209,10 +209,11 @@ atomic, all-or-nothing call — up to 100 items across tables. Unlike batch (see
 sub-operation succeeds, or the whole transaction is cancelled and the effect fails.
 
 ```scala mdoc:compile-only
+import zio.blocks.chunk.Chunk
 import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 
-def readExample(implicit interp: Interpreter[zio.Task]) =
+def readExample(implicit interp: Interpreter[zio.Task]): zio.Task[Chunk[Option[Item]]] =
   DynamoDBQuery
     .transactGetItems(
       DynamoDBQuery.GetItem("orders", PrimaryKey("customerId" -> "cust-42", "orderId" -> "ord-1")),
@@ -220,7 +221,7 @@ def readExample(implicit interp: Interpreter[zio.Task]) =
     )
     .execute
 
-def writeExample(implicit interp: Interpreter[zio.Task]) =
+def writeExample(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   DynamoDBQuery
     .transactWriteItems(
       DynamoDBQuery.putItem("orders", Item("customerId" -> "cust-42", "orderId" -> "ord-2", "total" -> 42.0)),
@@ -247,7 +248,7 @@ as an `Iterable`.
 import java.time.Instant
 import zio.dynamodb._
 
-def event(userId: String, createdAt: Instant) =
+def event(userId: String, createdAt: Instant): DynamoDBQuery[Any, Option[Item]] =
   DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
 ```
 
