@@ -41,11 +41,11 @@ A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `Consi
 get on a table must ask for the same consistency; gets on one table that differ fail the batch with an
 `UnbatchableQuery` problem. `.consistency` set on the whole batch applies to every table it reads, in place of what the
 gets asked for. Likewise a table's projections are sent once, so every get on a table must ask for the same
-projections, and AWS rejects a key listed twice for one table: gets that differ in projections, or a key added twice
-to one table, fail the batch with an `UnbatchableQuery` problem (one per repeated key). Nothing is merged or dropped:
-each table's keys are sent as added, in that order. A batch write with two writes to one key is left to DynamoDB,
-which rejects it (`Failed`), since a put's key can't be told apart from its other attributes without the table's key
-schema.
+projections, in the same order, and AWS rejects a key listed twice for one table: gets that differ in projections, or
+a key added twice to one table, fail the batch with an `UnbatchableQuery` problem (one per repeated key). Nothing is
+merged or dropped: each table's keys are sent as added, in that order. A batch write with two writes to one key is left
+to DynamoDB, which rejects it (`Failed`), since a put's key can't be told apart from its other attributes without the
+table's key schema.
 
 A `batchGetItem` callback returns a plain `getItem`, optionally with `.consistency`; anything else doesn't
 compile - a mapped get, another request parameter such as `.capacity`, or a High-Level `get`, whose decoded

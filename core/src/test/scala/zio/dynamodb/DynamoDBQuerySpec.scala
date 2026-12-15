@@ -267,6 +267,13 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
+    test("the same projections in another order are different projections: the first get's are sent as given") {
+      val (a, b) = (ProjectionExpression.$("a"), ProjectionExpression.$("b"))
+      val batch  = DynamoDBQuery.batchGetItem(List("x", "y")) { id =>
+        GetItem(table1, PrimaryKey("id" -> id), projections = if (id == "x") List(a, b) else List(b, a))
+      }
+      assert(runFailure(batch))(hasProblemKinds(classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery]))
+    },
     test("an invalid path in a later get's projections is reported with the projection conflict") {
       val batch = DynamoDBQuery.batchGetItem(List("a", "b")) { id =>
         val projection = if (id == "a") ProjectionExpression.$("name") else ProjectionExpression.$("a..b")

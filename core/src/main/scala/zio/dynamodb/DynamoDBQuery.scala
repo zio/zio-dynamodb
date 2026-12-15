@@ -580,8 +580,9 @@ object DynamoDBQuery {
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
    * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
    * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs, as do a key added twice
-   * to one table and gets on one table with different projections or consistency. The batch is sent as one request:
-   * more than 100 keys fails with an `InvalidBatch` problem before anything is sent, so split larger inputs yourself.
+   * to one table and gets on one table with different projections (or the same in another order) or consistency. The
+   * batch is sent as one request: more than 100 keys fails with an `InvalidBatch` problem before anything is sent, so
+   * split larger inputs yourself.
    */
   def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] = {
     val builder = new BatchGetItem.Builder
