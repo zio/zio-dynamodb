@@ -39,7 +39,7 @@ import scala.concurrent.{ ExecutionContext, Future }
  * Low-Level writes beyond the plain CRUD calls: conditions, the item a failed condition returns,
  * getting an item back with `.returning`, request options, and composing writes.
  *
- * `putItem` / `updateItem` / `deleteItem` execute to `Unit`. `.where` makes a write conditional;
+ * Running `putItem` / `updateItem` / `deleteItem` gives `Unit`. `.where` makes a write conditional;
  * a failed condition fails the effect with `ConditionFailed`, whose `item` is the item as it was
  * (sent by default - `.withoutItemOnConditionFailure` turns it off). `ConditionalWritesSpec` runs
  * every query here.

@@ -208,7 +208,7 @@ final class TableWriteBuilder[From, Out, Op <: WriteOp] private[ddbexpr] (
     new ConditionalTableWriteBuilder[From, Out, Op](table, WriteBuilder.conditional(write, ce), finish)
 
   /**
-   * Executes to the item DynamoDB returns, decoded with the table's codec (`None` when it returns
+   * Running it gives the item DynamoDB returns, decoded with the table's codec (`None` when it returns
    * none, `Left` when it doesn't decode); the accepted `ReturnValues` are checked at compile time -
    * see [[TableReturnValues]].
    */

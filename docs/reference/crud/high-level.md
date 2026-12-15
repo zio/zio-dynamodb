@@ -159,7 +159,7 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
 
 ## Returned items
 
-`put`, `update` and `deleteFrom` execute to `Unit`. Add `.returning` to get back the item DynamoDB
+Running `put`, `update` or `deleteFrom` gives `Unit`. Add `.returning` to get back the item DynamoDB
 returns, as `Option[Either[DynamoDBError.DecodingError, Order]]` (`None` when nothing was returned):
 
 | `.returning(...)` | `put` | `update` | `deleteFrom` |

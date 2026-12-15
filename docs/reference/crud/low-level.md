@@ -56,7 +56,7 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
     .execute
 ```
 
-`putItem`, `updateItem` and `deleteItem` execute to `Unit`; see [Returned items](#returned-items)
+Running `putItem`, `updateItem` or `deleteItem` gives `Unit`; see [Returned items](#returned-items)
 to get an item back. A `Double` or `Float` that's `NaN` or infinite can't be stored: `Item(...)` throws
 `IllegalArgumentException` while it's built (see [Errors](index.md#errors)).
 
@@ -122,7 +122,7 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
 
 ## Returned items
 
-`putItem`, `updateItem` and `deleteItem` execute to `Unit`. Add `.returning` to get back the item DynamoDB
+Running `putItem`, `updateItem` or `deleteItem` gives `Unit`. Add `.returning` to get back the item DynamoDB
 returns, as `Option[Item]` (`None` when nothing was returned):
 
 | `.returning(...)` | `putItem` | `updateItem` | `deleteItem` |
