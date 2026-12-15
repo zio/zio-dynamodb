@@ -1194,7 +1194,7 @@ sealed abstract class WriteNode[In, Out] private[dynamodb] (
 }
 
 /**
- * A put / update / delete that executes to `Out` - `Unit` unless the concrete builder's `.returning`
+ * A put / update / delete; running it gives `Out` - `Unit` unless the concrete builder's `.returning`
  * asks for the item DynamoDB sends back. `.where` makes it a
  * [[ConditionalWriteBuilder]]. Itself a [[DynamoDBQuery]], so it runs, composes (`zipPar`,
  * `transactWriteItems`) and takes the general request-parameter methods directly; the concrete builders override

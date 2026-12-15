@@ -52,7 +52,7 @@ import zio.dynamodb._
 val interp: ZioInterpreter =
   ZioInterpreter.fromAsyncClient(DynamoDbAsyncClient.builder().build(), defaultBatchUnprocessedRetryPolicy = None)
 
-val oneCall =
+val oneCall: DynamoDBQuery[Any, Batch.GetResult] =
   DynamoDBQuery
     .batchGetItem(List("alice", "bob"))(id => DynamoDBQuery.GetItem("customers", PrimaryKey("customerId" -> id)))
     .withBatchUnprocessedRetryPolicy(RetryPolicy.NoRetry)
@@ -137,7 +137,7 @@ import zio.dynamodb._
 
 import scala.concurrent.duration.DurationInt
 
-def example(implicit interp: Interpreter[zio.Task]) =
+val tuned: DynamoDBQuery[Any, Batch.GetResult] =
   DynamoDBQuery
     .batchGetItem(List("alice", "bob"))(id => DynamoDBQuery.GetItem("customers", PrimaryKey("customerId" -> id)))
     .withBatchUnprocessedRetryPolicy(RetryPolicy.ExponentialBackoff(maxRetries = 5, initialDelay = 50.millis))
@@ -162,7 +162,7 @@ effect type, so it can't hold an `F`-typed value.
 ```scala mdoc:compile-only
 import zio.dynamodb._
 
-def example(implicit interp: Interpreter[zio.Task]) =
+val noRetry: DynamoDBQuery[Any, Option[Item]] =
   DynamoDBQuery.getItem("orders", PrimaryKey("orderId" -> "ord-1")).withRetryPolicy(RetryPolicy.NoRetry)
 ```
 

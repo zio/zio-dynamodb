@@ -69,7 +69,7 @@ final class ItemWriteBuilder[In, Out, Op <: WriteOp] private[dynamodb] (
     new ConditionalItemWriteBuilder(WriteBuilder.conditional(write, ce), finish)
 
   /**
-   * Executes to the item DynamoDB returns (`None` when it returns none) instead of `Unit`; which
+   * Running it gives the item DynamoDB returns (`None` when it returns none) instead of `Unit`; which
    * `ReturnValues` the operation accepts is checked at compile time - see [[ItemReturnValues]].
    */
   def returning[R <: ReturnValues](rv: R)(implicit

@@ -81,7 +81,7 @@ import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
 import zio.blocks.schema.{ Modifier, NameMapper, Schema }
 
-val ordersSnake =
+val ordersSnake: Table[Order] =
   Table(
     "orders",
     Schema[Order]
@@ -104,7 +104,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Either[DynamoDBError.DecodingError, Order]]] =
   get(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1").execute
 ```
 
@@ -118,7 +118,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   put(orders, Order("cust-42", "ord-1", 129.99, Status.Pending)).execute
 ```
 
@@ -132,7 +132,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   update(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1")(
     Order.status.set(Status.Shipped)
   ).execute
@@ -153,13 +153,13 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   deleteFrom(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1").execute
 ```
 
 ## Returned items
 
-`put`, `update` and `deleteFrom` execute to `Unit`. Add `.returning` to get back the item DynamoDB
+Running `put`, `update` or `deleteFrom` gives `Unit`. Add `.returning` to get back the item DynamoDB
 returns, as `Option[Either[DynamoDBError.DecodingError, Order]]` (`None` when nothing was returned):
 
 | `.returning(...)` | `put` | `update` | `deleteFrom` |
@@ -179,7 +179,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Either[DynamoDBError.DecodingError, Order]]] =
   update(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1")(
     Order.status.set(Status.Shipped)
   ).returning(ReturnValues.AllNew).execute
@@ -202,7 +202,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
   update(orders)(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey === "ord-1")(
     Order.status.set(Status.Shipped)
   )
@@ -226,7 +226,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Page[Either[DynamoDBError.DecodingError, Order]]] =
   query(orders, limit = 20)
     .whereKey(Order.customerId.partitionKey === "cust-42" && Order.orderId.sortKey > "ord-0")
     .filter(Order.total > 50.0)
@@ -277,7 +277,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Page[Either[DynamoDBError.DecodingError, Order]]] =
   scan(orders, limit = 20).filter(Order.status === Status.Pending).execute
 ```
 
@@ -310,7 +310,7 @@ import zio.dynamodb._
 import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
-def example(implicit interp: Interpreter[zio.Task]) =
+def example(implicit interp: Interpreter[zio.Task]): zio.Task[Page[Either[DynamoDBError.DecodingError, Order]]] =
   scan(orders, limit = 20)
     .filter(
       Order.status.in(Status.Pending, Status.Shipped) && Order.total.between(10.0, 100.0) && Order.orderId.size <= 20

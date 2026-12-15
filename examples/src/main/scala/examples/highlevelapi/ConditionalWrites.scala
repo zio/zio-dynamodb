@@ -39,7 +39,7 @@ import scala.concurrent.{ ExecutionContext, Future }
  * High-Level writes beyond the plain CRUD calls: conditions, the item a failed condition returns,
  * getting a decoded item back with `.returning`, request options, and composing writes.
  *
- * `put` / `update` / `deleteFrom` execute to `Unit`. `.where` makes a write conditional; a failed
+ * Running `put` / `update` / `deleteFrom` gives `Unit`. `.where` makes a write conditional; a failed
  * condition fails the effect with `ConditionFailed`, whose `item` is the item as it was (a raw
  * `Item`, sent by default - `.withoutItemOnConditionFailure` turns it off). `.returning` decodes
  * the returned item with the table's codec: `None` when nothing came back, `Left` when it doesn't
