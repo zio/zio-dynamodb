@@ -289,23 +289,24 @@ class CeEffectStackBench extends BaseBenchmark {
 
   // ── Step 2: pre-built queries (set in @Setup) ───────────────────────────
 
-  private var prebuiltGetQuery: DynamoDBQuery[Person, Option[Either[DynamoDBError.DecodingError, Person]]]          = uninitialized
-  private var prebuiltPutQuery: DynamoDBQuery[Person, Unit]                     = uninitialized
-  private var prebuiltUpdateQuery: DynamoDBQuery[Person, Unit]                  = uninitialized
+  private var prebuiltGetQuery: DynamoDBQuery[Person, Option[Either[DynamoDBError.DecodingError, Person]]]          =
+    uninitialized
+  private var prebuiltPutQuery: DynamoDBQuery[Person, Unit]                                                         = uninitialized
+  private var prebuiltUpdateQuery: DynamoDBQuery[Person, Unit]                                                      = uninitialized
   // UpdateItem never falls back to defaultRetryPolicy (Interpreter.withExplicitRetryOnly) —
   // the only way it ever retries is an explicit request-level policy, so that's what this
   // isolates, unlike Get/Put's interpreterWithRetryPolicy counterparts below.
-  private var prebuiltUpdateQueryWithRetryPolicy: DynamoDBQuery[Person, Unit]   = uninitialized
-  private var prebuiltBigGetQuery: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] = uninitialized
-  private var prebuiltBigPutQuery: DynamoDBQuery[BigRecord, Unit]            = uninitialized
+  private var prebuiltUpdateQueryWithRetryPolicy: DynamoDBQuery[Person, Unit]                                       = uninitialized
+  private var prebuiltBigGetQuery: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] =
+    uninitialized
+  private var prebuiltBigPutQuery: DynamoDBQuery[BigRecord, Unit]                                                   = uninitialized
 
   @Setup def setup(): Unit = {
     prebuiltGetQuery = DdbExprApi.get(personDdbTable)(PersonOps.id.partitionKey === personId)
     prebuiltPutQuery = DdbExprApi.put(personDdbTable, person)
-    prebuiltUpdateQueryWithRetryPolicy =
-      DdbExprApi
-        .update(personDdbTable)(PersonOps.id.partitionKey === personId)(PersonOps.name.set(newName))
-        .withRetryPolicy(RetryPolicy.fullJitter())
+    prebuiltUpdateQueryWithRetryPolicy = DdbExprApi
+      .update(personDdbTable)(PersonOps.id.partitionKey === personId)(PersonOps.name.set(newName))
+      .withRetryPolicy(RetryPolicy.fullJitter())
     prebuiltUpdateQuery =
       DdbExprApi.update(personDdbTable)(PersonOps.id.partitionKey === personId)(PersonOps.name.set(newName))
     prebuiltBigGetQuery = DdbExprApi.get(bigDdbTable)(BigRecordOps.id.partitionKey === bigId)
@@ -471,7 +472,8 @@ class CeEffectStackBench extends BaseBenchmark {
   @Benchmark def blocksPutBigPrebuilt: Unit =
     interpreter.run(prebuiltBigPutQuery).unsafeRunSync()
 
-  @Benchmark def blocksGetBigConstructOnly: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] =
+  @Benchmark def blocksGetBigConstructOnly
+    : DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] =
     DdbExprApi.get(bigDdbTable)(BigRecordOps.id.partitionKey === bigId)
 
   @Benchmark def blocksPutBigConstructOnly: DynamoDBQuery[BigRecord, Unit] =
@@ -500,7 +502,8 @@ class CeEffectStackBench extends BaseBenchmark {
       .where(BigRecordOps.priceMinor > 0L)
 
   /** Construction only: scan + a 2-segment nested-field `.filter`, default config. */
-  @Benchmark def blocksScanBigNestedFilterConstructOnly: DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]] =
+  @Benchmark def blocksScanBigNestedFilterConstructOnly
+    : DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]] =
     DdbExprApi.scan(bigDdbTable, 20).filter(BigRecordOps.auditVersion > 0)
 
 }

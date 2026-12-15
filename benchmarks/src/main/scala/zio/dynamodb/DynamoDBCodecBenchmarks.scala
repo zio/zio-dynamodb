@@ -56,11 +56,11 @@ class DynamoDBCodecBenchmarks extends BaseBenchmark {
   import BenchmarkDomain._
 
   @Param(Array("1", "10", "100", "1000", "10000", "100000"))
-  var size: Int                                              = 1
-  var listOfRecords: List[Person]                            = uninitialized
-  var encodedListOfRecordsForBlocks: List[AttributeValue]    = uninitialized
-  var encodedListOfRecordsForDynosaur: List[DynosaurValue]   = uninitialized
-  var encodedListOfRecordsForScanamo: List[ScanamoValue]     = uninitialized
+  var size: Int                                            = 1
+  var listOfRecords: List[Person]                          = uninitialized
+  var encodedListOfRecordsForBlocks: List[AttributeValue]  = uninitialized
+  var encodedListOfRecordsForDynosaur: List[DynosaurValue] = uninitialized
+  var encodedListOfRecordsForScanamo: List[ScanamoValue]   = uninitialized
 
   @Setup
   def setup(): Unit = {
@@ -132,18 +132,18 @@ object BenchmarkDomain {
   object PaymentMethod {
     final case class CreditCard(number: String, cvv: String) extends PaymentMethod
     object CreditCard {
-      implicit val schema: Schema[CreditCard]       = Schema.derived
+      implicit val schema: Schema[CreditCard] = Schema.derived
     }
     final case class DebitCard(number: String, cvv: String) extends PaymentMethod
     object DebitCard  {
-      implicit val schema: Schema[DebitCard]       = Schema.derived
+      implicit val schema: Schema[DebitCard] = Schema.derived
     }
     final case class PayPal(email: String) extends PaymentMethod
     object PayPal     {
-      implicit val schema: Schema[PayPal]       = Schema.derived
+      implicit val schema: Schema[PayPal] = Schema.derived
     }
 
-    implicit val schema: Schema[PaymentMethod]       = Schema.derived
+    implicit val schema: Schema[PaymentMethod] = Schema.derived
   }
 
   sealed trait TrafficLight
