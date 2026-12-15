@@ -12,8 +12,10 @@ leftovers back as your own values (see [Batch and the High-Level API](#batch-and
 
 ## Retry behavior
 
-AWS's batch APIs cap out at 100 keys (`BatchGetItem`) / 25 writes (`BatchWriteItem`) per call
-and can return **unprocessed** items — ones DynamoDB didn't get to (throttling, internal
+AWS's batch APIs cap out at 100 keys (`BatchGetItem`) / 25 writes (`BatchWriteItem`) per call, counted across
+tables. A larger batch isn't sent: it fails with a `DynamoDBError.QueryBuilderError` holding an `InvalidBatch` problem,
+together with any other problem in the batch; group larger inputs yourself (e.g. `grouped(25)`). The batch APIs
+can also return **unprocessed** items — ones DynamoDB didn't get to (throttling, internal
 capacity limits) — separately from ones it handled. `DynamoDBQuery.batchGetItem`/
 `batchWriteItem` go through two independent retry loops, each with its own attachment point:
 effect-level (`.withRetryPolicy`, throttling/network errors on a given attempt) and
@@ -38,7 +40,12 @@ methods don't compile (see below); a `GetItem` built directly with those fields 
 A get's `.consistency(ConsistencyMode.Strong)` is sent as AWS's per-table `ConsistentRead`, so every
 get on a table must ask for the same consistency; gets on one table that differ fail the batch with an
 `UnbatchableQuery` problem. `.consistency` set on the whole batch applies to every table it reads, in place of what the
-gets asked for.
+gets asked for. Likewise a table's projections are sent once, so every get on a table must ask for the same
+projections, and AWS rejects a key listed twice for one table: gets that differ in projections, or a key added twice
+to one table, fail the batch with an `UnbatchableQuery` problem (one per repeated key). Nothing is merged or dropped:
+each table's keys are sent as added, in that order. A batch write with two writes to one key is left to DynamoDB,
+which rejects it (`Failed`), since a put's key can't be told apart from its other attributes without the table's key
+schema.
 
 A `batchGetItem` callback returns a plain `getItem`, optionally with `.consistency`; anything else doesn't
 compile - a mapped get, another request parameter such as `.capacity`, or a High-Level `get`, whose decoded
@@ -155,8 +162,8 @@ leftovers are your own values: pass them to the same call.
 
 To read models from one table in a batch, use `batchGet(table)(values)(value => key)`, the same shape as
 `batchGetItem`. Each value's key is a typed key expression, resolved through the table's codec as with
-`get`, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs, with
-every such key reported. Running it gives a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
+`get`, so renamed key attributes match; a key that doesn't resolve, or values that share a key, fail the batch when it
+runs, with every such key reported. Running it gives a `Batch.DecodedGetResult[K, A]`: each item decoded on its own, as
 in a query's `Page`, so one that doesn't decode is a `Left` rather than a failed batch, plus the same
 `BatchOutcome`, whose leftovers are your own values - pass them to the same call to resend them. Items come back in no particular order, and a key with no item has none. The batch's
 request parameters (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the

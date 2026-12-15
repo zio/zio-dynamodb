@@ -362,8 +362,9 @@ trait DdbExprApiSyntax {
    * through the table's codec, so renamed key attributes match; a key that doesn't resolve, or a key shared by several
    * values (a batch get can't hold the same key twice), fails the batch when it runs, with every such key reported.
    * Should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a cause
-   * naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
-   * (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
+   * naming it. As with `batchGetItem`, more than 100 keys fails with an `InvalidBatch` problem before anything is
+   * sent, and the batch's request parameters (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`,
+   * `.capacity`) go on the result.
    */
   def batchGet[K, From](table: Table[From])(values: Iterable[K])(
     key: K => DdbKeyExpr.PrimaryKey[From]

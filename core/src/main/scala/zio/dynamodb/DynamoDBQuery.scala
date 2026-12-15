@@ -579,8 +579,9 @@ object DynamoDBQuery {
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
    * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
-   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs.
-   * The batch is sent as one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
+   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs, as do a key added twice
+   * to one table and gets on one table with different projections or consistency. The batch is sent as one request:
+   * more than 100 keys fails with an `InvalidBatch` problem before anything is sent, so split larger inputs yourself.
    */
   def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] = {
     val builder = new BatchGetItem.Builder
@@ -590,8 +591,8 @@ object DynamoDBQuery {
 
   /**
    * One `BatchWriteItem` with a put or delete per value. Running it gives a [[Batch.WriteResult]]
-   * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request, so
-   * AWS's limit of 25 writes per call applies.
+   * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request: more than 25 writes fails
+   * with an `InvalidBatch` problem before anything is sent.
    *
    * `body` can return a Low-Level `putItem` / `deleteItem` or a High-Level `put` / `deleteFrom` -
    * only plain ones: a condition, `.returning` or an update doesn't compile here. The batch itself
