@@ -400,6 +400,20 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       List(new QueryBuilderError.InvalidTransaction(s"Transaction must contain between 1 and 100 items; got $count"))
     else Nil
 
+  // AWS's limits are per request, across tables.
+  private def validateBatchGetSize(q: DynamoDBQuery.BatchGetItem): List[Problem] = {
+    var keys = 0
+    val it   = q.requestItems.valuesIterator
+    while (it.hasNext) keys += it.next().keys.length
+    if (keys > 100) List(new QueryBuilderError.InvalidBatch(s"BatchGetItem takes at most 100 keys; got $keys"))
+    else Nil
+  }
+
+  private def validateBatchWriteSize(q: DynamoDBQuery.BatchWriteItem): List[Problem] =
+    if (q.addList.length > 25)
+      List(new QueryBuilderError.InvalidBatch(s"BatchWriteItem takes at most 25 writes; got ${q.addList.length}"))
+    else Nil
+
   // The Failure nodes in each write item's condition, and in an UpdateItem's action - the same checks a
   // standalone write gets below. Without the action check, a transactional update whose action is
   // Action.Failure (e.g. a High-Level `update` on a path the codec can't resolve) would reach
@@ -546,7 +560,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case q: DynamoDBQuery.DeleteTable        => runDeleteTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.DescribeTable      => runDescribeTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.BatchGetItem       =>
-        withProblems(q.itemError, pathProblems) match {
+        withProblems(q.itemError, pathProblems ::: validateBatchGetSize(q)) match {
           case Some(err)                      => fail(err)
           // DynamoDB rejects a batch with no requests; with nothing to read, the batch is complete.
           case None if q.requestItems.isEmpty => pure(Batch.CompleteEmptyGet)
@@ -556,7 +570,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
             ).asInstanceOf[F[Any]]
         }
       case q: DynamoDBQuery.BatchWriteItem     =>
-        withProblems(q.itemError, pathProblems) match {
+        withProblems(q.itemError, pathProblems ::: validateBatchWriteSize(q)) match {
           case Some(err)                      => fail(err)
           // As for gets: DynamoDB rejects an empty batch, and with nothing to write it's complete.
           case None if q.requestItems.isEmpty => pure(Batch.CompleteWrite)

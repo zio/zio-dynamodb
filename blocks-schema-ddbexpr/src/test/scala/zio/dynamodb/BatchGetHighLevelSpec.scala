@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema }
-import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, UnbatchableQuery }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidBatch, InvalidPath, UnbatchableQuery }
 import zio.dynamodb.DynamoDBQuery.BatchGetItem
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
@@ -150,6 +150,12 @@ object BatchGetHighLevelSpec extends ZIOSpecDefault {
             hasProblemKinds(classOf[UnbatchableQuery], classOf[UnbatchableQuery]) &&
               hasProblem[UnbatchableQuery](hasField("message", _.message, containsString("customer_id")))
           )
+        )
+      },
+      test("more than 100 keys fail the batch with InvalidBatch before anything is sent") {
+        val q = batchGet(customers)((1 to 101).map(i => s"c$i"))(byId)
+        assert(Try(DummyIOInterpreter.run(q.asInstanceOf[DynamoDBQuery[Any, Any]]).unsafeRun()).toEither)(
+          isLeft(hasProblemKinds(classOf[InvalidBatch]))
         )
       },
       test("an unprocessed key that wasn't in the request makes the batch Failed, naming it, keeping what's known") {

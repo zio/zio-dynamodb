@@ -102,6 +102,9 @@ object DynamoDBError {
 
     /** A transaction that can't be sent: not 1 to 100 items, an item it can't hold, or a `conditionCheck` run on its own. */
     final class InvalidTransaction private[dynamodb] (message: String) extends Problem(message)
+
+    /** A batch that can't be sent: more than 100 keys in a batch get, or more than 25 writes in a batch write. */
+    final class InvalidBatch private[dynamodb] (message: String) extends Problem(message)
   }
 
   // Combines the errors of independent parts of one operation (batch or transaction items): every

@@ -289,6 +289,51 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
+    test("a batch get with more than 100 keys fails in F with InvalidBatch before anything is sent; 100 runs") {
+      def gets(n: Int) = DynamoDBQuery.batchGetItem((1 to n).toList)(i => GetItem(table1, PrimaryKey("id" -> i)))
+      assert(runFailure(gets(101)))(
+        hasProblemKinds(classOf[DynamoDBError.QueryBuilderError.InvalidBatch]) &&
+          hasProblem[DynamoDBError.QueryBuilderError.InvalidBatch](
+            hasField("message", _.message, equalTo("BatchGetItem takes at most 100 keys; got 101"))
+          )
+      ) && assertTrue(scala.util.Try(DummyIOInterpreter.run(gets(100)).unsafeRun()).isSuccess)
+    },
+    test("a batch write with more than 25 writes fails in F with InvalidBatch before anything is sent; 25 runs") {
+      def writes(n: Int) =
+        DynamoDBQuery.batchWriteItem((1 to n).toList)(i => DynamoDBQuery.putItem(table1, Item("id" -> i)))
+      assert(runFailure(writes(26)))(
+        hasProblemKinds(classOf[DynamoDBError.QueryBuilderError.InvalidBatch]) &&
+          hasProblem[DynamoDBError.QueryBuilderError.InvalidBatch](
+            hasField("message", _.message, equalTo("BatchWriteItem takes at most 25 writes; got 26"))
+          )
+      ) && assertTrue(scala.util.Try(DummyIOInterpreter.run(writes(25)).unsafeRun()).isSuccess)
+    },
+    test("the batch limits count the whole request, across tables") {
+      val gets   = DynamoDBQuery.batchGetItem((1 to 101).toList)(i =>
+        GetItem(if (i % 2 == 0) table1 else table2, PrimaryKey("id" -> i))
+      )
+      val writes = DynamoDBQuery.batchWriteItem((1 to 26).toList)(i =>
+        DynamoDBQuery.putItem(if (i % 2 == 0) table1 else table2, Item("id" -> i))
+      )
+      assert(runFailure(gets))(hasProblemKinds(classOf[DynamoDBError.QueryBuilderError.InvalidBatch])) &&
+      assert(runFailure(writes))(hasProblemKinds(classOf[DynamoDBError.QueryBuilderError.InvalidBatch]))
+    },
+    test("an oversized batch reports its size with every other problem in it") {
+      // 101 gets; the last repeats key 1 with a capacity and a projection: three item problems, then the size.
+      val batch = DynamoDBQuery.batchGetItem((1 to 101).toList) { i =>
+        if (i <= 100) GetItem(table1, PrimaryKey("id" -> i))
+        else
+          GetItem(table1, PrimaryKey("id" -> 1), projections = List(ProjectionExpression.$("name")), capacity = total)
+      }
+      assert(runFailure(batch))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.InvalidBatch]
+        )
+      )
+    },
     test("every problem with a repeated get is reported: its settings, consistency, projections and key") {
       val batch = DynamoDBQuery.batchGetItem(List(1, 2)) { n =>
         val get = GetItem(table1, key1)
