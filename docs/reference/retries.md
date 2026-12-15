@@ -275,7 +275,7 @@ just before each sleep:
 | Field | Type | Called with |
 |---|---|---|
 | `retry` | `RetryInterceptor[F]` | `onRetry(meta, error, attempt)` — each effect-level retry |
-| `batchUnprocessedRetry` | `BatchUnprocessedRetryInterceptor[F]` | `onUnprocessedKeysRetry(keys, attempt)` / `onUnprocessedItemsRetry(puts, deletes, attempt)` — each batch resubmission |
+| `batchUnprocessedRetry` | `BatchUnprocessedRetryInterceptor[F]` | `onUnprocessedKeysRetry(keys, attempt)` / `onUnprocessedItemsRetry(puts, deletes, attempt)` — each batch resubmission; keys, puts and deletes are `Chunk`s per table, in AWS's order |
 
 Neither sees the SDK's internal retries. See also [Interceptor / Observability](interceptor.md).
 

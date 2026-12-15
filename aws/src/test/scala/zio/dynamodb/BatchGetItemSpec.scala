@@ -195,7 +195,7 @@ object BatchGetItemSpec extends ZIOSpecDefault {
       val result = AwsCodecs.fromBatchGetItemResponse(responseWithUnprocessedKeys("t", sampleAwsKey))
       assertTrue(
         result.unprocessedKeys.contains("t") &&
-          result.unprocessedKeys("t").keysSet.contains(PrimaryKey("id" -> "a"))
+          result.unprocessedKeys("t").keys == Chunk(PrimaryKey("id" -> "a"))
       )
     },
     test("no unprocessed keys → unprocessedKeys is empty") {
@@ -316,13 +316,13 @@ object BatchGetItemSpec extends ZIOSpecDefault {
               ) &&
                 hasField[Batch.TableGet, Boolean](
                   "projected",
-                  _.projectionExpressionSet.nonEmpty,
+                  _.projections.nonEmpty,
                   equalTo(true)
                 ) &&
-                hasField[Batch.TableGet, Set[PrimaryKey]](
+                hasField[Batch.TableGet, Chunk[PrimaryKey]](
                   "keys",
-                  _.keysSet,
-                  equalTo(Set(PrimaryKey("id" -> "a")))
+                  _.keys,
+                  equalTo(Chunk(PrimaryKey("id" -> "a")))
                 )
             )
           )

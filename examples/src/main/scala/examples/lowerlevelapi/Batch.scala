@@ -114,9 +114,9 @@ object Batch {
 
   // The next batch, built from the leftovers: each table's keys with that table's own projection and consistency.
   def resendGets(leftovers: Map[String, DynamoDBBatch.TableGet]): DynamoDBQuery[Any, DynamoDBBatch.GetResult] =
-    DynamoDBQuery.batchGetItem(leftovers.toList.flatMap { case (table, get) => get.keysSet.map((table, get, _)) }) {
+    DynamoDBQuery.batchGetItem(leftovers.toList.flatMap { case (table, get) => get.keys.map((table, get, _)) }) {
       case (table, get, key) =>
-        DynamoDBQuery.getItem(table, key, get.projectionExpressionSet.toSeq: _*).consistency(get.consistency)
+        DynamoDBQuery.getItem(table, key, get.projections: _*).consistency(get.consistency)
     }
 
   def resendWrites(leftovers: Map[String, Chunk[DynamoDBBatch.Write]]): DynamoDBQuery[Any, DynamoDBBatch.WriteResult] =

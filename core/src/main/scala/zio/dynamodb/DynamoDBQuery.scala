@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import zio.blocks.chunk.Chunk
+import zio.blocks.chunk.{ Chunk, ChunkBuilder }
 import zio.dynamodb.DynamoDBError.QueryBuilderError
 import zio.dynamodb.Batch.{ Delete, Put, TableGet }
 import zio.dynamodb.DynamoDBQuery.ZipPar
@@ -579,18 +579,21 @@ object DynamoDBQuery {
    * partial failure is a value, not a failed effect - and resubmits unprocessed keys per the
    * interpreter's `defaultBatchUnprocessedRetryPolicy`. `body` returns a plain `getItem`, optionally with
    * `.consistency`; anything else (a mapped get, other request parameters, a High-Level `get`) doesn't compile. A
-   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs.
-   * The batch is sent as one request, so AWS's limit of 100 keys per call applies; split larger inputs yourself.
+   * `GetItem` built directly with a capacity or retry policy set fails the batch when it runs, as do a key added twice
+   * to one table and gets on one table with different projections (or the same in another order) or consistency. The
+   * batch is sent as one request: more than 100 keys fails with an `InvalidBatch` problem before anything is sent, so
+   * split larger inputs yourself.
    */
-  def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] =
-    values.foldLeft(BatchGetItem()) { (batch, a) =>
-      batch + body(a)
-    }
+  def batchGetItem[A](values: Iterable[A])(body: A => GetItem): DynamoDBQuery[Any, Batch.GetResult] = {
+    val builder = new BatchGetItem.Builder
+    values.foreach(a => builder.add(body(a)))
+    builder.result()
+  }
 
   /**
    * One `BatchWriteItem` with a put or delete per value. Running it gives a [[Batch.WriteResult]]
-   * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request, so
-   * AWS's limit of 25 writes per call applies.
+   * and resubmits unprocessed items, as [[batchGetItem]] does for keys. Sent as one request: more than 25 writes fails
+   * with an `InvalidBatch` problem before anything is sent.
    *
    * `body` can return a Low-Level `putItem` / `deleteItem` or a High-Level `put` / `deleteFrom` -
    * only plain ones: a condition, `.returning` or an update doesn't compile here. The batch itself
@@ -761,7 +764,11 @@ object DynamoDBQuery {
     // `retryPolicy`, which governs the effect-level loop. See `.withBatchUnprocessedRetryPolicy`.
     unprocessedRetryPolicy: Option[RetryPolicy] = None,
     // The item problems found while building, combined; the batch fails with them when run.
-    itemError: Option[DynamoDBError] = None
+    itemError: Option[DynamoDBError] = None,
+    // Each table's keys so far, only to spot a key added twice while building: `keys` keeps every key as added.
+    private[dynamodb] val keyIndex: ScalaMap[String, ScalaSet[PrimaryKey]] = ScalaMap.empty,
+    // The (table, key) pairs already reported as repeated, so a key added three times is one problem.
+    private[dynamodb] val repeatedKeys: ScalaSet[(String, PrimaryKey)] = ScalaSet.empty
   ) extends Constructor[Any, Batch.GetResult] { self =>
 
     private[dynamodb] def withItemError(error: Option[DynamoDBError]): BatchGetItem =
@@ -771,49 +778,39 @@ object DynamoDBQuery {
       }
 
     def +(getItem: GetItem): BatchGetItem = {
-      val tableName                                                     = getItem.tableName
-      val projectionExpressionSet: ScalaSet[ProjectionExpression[_, _]] = getItem.projections.toSet
-      val existing                                                      = self.requestItems.get(tableName)
-      val tableGet                                                      = existing match {
-        case None    => Batch.TableGet(ScalaSet(getItem.key), projectionExpressionSet, getItem.consistency)
-        case Some(t) =>
-          t.copy(
-            keysSet = t.keysSet + getItem.key,
-            projectionExpressionSet = t.projectionExpressionSet ++ projectionExpressionSet
-          )
+      val tableName = getItem.tableName
+      val key       = getItem.key
+      val existing  = self.requestItems.get(tableName)
+      // A batch from the Builder (or a copy of one) has no index yet: start from the table's keys.
+      val seen      = self.keyIndex.getOrElse(tableName, existing.fold(ScalaSet.empty[PrimaryKey])(_.keys.toSet))
+      val withKey   = seen + key
+      val repeated  = withKey eq seen // an immutable Set returns itself when the key is already in it
+      val tableGet  = existing match {
+        case None    => Batch.TableGet(Chunk.single(key), BatchGetItem.projectionsOf(getItem), getItem.consistency)
+        case Some(t) => t.copy(keys = t.keys :+ key)
       }
-      self
+      val added     = self
         .copy(
           requestItems = self.requestItems.updated(tableName, tableGet),
-          orderedGetItems = self.orderedGetItems :+ getItem
+          orderedGetItems = self.orderedGetItems :+ getItem,
+          keyIndex = if (repeated) self.keyIndex else self.keyIndex.updated(tableName, withKey)
         )
         .withItemError(BatchGetItem.unsupportedItemSetting(getItem))
         .withItemError(BatchGetItem.consistencyConflict(existing, getItem))
+        .withItemError(BatchGetItem.projectionConflict(existing, getItem))
+      if (repeated) added.withRepeatedKey(tableName, key) else added
     }
+
+    private def withRepeatedKey(tableName: String, key: PrimaryKey): BatchGetItem =
+      if (repeatedKeys.contains((tableName, key))) self
+      else
+        copy(repeatedKeys = repeatedKeys + ((tableName, key)))
+          .withItemError(Some(BatchGetItem.repeatedKey(tableName, key)))
 
     def addAll(entries: GetItem*): BatchGetItem =
       entries.foldLeft(self) { case (batch, getItem) =>
         batch + getItem
       }
-
-    /*
-     for each added GetItem, check it's key exists in the response and create a corresponding Optional Item value
-     */
-    def toGetItemResponses(items: ScalaMap[String, Chunk[Item]]): Chunk[Option[Item]] = {
-      val chunk: Chunk[Option[Item]] = orderedGetItems.foldLeft[Chunk[Option[Item]]](Chunk.empty) {
-        case (chunk, getItem) =>
-          val responsesForTable: Chunk[Item] = items.getOrElse(getItem.tableName, Chunk.empty[Item])
-          // What if the projection expression for responsesForTable doesn't include the primaryKey?
-          // Shouldn't the responseForTable have only the requested item?
-          val found: Option[Item]            = responsesForTable.find { item =>
-            getItem.key.map.toSet.subsetOf(item.map.toSet)
-          }
-          found.fold(chunk :+ None)(item => chunk :+ Some(item))
-      }
-
-      chunk
-    }
-
   }
   private[dynamodb] object BatchGetItem {
     // A batch get sends each item's key, and per table its projections and consistency; capacity and
@@ -834,20 +831,110 @@ object DynamoDBQuery {
         )
       )
 
-    // AWS takes one ConsistentRead per table, so gets on one table must agree on it.
     private[dynamodb] def consistencyConflict(existing: Option[TableGet], g: GetItem): Option[DynamoDBError] =
-      existing match {
-        case Some(t) if t.consistency != g.consistency =>
-          Some(
-            QueryBuilderError(
-              new QueryBuilderError.UnbatchableQuery(
-                s"gets on table '${g.tableName}' ask for different consistency; batchGetItem sends one " +
-                  "ConsistentRead per table"
-              )
+      existing.flatMap(t => consistencyConflict(t.consistency, g))
+
+    // AWS takes one ConsistentRead per table, so gets on one table must agree on it.
+    private def consistencyConflict(tableConsistency: ConsistencyMode, g: GetItem): Option[DynamoDBError] =
+      if (tableConsistency == g.consistency) None
+      else
+        Some(
+          QueryBuilderError(
+            new QueryBuilderError.UnbatchableQuery(
+              s"gets on table '${g.tableName}' ask for different consistency; batchGetItem sends one " +
+                "ConsistentRead per table"
             )
           )
-        case _                                         => None
+        )
+
+    private[dynamodb] def projectionsOf(g: GetItem): Chunk[ProjectionExpression[_, _]] =
+      if (g.projections.isEmpty) Chunk.empty else Chunk.fromIterable(g.projections)
+
+    private[dynamodb] def projectionConflict(existing: Option[TableGet], g: GetItem): Option[DynamoDBError] =
+      existing.flatMap(t => projectionConflict(t.projections, g))
+
+    // AWS takes one ProjectionExpression per table: the first get's projections are what's sent, and only those are
+    // checked for invalid paths when the batch runs. A get asking for others fails the batch, and since its other
+    // projections are never sent, their invalid paths are reported here, with the conflict.
+    private def projectionConflict(tableProjections: Chunk[ProjectionExpression[_, _]], g: GetItem) =
+      if (sameProjections(tableProjections, g.projections)) None
+      else {
+        val notSent = g.projections.filterNot(tableProjections.contains)
+        Some(
+          QueryBuilderError(
+            ::(
+              new QueryBuilderError.UnbatchableQuery(
+                s"gets on table '${g.tableName}' ask for different projections; batchGetItem sends one " +
+                  "ProjectionExpression per table"
+              ),
+              InvalidPaths(g.copy(projections = notSent))
+            )
+          )
+        )
       }
+
+    private def sameProjections(sent: Chunk[ProjectionExpression[_, _]], asked: List[ProjectionExpression[_, _]]) =
+      if (sent.isEmpty) asked.isEmpty else sent.iterator.sameElements(asked)
+
+    private[dynamodb] def repeatedKey(tableName: String, key: PrimaryKey): DynamoDBError =
+      QueryBuilderError(
+        new QueryBuilderError.UnbatchableQuery(
+          s"key $key appears more than once on table '$tableName'; a batch get can't hold the same key twice"
+        )
+      )
+
+    /**
+     * Builds a `BatchGetItem` from many gets with mutable state, then freezes it once: `+` copies the node, its table
+     * and its key index on every get. Reports the same problems, in the same order, as adding the gets with `+`.
+     */
+    private[dynamodb] final class Builder {
+      private final class Table(first: GetItem) {
+        val keys: ChunkBuilder[PrimaryKey]                 = ChunkBuilder.make[PrimaryKey]()
+        val seen: java.util.HashSet[PrimaryKey]            = new java.util.HashSet[PrimaryKey]()
+        var reported: java.util.HashSet[PrimaryKey]        = null // repeated keys already reported, rarely needed
+        val projections: Chunk[ProjectionExpression[_, _]] = projectionsOf(first)
+        val consistency: ConsistencyMode                   = first.consistency
+      }
+
+      private val tables                           = new java.util.HashMap[String, Table]()
+      private val gets                             = ChunkBuilder.make[GetItem]()
+      private var itemError: Option[DynamoDBError] = None
+
+      def addError(error: Option[DynamoDBError]): Unit =
+        error match {
+          case None    => ()
+          case Some(e) => itemError = Some(itemError.fold(e)(DynamoDBError.combine(_, e)))
+        }
+
+      def add(g: GetItem): Unit = {
+        addError(unsupportedItemSetting(g))
+        var table = tables.get(g.tableName)
+        if (table eq null) {
+          table = new Table(g)
+          tables.put(g.tableName, table)
+        } else {
+          addError(consistencyConflict(table.consistency, g))
+          addError(projectionConflict(table.projections, g))
+        }
+        table.keys.addOne(g.key)
+        if (!table.seen.add(g.key)) {
+          if (table.reported eq null) table.reported = new java.util.HashSet[PrimaryKey]()
+          if (table.reported.add(g.key)) addError(Some(repeatedKey(g.tableName, g.key)))
+        }
+        gets.addOne(g)
+      }
+
+      def result(): BatchGetItem = {
+        val requestItems = ScalaMap.newBuilder[String, TableGet]
+        val it           = tables.entrySet().iterator()
+        while (it.hasNext) {
+          val entry = it.next()
+          val t     = entry.getValue
+          requestItems += entry.getKey -> TableGet(t.keys.result(), t.projections, t.consistency)
+        }
+        BatchGetItem(requestItems = requestItems.result(), orderedGetItems = gets.result(), itemError = itemError)
+      }
+    }
 
     final case class Response(
       // Note - if a requested item does not exist, it is not returned in the result

@@ -20,7 +20,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.chunk.Chunk
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, equalTo, hasField, isSubtype }
+import zio.test.Assertion.{ anything, containsString, equalTo, hasField, isLeft, isSubtype }
 
 import java.util.UUID
 
@@ -121,6 +121,34 @@ object BatchSpec extends DynamoDBLocalSpec {
                             isSubtype[Batch.BatchOutcome.Failed[_]](
                               hasField("cause message", _.cause.getMessage, containsString("duplicates"))
                             )
+                          )
+                        )
+                    }
+        } yield result
+      },
+
+      test("a key repeated in a batch get fails in F before anything is sent, rather than as Failed from DynamoDB") {
+        for {
+          client <- ZIO.service[DynamoDbAsyncClient]
+          interp = ZioInterpreter.fromAsyncClient(client)
+          result <- withTable(interp) { (table, interp) =>
+                      interp
+                        .run(
+                          DynamoDBQuery.batchGetItem(List("dup", "dup"))(id =>
+                            DynamoDBQuery.getItem(table, PrimaryKey("id" -> id))
+                          )
+                        )
+                        .either
+                        .map(result =>
+                          assert(result)(
+                            isLeft(isSubtype[DynamoDBError.QueryBuilderError](anything)) &&
+                              isLeft(
+                                hasField(
+                                  "message",
+                                  (e: Throwable) => e.getMessage,
+                                  containsString("appears more than once")
+                                )
+                              )
                           )
                         )
                     }

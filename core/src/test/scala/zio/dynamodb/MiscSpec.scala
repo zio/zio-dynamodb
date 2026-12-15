@@ -304,21 +304,6 @@ object MiscSpec extends ZIOSpecDefault {
       val batch  = DynamoDBQuery.batchGetItem(people)(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
       assertTrue(batch.asInstanceOf[DynamoDBQuery.BatchGetItem].requestItems.size == 1)
     },
-    test("BatchGetItem.toGetItemResponses returns None for missing keys") {
-      val gi1     = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "1"))
-      val gi2     = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "2"))
-      val batch   = DynamoDBQuery.BatchGetItem() + gi1 + gi2
-      val results = batch.toGetItemResponses(Map.empty)
-      assertTrue(results.forall(_.isEmpty))
-    },
-    test("BatchGetItem.toGetItemResponses returns Some for found keys") {
-      val key     = PrimaryKey("id" -> "1")
-      val item    = Item("id" -> "1", "name" -> "alice")
-      val gi      = DynamoDBQuery.GetItem("t", key)
-      val batch   = DynamoDBQuery.BatchGetItem() + gi
-      val results = batch.toGetItemResponses(Map("t" -> Chunk(item)))
-      assertTrue(results.headOption.flatten.isDefined)
-    },
     test("BatchGetItem.addAll adds multiple GetItems") {
       val gi1   = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "1"))
       val gi2   = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "2"))

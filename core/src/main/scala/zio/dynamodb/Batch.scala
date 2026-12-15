@@ -46,8 +46,8 @@ object Batch {
 
   /** The keys still to read from one table in a batch get, with that table's projection and consistency. */
   final case class TableGet(
-    keysSet: Set[PrimaryKey],
-    projectionExpressionSet: Set[ProjectionExpression[_, _]],
+    keys: Chunk[PrimaryKey],
+    projections: Chunk[ProjectionExpression[_, _]],
     consistency: ConsistencyMode = ConsistencyMode.Weak
   )
 

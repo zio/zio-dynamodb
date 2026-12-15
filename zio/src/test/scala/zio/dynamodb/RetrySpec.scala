@@ -847,8 +847,8 @@ object RetrySpec extends ZIOSpecDefault {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "a")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "a")),
+            projections = Chunk.empty
           )
         )
         for {
@@ -946,19 +946,19 @@ object RetrySpec extends ZIOSpecDefault {
           log      <- retryLog.get
         } yield assertTrue(log.isEmpty)
       },
-      test("onUnprocessedKeysRetry fires with unprocessed keys reshaped to Map[String, Set[PrimaryKey]]") {
+      test("onUnprocessedKeysRetry fires with unprocessed keys reshaped to Map[String, Chunk[PrimaryKey]]") {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "a")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "a")),
+            projections = Chunk.empty
           )
         )
         for {
-          batchRetryLog <- Ref.make(Chunk.empty[(Map[String, Set[PrimaryKey]], Int)])
+          batchRetryLog <- Ref.make(Chunk.empty[(Map[String, Chunk[PrimaryKey]], Int)])
           batchUnprocessedRetryInterceptor = new BatchUnprocessedRetryInterceptor[Task] {
                                                def onUnprocessedKeysRetry(
-                                                 unprocessedKeys: Map[String, Set[PrimaryKey]],
+                                                 unprocessedKeys: Map[String, Chunk[PrimaryKey]],
                                                  attempt: Int
                                                ): Task[Unit] =
                                                  batchRetryLog.update(_ :+ ((unprocessedKeys, attempt)))
@@ -986,7 +986,7 @@ object RetrySpec extends ZIOSpecDefault {
           result        <- fiber.join
           log           <- batchRetryLog.get
         } yield assertTrue(result.outcome == Batch.BatchOutcome.Complete) &&
-          assertTrue(log == Chunk((Map("t" -> Set(PrimaryKey("id" -> "a"))), 0)))
+          assertTrue(log == Chunk((Map("t" -> Chunk(PrimaryKey("id" -> "a"))), 0)))
       },
       test("onUnprocessedItemsRetry fires with puts/deletes split from the order-preserving Chunk[Write]") {
         import scala.collection.immutable.{ Map => ScalaMap }
@@ -1002,7 +1002,7 @@ object RetrySpec extends ZIOSpecDefault {
           batchRetryLog <- Ref.make(Chunk.empty[(Map[String, Chunk[Item]], Map[String, Chunk[PrimaryKey]], Int)])
           batchUnprocessedRetryInterceptor = new BatchUnprocessedRetryInterceptor[Task] {
                                                def onUnprocessedKeysRetry(
-                                                 unprocessedKeys: Map[String, Set[PrimaryKey]],
+                                                 unprocessedKeys: Map[String, Chunk[PrimaryKey]],
                                                  attempt: Int
                                                ): Task[Unit] = ZIO.unit
                                                def onUnprocessedItemsRetry(
@@ -1369,8 +1369,8 @@ object RetrySpec extends ZIOSpecDefault {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "a")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "a")),
+            projections = Chunk.empty
           )
         )
         for {
@@ -1404,8 +1404,8 @@ object RetrySpec extends ZIOSpecDefault {
         val itemB           = Item("id" -> "b")
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "b")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "b")),
+            projections = Chunk.empty
           )
         )
         for {
@@ -1445,8 +1445,8 @@ object RetrySpec extends ZIOSpecDefault {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "a")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "a")),
+            projections = Chunk.empty
           )
         )
         for {
@@ -1478,8 +1478,8 @@ object RetrySpec extends ZIOSpecDefault {
         import scala.collection.immutable.{ Map => ScalaMap }
         val unprocessedKeys = ScalaMap(
           "t" -> Batch.TableGet(
-            keysSet = Set(PrimaryKey("id" -> "a")),
-            projectionExpressionSet = Set.empty
+            keys = Chunk(PrimaryKey("id" -> "a")),
+            projections = Chunk.empty
           )
         )
         for {
@@ -1613,7 +1613,7 @@ object RetrySpec extends ZIOSpecDefault {
   private val itemB = Item("id" -> "b")
 
   private def tableGet(ids: String*): Batch.TableGet =
-    Batch.TableGet(ids.map(id => PrimaryKey("id" -> id)).toSet, Set.empty)
+    Batch.TableGet(Chunk.fromIterable(ids.map(id => PrimaryKey("id" -> id))), Chunk.empty)
 
   private def putsOf(items: Item*): Chunk[Batch.Write] =
     Chunk.fromIterable(items.map(Batch.Put(_)))
@@ -1628,13 +1628,13 @@ object RetrySpec extends ZIOSpecDefault {
 
   private def countingBatchInterceptor(calls: Ref[Int]): BatchUnprocessedRetryInterceptor[Task] =
     new BatchUnprocessedRetryInterceptor[Task] {
-      def onUnprocessedKeysRetry(unprocessedKeys: Map[String, Set[PrimaryKey]], attempt: Int): Task[Unit] =
+      def onUnprocessedKeysRetry(unprocessedKeys: Map[String, Chunk[PrimaryKey]], attempt: Int): Task[Unit] =
         calls.update(_ + 1)
       def onUnprocessedItemsRetry(
         unprocessedPuts: Map[String, Chunk[Item]],
         unprocessedDeletes: Map[String, Chunk[PrimaryKey]],
         attempt: Int
-      ): Task[Unit]                                                                                       = calls.update(_ + 1)
+      ): Task[Unit]                                                                                         = calls.update(_ + 1)
     }
 
   private val backoff2x100ms: RetryPolicy =
@@ -1644,8 +1644,8 @@ object RetrySpec extends ZIOSpecDefault {
     DynamoDBQuery.BatchGetItem.Response(unprocessedKeys =
       scala.collection.immutable.Map(
         "t" -> Batch.TableGet(
-          keysSet = Set(PrimaryKey("id" -> "a")),
-          projectionExpressionSet = Set.empty
+          keys = Chunk(PrimaryKey("id" -> "a")),
+          projections = Chunk.empty
         )
       )
     )

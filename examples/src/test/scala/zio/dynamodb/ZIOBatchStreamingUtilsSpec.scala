@@ -89,14 +89,14 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
   private def incompleteResponse(
     tableName: String,
     processed: Seq[Item],
-    unprocessedPks: Set[PrimaryKey]
+    unprocessedPks: Seq[PrimaryKey]
   ): DynamoDBQuery.BatchGetItem.Response =
     DynamoDBQuery.BatchGetItem.Response(
       responses = ScalaMap(tableName -> Chunk.fromIterable(processed)),
       unprocessedKeys = ScalaMap(
         tableName -> Batch.TableGet(
-          keysSet = unprocessedPks,
-          projectionExpressionSet = Set.empty
+          keys = Chunk.fromIterable(unprocessedPks),
+          projections = Chunk.empty
         )
       )
     )
@@ -109,6 +109,14 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
         interp <- makeInterp(batchGetResponses = List(completeResponse("t", items: _*)))
         result <- ZIOBatchStreamingUtils.batchGetItems(interp, "t")(ZStream.fromIterable(pks)).runCollect
       } yield assertTrue(result.toSet == items.toSet)
+    },
+
+    test("a key repeated in the stream is read once, rather than failing the batch") {
+      val a = PrimaryKey("id" -> "a")
+      for {
+        interp <- makeInterp(batchGetResponses = List(completeResponse("t", Item("id" -> "a"))))
+        result <- ZIOBatchStreamingUtils.batchGetItems(interp, "t")(ZStream(a, a)).runCollect
+      } yield assertTrue(result.toList == List(Item("id" -> "a")))
     },
 
     test("paginates across two batches when input exceeds batch size") {
@@ -133,7 +141,7 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
       for {
         interp <- makeInterp(batchGetResponses =
                     List(
-                      incompleteResponse("t", List(processed), Set(unprocessed))
+                      incompleteResponse("t", List(processed), List(unprocessed))
                     )
                   )
         result <- ZIOBatchStreamingUtils
@@ -154,7 +162,7 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
       for {
         interp <- makeInterp(
                     batchGetResponses = List(
-                      incompleteResponse("t", List(itemA), Set(PrimaryKey("id" -> "b"))),
+                      incompleteResponse("t", List(itemA), List(PrimaryKey("id" -> "b"))),
                       completeResponse("t", itemB)
                     ),
                     batchUnprocessedDefault = Some(RetryPolicy.fullJitter())
@@ -173,7 +181,7 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
       for {
         interp <- makeInterp(
                     batchGetResponses = List(
-                      incompleteResponse("t", List(itemA), Set(PrimaryKey("id" -> "b"))),
+                      incompleteResponse("t", List(itemA), List(PrimaryKey("id" -> "b"))),
                       completeResponse("t", Item("id" -> "b"))
                     ),
                     batchUnprocessedDefault = Some(RetryPolicy.fullJitter())

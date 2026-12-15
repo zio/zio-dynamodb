@@ -648,10 +648,10 @@ private[dynamodb] object AwsCodecs {
 
   def toBatchGetItemRequest(q: DynamoDBQuery.BatchGetItem): BatchGetItemRequest = {
     val requestItems = q.requestItems.map { case (tableName, tableGet) =>
-      val keys = tableGet.keysSet.toList.map(key => toAwsItem(key)).asJava
+      val keys = tableGet.keys.map(key => toAwsItem(key)).asJava
       val b    = KeysAndAttributes.builder().keys(keys)
-      if (tableGet.projectionExpressionSet.nonEmpty) {
-        val (aliasMap, projections) = AliasMapRender.forEach(tableGet.projectionExpressionSet.toList).execute
+      if (tableGet.projections.nonEmpty) {
+        val (aliasMap, projections) = AliasMapRender.forEach(tableGet.projections.toList).execute
         val names                   = aliasMap.map.iterator.collect { case (AliasMap.PathSegment(_, segment), alias) =>
           alias -> segment
         }.toMap
@@ -682,8 +682,8 @@ private[dynamodb] object AwsCodecs {
         ScalaMap.empty
       else
         r.unprocessedKeys.asScala.map { case (tableName, keysAndAttrs) =>
-          val keys = keysAndAttrs.keys.asScala.map(fromAwsItem).toSet
-          tableName -> Batch.TableGet(keys, Set.empty)
+          val keys = Chunk.fromIterable(keysAndAttrs.keys.asScala.map(fromAwsItem))
+          tableName -> Batch.TableGet(keys, Chunk.empty)
         }.toMap
     DynamoDBQuery.BatchGetItem.Response(responses, unprocessedKeys)
   }
