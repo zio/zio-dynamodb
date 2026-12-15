@@ -111,6 +111,14 @@ object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
       } yield assertTrue(result.toSet == items.toSet)
     },
 
+    test("a key repeated in the stream is read once, rather than failing the batch") {
+      val a = PrimaryKey("id" -> "a")
+      for {
+        interp <- makeInterp(batchGetResponses = List(completeResponse("t", Item("id" -> "a"))))
+        result <- ZIOBatchStreamingUtils.batchGetItems(interp, "t")(ZStream(a, a)).runCollect
+      } yield assertTrue(result.toList == List(Item("id" -> "a")))
+    },
+
     test("paginates across two batches when input exceeds batch size") {
       val ids    = (1 to 150).map(i => s"k$i")
       val pks    = ids.map(id => PrimaryKey("id" -> id))

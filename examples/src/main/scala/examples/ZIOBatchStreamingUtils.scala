@@ -58,7 +58,8 @@ object ZIOBatchStreamingUtils {
     keys
       .grouped(BatchSize)
       .mapZIO { chunk =>
-        val query = configure(DynamoDBQuery.batchGetItem(chunk)(pk => DynamoDBQuery.GetItem(tableName, pk)))
+        // A batch get can't hold the same key twice, and a stream of keys may repeat one: read it once.
+        val query = configure(DynamoDBQuery.batchGetItem(chunk.distinct)(pk => DynamoDBQuery.GetItem(tableName, pk)))
         interp.run(query).flatMap { result =>
           // Whatever was read is in `items`, even when the batch didn't complete.
           val read = result.items.iterator.flatMap(_._2).toList
