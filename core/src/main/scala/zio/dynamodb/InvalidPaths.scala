@@ -42,7 +42,7 @@ private[dynamodb] object InvalidPaths {
         key(q.keyConditionExpr) ++ condition(q.filterExpression) ++ projections(q.projections)
       case q: DynamoDBQuery.Scan               => condition(q.filterExpression) ++ projections(q.projections)
       case q: DynamoDBQuery.BatchGetItem       =>
-        q.requestItems.valuesIterator.flatMap(t => projections(t.projectionExpressionSet)).toList
+        q.requestItems.valuesIterator.flatMap(t => projections(t.projections)).toList
       case q: DynamoDBQuery.TransactGetItems   => each(q.getItems)(getItemErrors)
       case q: DynamoDBQuery.TransactWriteItems => each(q.writeItems)(writeItemErrors)
       case _                                   => Nil

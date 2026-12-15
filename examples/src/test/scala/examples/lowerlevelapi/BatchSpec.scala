@@ -60,7 +60,7 @@ object BatchSpec extends ZIOSpecDefault {
         batchGets = List(
           CannedItemInterpreter.batchGetReply(
             Map("orders" -> Chunk(o1Item)),
-            Map("orders" -> DynamoDBBatch.TableGet(Set(o2), Set.empty))
+            Map("orders" -> DynamoDBBatch.TableGet(Chunk(o2), Chunk.empty))
           ),
           CannedItemInterpreter.batchGetReply(Map("orders" -> Chunk(o2Item)))
         )
@@ -70,7 +70,7 @@ object BatchSpec extends ZIOSpecDefault {
       val readInTotal = first.items.getOrElse("orders", Chunk.empty) ++ second.items.getOrElse("orders", Chunk.empty)
       assertTrue(
         interp.sentBatchGets.last == Map(
-          "orders" -> DynamoDBBatch.TableGet(Set(o2), Set.empty, ConsistencyMode.Strong)
+          "orders" -> DynamoDBBatch.TableGet(Chunk(o2), Chunk.empty, ConsistencyMode.Strong)
         ),
         readInTotal == Chunk(o1Item, o2Item),
         second.outcome == DynamoDBBatch.BatchOutcome.Complete
@@ -112,11 +112,11 @@ object BatchSpec extends ZIOSpecDefault {
                          case zio.dynamodb.Batch.Delete(key) => zio.dynamodb.DynamoDBQuery.deleteItem("t", key)
                        }"""
                      )
-        tableGet  <- typeCheck("(t: zio.dynamodb.Batch.TableGet) => t.keysSet")
+        tableGet  <- typeCheck("(t: zio.dynamodb.Batch.TableGet) => t.keys")
         // control: a leftover value can be used when its type is never written out
         useValue  <- typeCheck(
                        """(r: zio.dynamodb.Batch.GetResult) => r.outcome match {
-                         case zio.dynamodb.Batch.BatchOutcome.Incomplete(left) => left.values.map(_.keysSet.size).sum
+                         case zio.dynamodb.Batch.BatchOutcome.Incomplete(left) => left.values.map(_.keys.size).sum
                          case _                                                => 0
                        }"""
                      )

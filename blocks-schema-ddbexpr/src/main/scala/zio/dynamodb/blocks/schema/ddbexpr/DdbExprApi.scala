@@ -43,7 +43,7 @@ private[ddbexpr] object BuilderSupport {
     gets: Chunk[DynamoDBQuery.GetItem]
   ): Batch.GetResult => Batch.DecodedGetResult[K, From] = { result =>
     def leftovers(tableGet: Option[Batch.TableGet]): (Chunk[K], Set[PrimaryKey]) =
-      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keysSet, values, gets))
+      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keys.toSet, values, gets))
     val outcome                                                                  = result.outcome match {
       case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
       case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
@@ -52,7 +52,7 @@ private[ddbexpr] object BuilderSupport {
         // any key under another table - means the response can't be trusted, so the batch is Failed, with a cause
         // naming the keys; there were no failed calls, so no retries to count.
         val unexpected        = unmatched.map(table.name -> _) ++
-          (unprocessed - table.name).flatMap { case (otherTable, get) => get.keysSet.map(otherTable -> _) }
+          (unprocessed - table.name).flatMap { case (otherTable, get) => get.keys.map(otherTable -> _) }
         if (unexpected.isEmpty) Batch.BatchOutcome.Incomplete(left)
         else Batch.BatchOutcome.Failed(unexpectedKeys(table.name, unexpected), left, 0, 0)
       case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
@@ -359,10 +359,10 @@ trait DdbExprApiSyntax {
   /**
    * Reads the key of each value in one `BatchGetItem` and decodes each item on its own (see [[Batch.DecodedGetResult]]);
    * leftovers come back as the values themselves, so they can be passed to the same call again. Keys are resolved
-   * through the table's codec, so renamed key attributes match; a key that doesn't resolve fails the batch when it runs,
-   * with every such key reported. A key shared by several values is read once, and they come back together if it's left
-   * over; should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a
-   * cause naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
+   * through the table's codec, so renamed key attributes match; a key that doesn't resolve, or a key shared by several
+   * values (a batch get can't hold the same key twice), fails the batch when it runs, with every such key reported.
+   * Should DynamoDB ever return an unprocessed key that wasn't in the request, the outcome is `Failed`, with a cause
+   * naming it. As with `batchGetItem`, AWS's limit of 100 keys per call applies, and the batch's request parameters
    * (`.consistency`, `.withBatchUnprocessedRetryPolicy`, `.withRetryPolicy`, `.capacity`) go on the result.
    */
   def batchGet[K, From](table: Table[From])(values: Iterable[K])(
@@ -375,12 +375,14 @@ trait DdbExprApiSyntax {
       case other                                                              => Chunk.fromIterable(other)
     }
     val projections         = table.entry.projections.toList
-    val batch               = stable.foldLeft(DynamoDBQuery.BatchGetItem()) { (batch, value) =>
+    val builder             = new DynamoDBQuery.BatchGetItem.Builder
+    stable.foreach { value =>
       DdbKeyExprInterpreter.toPrimaryKeyExpr(key(value), table.exprCtx) match {
-        case Right(pkExpr) => batch + DynamoDBQuery.GetItem(table.name, pkExpr.asAttrMap, projections)
-        case Left(error)   => batch.withItemError(Some(error))
+        case Right(pkExpr) => builder.add(DynamoDBQuery.GetItem(table.name, pkExpr.asAttrMap, projections))
+        case Left(error)   => builder.addError(Some(error))
       }
     }
+    val batch               = builder.result()
     batch.map(BuilderSupport.decodeBatch(table, stable, batch.orderedGetItems))
   }
 

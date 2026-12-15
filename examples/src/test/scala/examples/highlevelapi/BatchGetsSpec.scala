@@ -35,7 +35,7 @@ object BatchGetsSpec extends ZIOSpecDefault {
           CannedItemInterpreter.batchGetReply(
             // stored with the renamed key; the second item has no name, so it doesn't decode
             Map("customers" -> Chunk(Item("customer_id" -> "c1", "name" -> "Ada"), Item("customer_id" -> "c2"))),
-            Map("customers" -> Batch.TableGet(Set(PrimaryKey("customer_id" -> "c3")), Set.empty))
+            Map("customers" -> Batch.TableGet(Chunk(PrimaryKey("customer_id" -> "c3")), Chunk.empty))
           ),
           CannedItemInterpreter.batchGetReply(Map("customers" -> Chunk(Item("customer_id" -> "c3", "name" -> "Grace"))))
         )
@@ -50,7 +50,7 @@ object BatchGetsSpec extends ZIOSpecDefault {
         first.customers == Chunk(Customer("c1", "Ada")),
         first.undecodable.size == 1,
         first.idsLeft == Chunk("c3"),
-        interp.sentBatchGets.last.get("customers").map(_.keysSet).contains(Set(PrimaryKey("customer_id" -> "c3"))),
+        interp.sentBatchGets.last.get("customers").map(_.keys).contains(Chunk(PrimaryKey("customer_id" -> "c3"))),
         second.customers == Chunk(Customer("c3", "Grace")),
         second.idsLeft.isEmpty
       )

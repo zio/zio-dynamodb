@@ -649,7 +649,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
           // come from the request that was sent.
           val unprocessedKeys = response.unprocessedKeys.map { case (tableName, leftover) =>
             tableName -> (q.requestItems.get(tableName) match {
-              case Some(sent) => sent.copy(keysSet = leftover.keysSet)
+              case Some(sent) => sent.copy(keys = leftover.keys)
               case None       => leftover
             })
           }
@@ -662,9 +662,9 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
               flatMap(tryConsumeQuota(retryQuota, UnprocessedRetryCost)) { granted =>
                 if (!granted) incomplete
                 else {
-                  val unprocessed: Map[String, Set[PrimaryKey]] =
-                    unprocessedKeys.map { case (tableName, tableGet) => tableName -> tableGet.keysSet }
-                  val notify: F[Unit]                           =
+                  val unprocessed: Map[String, Chunk[PrimaryKey]] =
+                    unprocessedKeys.map { case (tableName, tableGet) => tableName -> tableGet.keys }
+                  val notify: F[Unit]                             =
                     batchUnprocessedRetryInterceptor.fold(pure(()))(_.onUnprocessedKeysRetry(unprocessed, attempt))
                   flatMap(notify) { _ =>
                     flatMap(sleep(d)) { _ =>
@@ -708,9 +708,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
                 flatMap(tryConsumeQuota(retryQuota, UnprocessedRetryCost)) { granted =>
                   if (!granted) pure(Batch.WriteResult(Batch.BatchOutcome.Incomplete(remaining)))
                   else {
-                    // Splits each table's order-preserving Chunk[Write] into separate puts/deletes
-                    // views for the interceptor — Chunk, not Set, to match onUnprocessedItemsRetry's
-                    // no-implicit-dedup contract (BatchUnprocessedRetryInterceptor.scala).
+                    // Splits each table's writes into the puts and deletes the interceptor takes, in order.
                     val (puts, deletes) = remaining.foldLeft(
                       (Map.empty[String, Chunk[Item]], Map.empty[String, Chunk[PrimaryKey]])
                     ) { case ((putsAcc, deletesAcc), (tableName, writes)) =>

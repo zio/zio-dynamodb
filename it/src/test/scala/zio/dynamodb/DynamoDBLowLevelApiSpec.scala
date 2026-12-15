@@ -343,25 +343,22 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.batchWriteItem(items)(item => DynamoDBQuery.putItem(table, item)))
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeItems(result))
-          } yield assertTrue(
-            results.length == 3 &&
-              results.forall(_.isDefined)
-          )
+            found = completeItems(result).getOrElse(table, Chunk.empty)
+          } yield assertTrue(found.toSet == items.toSet)
         }
       },
-      test("batch get returns None for keys that do not exist") {
+      test("batch get returns no items for keys that do not exist") {
         withSingleIdKeyTable { (table, interpreter) =>
           val batch = DynamoDBQuery
             .batchGetItem(List("missing-1", "missing-2"))(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
             .asInstanceOf[DynamoDBQuery.BatchGetItem]
           for {
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeItems(result))
-          } yield assertTrue(results.length == 2 && results.forall(_.isEmpty))
+            found = completeItems(result).getOrElse(table, Chunk.empty)
+          } yield assertTrue(found.isEmpty)
         }
       },
-      test("batch get mixed — present key resolves to Some, absent key resolves to None") {
+      test("batch get with a present and an absent key returns only the present item") {
         withSingleIdKeyTable { (table, interpreter) =>
           val batch = DynamoDBQuery
             .batchGetItem(List("present", "absent"))(id => DynamoDBQuery.getItem(table, PrimaryKey("id" -> id)))
@@ -369,12 +366,8 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, Item("id" -> "present", "v" -> 42)))
             result <- interpreter.run(batch)
-            results = batch.toGetItemResponses(completeItems(result))
-          } yield assertTrue(
-            results.length == 2 &&
-              results(0).isDefined &&
-              results(1).isEmpty
-          )
+            found = completeItems(result).getOrElse(table, Chunk.empty)
+          } yield assertTrue(found == Chunk(Item("id" -> "present", "v" -> 42)))
         }
       }
     )
@@ -843,8 +836,8 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.batchWriteItem(items)(i => DynamoDBQuery.putItem(table, i)))
             result <- interpreter.run(batch.asInstanceOf[DynamoDBQuery.BatchGetItem])
-            results = batch.asInstanceOf[DynamoDBQuery.BatchGetItem].toGetItemResponses(completeItems(result))
-          } yield assertTrue(results.length == 2 && results.forall(_.isDefined))
+            found = completeItems(result).getOrElse(table, Chunk.empty)
+          } yield assertTrue(found.toSet == items.toSet)
         }
       }
     )

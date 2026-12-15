@@ -65,12 +65,12 @@ object ZIOBatchStreamingUtils {
           result.outcome match {
             case Batch.BatchOutcome.Complete                                                     => ZIO.succeed(read)
             case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
-              val unprocessedCount = unprocessed.values.map(_.keysSet.size).sum
+              val unprocessedCount = unprocessed.values.map(_.keys.size).sum
               ZIO.logWarning(
                 s"batchGetItems[$tableName]: $unprocessedCount key(s) unprocessed after policy exhaustion"
               ) *> ZIO.succeed(read)
             case Batch.BatchOutcome.Failed(cause, outstanding, unprocessedRetries, errorRetries) =>
-              val outstandingCount = outstanding.values.map(_.keysSet.size).sum
+              val outstandingCount = outstanding.values.map(_.keys.size).sum
               ZIO.logError(
                 s"batchGetItems[$tableName]: batch failed with $outstandingCount key(s) outstanding " +
                   s"(unprocessedRetries=$unprocessedRetries, errorRetries=$errorRetries): ${cause.getMessage}"

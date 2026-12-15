@@ -25,12 +25,12 @@ import zio.blocks.chunk.Chunk
  *  more common batch retry signal in practice: DynamoDB throttling on batch ops typically shows
  *  up as partial `unprocessedItems`, not an exception.
  *
- *  `onUnprocessedItemsRetry`'s puts / deletes are `Chunk`s, in AWS's order for each table.
+ *  Keys, puts and deletes are `Chunk`s, in AWS's order for each table.
  */
 trait BatchUnprocessedRetryInterceptor[F[_]] {
 
   /** Called once per unprocessed resubmission of `batchGetItem`, right before the delay. */
-  def onUnprocessedKeysRetry(unprocessedKeys: Map[String, Set[PrimaryKey]], attempt: Int): F[Unit]
+  def onUnprocessedKeysRetry(unprocessedKeys: Map[String, Chunk[PrimaryKey]], attempt: Int): F[Unit]
 
   /** Called once per unprocessed resubmission of `batchWriteItem`, right before the delay. */
   def onUnprocessedItemsRetry(

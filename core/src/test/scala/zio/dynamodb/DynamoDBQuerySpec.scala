@@ -235,6 +235,75 @@ object DynamoDBQuerySpec extends ZIOSpecDefault {
         )
       )
     },
+    test("a key added twice on one table fails the batch when run, one UnbatchableQuery per repeated key") {
+      val batch =
+        DynamoDBQuery.batchGetItem(List("a", "b", "a", "b", "a"))(id => GetItem(table1, PrimaryKey("id" -> id)))
+      assert(runFailure(batch))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery]
+        ) &&
+          hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
+            hasField("message", _.message, containsString(s"appears more than once on table '$table1'"))
+          )
+      )
+    },
+    test("the same key on two tables is not a repeat") {
+      val batch = DynamoDBQuery.batchGetItem(List(table1, table2))(table => GetItem(table, key1))
+      assert(batch)(
+        isSubtype[DynamoDBQuery.BatchGetItem](
+          hasField[DynamoDBQuery.BatchGetItem, Option[DynamoDBError]]("itemError", _.itemError, isNone)
+        )
+      )
+    },
+    test("gets on one table with different projections fail the batch with UnbatchableQuery when run") {
+      val batch = DynamoDBQuery.batchGetItem(List("a", "b")) { id =>
+        val get = GetItem(table1, PrimaryKey("id" -> id))
+        if (id == "a") get.copy(projections = List(ProjectionExpression.$("name"))) else get
+      }
+      assert(runFailure(batch))(
+        hasProblem[DynamoDBError.QueryBuilderError.UnbatchableQuery](
+          hasField("message", _.message, containsString(s"gets on table '$table1' ask for different projections"))
+        )
+      )
+    },
+    test("each table keeps its keys and projections as added, in order") {
+      val name  = ProjectionExpression.$("name")
+      val batch = DynamoDBQuery.batchGetItem(List("c", "a", "b"))(id =>
+        GetItem(table1, PrimaryKey("id" -> id), projections = List(name, name))
+      )
+      assert(batch)(
+        isSubtype[DynamoDBQuery.BatchGetItem](
+          hasField[DynamoDBQuery.BatchGetItem, Option[Batch.TableGet]](
+            "table1",
+            _.requestItems.get(table1),
+            isSome(
+              equalTo(
+                Batch.TableGet(
+                  Chunk(PrimaryKey("id" -> "c"), PrimaryKey("id" -> "a"), PrimaryKey("id" -> "b")),
+                  Chunk(name, name)
+                )
+              )
+            )
+          ) && hasField[DynamoDBQuery.BatchGetItem, Option[DynamoDBError]]("itemError", _.itemError, isNone)
+        )
+      )
+    },
+    test("every problem with a repeated get is reported: its settings, consistency, projections and key") {
+      val batch = DynamoDBQuery.batchGetItem(List(1, 2)) { n =>
+        val get = GetItem(table1, key1)
+        if (n == 1) get
+        else get.copy(consistency = strong, projections = List(ProjectionExpression.$("name")), capacity = total)
+      }
+      assert(runFailure(batch))(
+        hasProblemKinds(
+          classOf[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery],
+          classOf[DynamoDBError.QueryBuilderError.UnbatchableQuery]
+        )
+      )
+    },
     test("every unsupported setting on one batch item is reported") {
       val write = DynamoDBQuery.batchWriteItem(List(item1))(i =>
         DynamoDBQuery.putItem(table1, i).capacity(total).metrics(sizeMetrics).withRetryPolicy(RetryPolicy.NoRetry)
