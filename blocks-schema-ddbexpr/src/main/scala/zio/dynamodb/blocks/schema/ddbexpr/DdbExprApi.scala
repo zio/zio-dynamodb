@@ -43,7 +43,7 @@ private[ddbexpr] object BuilderSupport {
     gets: Chunk[DynamoDBQuery.GetItem]
   ): Batch.GetResult => Batch.DecodedGetResult[K, From] = { result =>
     def leftovers(tableGet: Option[Batch.TableGet]): (Chunk[K], Set[PrimaryKey]) =
-      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keys.toSet, values, gets))
+      tableGet.fold((Chunk.empty[K], Set.empty[PrimaryKey]))(t => valuesFor(t.keys, values, gets))
     val outcome                                                                  = result.outcome match {
       case Batch.BatchOutcome.Complete                                                     => Batch.BatchOutcome.Complete
       case Batch.BatchOutcome.Incomplete(unprocessed)                                      =>
@@ -62,18 +62,21 @@ private[ddbexpr] object BuilderSupport {
     Batch.DecodedGetResult(result.items.getOrElse(table.name, Chunk.empty).map(decode(table, _)), outcome)
   }
 
-  // The values whose keys are among `keys`, and any of `keys` that no value has.
+  // The value of each leftover key, in the values' order - a batch can't hold a key twice, so each key has one value -
+  // and any leftover key that no value has.
   private def valuesFor[K](
-    keys: Set[PrimaryKey],
+    leftovers: Chunk[PrimaryKey],
     values: Iterable[K],
     gets: Chunk[DynamoDBQuery.GetItem]
-  ): (Chunk[K], Set[PrimaryKey]) =
+  ): (Chunk[K], Set[PrimaryKey]) = {
+    val keys = leftovers.toSet
     (
       Chunk.fromIterator(
         values.iterator.zip(gets.iterator).collect { case (value, get) if keys.contains(get.key) => value }
       ),
       keys -- gets.iterator.map(_.key)
     )
+  }
 
   private def unexpectedKeys(tableName: String, keys: Iterable[(String, PrimaryKey)]): IllegalStateException =
     new IllegalStateException(

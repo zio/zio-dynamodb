@@ -20,12 +20,12 @@ import zio.blocks.chunk.Chunk
 
 /**
  * Callback invoked just before the batch unprocessed retry sleeps and resubmits `batchGetItem` /
- *  `batchWriteItem`'s unprocessed keys/items — a **successful** response reporting AWS
- *  partial-failure detail, not a thrown error, so [[RetryInterceptor]] never sees it. Likely the
- *  more common batch retry signal in practice: DynamoDB throttling on batch ops typically shows
- *  up as partial `unprocessedItems`, not an exception.
+ * `batchWriteItem`'s unprocessed keys/items — a **successful** response reporting AWS
+ * partial-failure detail, not a thrown error, so [[RetryInterceptor]] never sees it. Likely the
+ * more common batch retry signal in practice: DynamoDB throttling on batch ops typically shows
+ * up as partial `unprocessedItems`, not an exception.
  *
- *  Keys, puts and deletes are `Chunk`s, in AWS's order for each table.
+ * Keys, puts and deletes are `Chunk`s, in AWS's order for each table.
  */
 trait BatchUnprocessedRetryInterceptor[F[_]] {
 
