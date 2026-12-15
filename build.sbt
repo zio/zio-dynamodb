@@ -1,8 +1,19 @@
 import sbt.CrossVersion
 import zio.sbt.WebsitePlugin.autoImport._
 
-addCommandAlias("lint", "; scalafmtSbtCheck; scalafmtCheckAll; headerCheckAll")
-addCommandAlias("fmt", "; scalafmtSbt; scalafmtAll; headerCreateAll")
+// The benchmark modules aren't in root's aggregate, so they're named here.
+addCommandAlias(
+  "lint",
+  "; scalafmtSbtCheck; scalafmtCheckAll; headerCheckAll" +
+    "; benchmarks/scalafmtCheckAll; benchmarks/headerCheckAll" +
+    "; benchmarksSeries2/scalafmtCheckAll; benchmarksSeries2/headerCheckAll"
+)
+addCommandAlias(
+  "fmt",
+  "; scalafmtSbt; scalafmtAll; headerCreateAll" +
+    "; benchmarks/scalafmtAll; benchmarks/headerCreateAll" +
+    "; benchmarksSeries2/scalafmtAll; benchmarksSeries2/headerCreateAll"
+)
 addCommandAlias("cov", "; coverage; test; coverageAggregate")
 
 val zioVersion        = "2.1.27"
