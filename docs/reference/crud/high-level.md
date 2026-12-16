@@ -97,6 +97,35 @@ Expressions on the table resolve against this codec — see
 The rest of this page assumes `Order`/`Status`/`orders` as defined above, matching the
 `examples` module's [`OrdersCE`/`OrdersZio`](../examples.md).
 
+## Operations at a glance
+
+| Operation | Returns | Running it gives |
+|---|---|---|
+| `get(orders)(key)` | `DynamoDBQuery[Order, Option[Either[DecodingError, Order]]]` | `Option[Either[DecodingError, Order]]` |
+| `put(orders, order)` | `TableWriteBuilder[Order, Unit, WriteOp.Put]` | `Unit`, or with `.returning` `Option[Either[DecodingError, Order]]` |
+| `update(orders)(key)(action)` | `TableWriteBuilder[Order, Unit, WriteOp.Update]` | the same |
+| `deleteFrom(orders)(key)` | `TableWriteBuilder[Order, Unit, WriteOp.Delete]` | the same |
+| `query(orders, limit)` | `QueryBuilder[Order]` | `Page[Either[DecodingError, Order]]` |
+| `scan(orders, limit)` | `ScanBuilder[Order]` | `Page[Either[DecodingError, Order]]` |
+| `batchGet(orders)(values)(key)` | `DynamoDBQuery[Order, Batch.DecodedGetResult[K, Order]]` | `Batch.DecodedGetResult[K, Order]` |
+
+`DecodingError` is `DynamoDBError.DecodingError`. Every builder is itself a `DynamoDBQuery`, so it runs and composes
+directly. Request parameters such as `.startKey` or `.capacity` return the same builder, so `.filter`, `.whereKey` and
+`.where` resolve against the table's codec in any order:
+
+```scala mdoc:compile-only
+import zio.dynamodb._
+import zio.dynamodb.blocks.schema.ddbexpr.QueryBuilder
+import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
+
+def page(startKey: LastEvaluatedKey): QueryBuilder[Order] =
+  query(orders, limit = 20)
+    .startKey(startKey)
+    .capacity(ReturnConsumedCapacity.Total)
+    .whereKey(Order.customerId.partitionKey === "cust-42")
+    .filter(Order.status === Status.Pending)
+```
+
 ## Get
 
 ```scala mdoc:compile-only

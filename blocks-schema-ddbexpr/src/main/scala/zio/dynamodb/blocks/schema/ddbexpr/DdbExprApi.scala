@@ -483,13 +483,13 @@ trait DdbExprApiSyntax {
     )
 
   /**
-   * One page of results, like `DynamoDBQuery.query`; needs `.whereKey`. Each item decodes on its
-   * own, so one that doesn't decode is a `Left` in the page, not a failed effect.
+   * A query on `table`; running it gives one `Page[Either[DynamoDBError.DecodingError, From]]`, each item decoded on
+   * its own, so one that doesn't decode is a `Left` in the page, not a failed effect. Needs `.whereKey`.
    */
   def query[From](table: Table[From], limit: Int): QueryBuilder[From] =
     new QueryBuilder(table, DynamoDBQuery.query(table.name, limit))
 
-  /** One page of results, decoded item by item like [[query]]'s. */
+  /** A scan of `table`; running it gives one page of items, decoded item by item like [[query]]'s. */
   def scan[From](table: Table[From], limit: Int): ScanBuilder[From] =
     new ScanBuilder(table, DynamoDBQuery.scan(table.name, limit))
 }
