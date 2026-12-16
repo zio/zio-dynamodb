@@ -1194,6 +1194,21 @@ sealed abstract class WriteNode[In, Out] private[dynamodb] (
 }
 
 /**
+ * A query or scan that gives `Out` when run: `read` fetches one page of raw items and `finish` turns it into `Out`,
+ * e.g. a page of decoded models. Itself a [[DynamoDBQuery]], so it runs and composes directly; the concrete builders
+ * override the request-parameter methods that apply to them to keep their own type.
+ */
+abstract class ReadBuilder[In, Out] private[dynamodb] (
+  private[dynamodb] val read: DynamoDBQuery[In, Page[Item]],
+  private[dynamodb] val finish: Page[Item] => Out
+) extends BuilderNode[In, Out] {
+  private[dynamodb] def asQuery: DynamoDBQuery[In, Out] = DynamoDBQuery.Map(read, finish)
+
+  def execute[F[_]](implicit interpreter: Interpreter[F]): F[Out] =
+    interpreter.run(this)
+}
+
+/**
  * A put / update / delete; running it gives `Out` - `Unit` unless the concrete builder's `.returning`
  * asks for the item DynamoDB sends back. `.where` makes it a
  * [[ConditionalWriteBuilder]]. Itself a [[DynamoDBQuery]], so it runs, composes (`zipPar`,
@@ -1214,8 +1229,6 @@ abstract class WriteBuilder[In, Out, Op <: WriteOp] private[dynamodb] (
    * [[ConditionalWriteBuilder.withoutItemOnConditionFailure]].
    */
   def where(ce: ConditionExpression[In]): ConditionalWriteBuilder[In, Out]
-
-  def toQuery: DynamoDBQuery[In, Out] = this
 
   def execute[F[_]](implicit interpreter: Interpreter[F]): F[Out] =
     interpreter.run(this)
@@ -1254,8 +1267,6 @@ abstract class ConditionalWriteBuilder[In, Out] private[dynamodb] (
    * response isn't wanted.
    */
   def withoutItemOnConditionFailure: ConditionalWriteBuilder[In, Out]
-
-  def toQuery: DynamoDBQuery[In, Out] = this
 
   def execute[F[_]](implicit interpreter: Interpreter[F]): F[Out] =
     interpreter.run(this)

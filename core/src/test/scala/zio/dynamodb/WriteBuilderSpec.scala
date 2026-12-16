@@ -149,9 +149,6 @@ object WriteBuilderSpec extends ZIOSpecDefault {
         assertTrue(DummyIOInterpreter.run(tx).unsafeRun() == (()))
       }
     ),
-    test("a builder is itself the query - no wrapper is allocated") {
-      assertTrue(put.toQuery eq put)
-    },
     test("general request-parameter methods reach builders nested in zipPar, and the pair still runs") {
       val pair: DynamoDBQuery[Any, Unit]                            =
         put
@@ -187,9 +184,6 @@ object WriteBuilderSpec extends ZIOSpecDefault {
       test("after .map") {
         assert(put.map(identity).where(condition))(leafHasItemOnFailure)
       },
-      test("after .toQuery") {
-        assert(put.toQuery.where(condition))(leafHasItemOnFailure)
-      },
       test("on both sides of a zipPar") {
         val pair = put.zipPar(DynamoDBQuery.putItem("t", Item("id" -> "b"))).where(condition)
         assert(pair)(
@@ -200,8 +194,8 @@ object WriteBuilderSpec extends ZIOSpecDefault {
         )
       }
     ),
-    test("toQuery maps the raw result through finish") {
-      assertTrue(DummyIOInterpreter.run(put.toQuery).unsafeRun() == (()))
+    test("running a builder maps the raw result through finish") {
+      assertTrue(DummyIOInterpreter.run(put).unsafeRun() == (()))
     }
   )
 }

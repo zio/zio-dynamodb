@@ -180,21 +180,21 @@ object TableCodecSpec extends ZIOSpecDefault {
     suite("removing a list element by index")(
       test("works on a list field") {
         val q = update(Table[Tagged]("tagged"))(Tagged.id.partitionKey === "t-1")(Tagged.tags.remove(0))
-        assertZIO(run(q.toQuery).either)(isRight(anything))
+        assertZIO(run(q).either)(isRight(anything))
       },
       test("a field whose codec doesn't store a list builds, then fails in the effect") {
         val q = update(tagged)(Tagged.id.partitionKey === "t-1")(Tagged.tags.remove(0))
-        assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(notAList))))
+        assertZIO(run(q).either)(isLeft(hasMessage(containsString(notAList))))
       }
     ),
     suite("a traversal has no single attribute path")(
       test("over list elements: a filter builds, then fails in the effect") {
         val q = scan(Table[Tagged]("tagged"), limit = 10).filter(Tagged.eachTag === "x")
-        assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(traversal))))
+        assertZIO(run(q).either)(isLeft(hasMessage(containsString(traversal))))
       },
       test("over map values: an update builds, then fails in the effect") {
         val q = update(Table[Tagged]("tagged"))(Tagged.id.partitionKey === "t-1")(Tagged.eachCount.set(0))
-        assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(traversal))))
+        assertZIO(run(q).either)(isLeft(hasMessage(containsString(traversal))))
       }
     ),
     suite("a hand-written top-level codec")(
@@ -219,17 +219,17 @@ object TableCodecSpec extends ZIOSpecDefault {
       },
       test("a filter builds, then fails in the effect") {
         val q = scan(handWrittenReadings, limit = 10).filter(Reading.celsius > 20)
-        assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(notDerived))))
+        assertZIO(run(q).either)(isLeft(hasMessage(containsString(notDerived))))
       },
       test("an update builds, then fails in the effect") {
         val q = update(handWrittenReadings)(Reading.id.partitionKey === "r-1")(Reading.celsius.set(30))
-        assertZIO(run(q.toQuery).either)(isLeft(hasMessage(containsString(notDerived))))
+        assertZIO(run(q).either)(isLeft(hasMessage(containsString(notDerived))))
       },
       test("every invalid path in a condition is reported, on both sides of && and ||") {
         val q = scan(handWrittenReadings, limit = 10).filter(
           (Reading.id.attributeExists && Reading.celsius.between(1, 2)) || Reading.sensorName.in("a", "b")
         )
-        assertZIO(run(q.toQuery).either)(
+        assertZIO(run(q).either)(
           isLeft(
             hasProblemKinds(
               classOf[DynamoDBError.QueryBuilderError.InvalidPath],
@@ -258,7 +258,7 @@ object TableCodecSpec extends ZIOSpecDefault {
       },
       test("a comparison between two invalid paths reports both") {
         val q = scan(handWrittenReadings, limit = 10).filter(Reading.id === Reading.sensorName)
-        assertZIO(run(q.toQuery).either)(
+        assertZIO(run(q).either)(
           isLeft(
             hasProblemKinds(
               classOf[DynamoDBError.QueryBuilderError.InvalidPath],
