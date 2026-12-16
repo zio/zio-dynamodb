@@ -122,6 +122,18 @@ object ReadBuilderHighLevelSpec extends ZIOSpecDefault {
         )
       )
     },
+    test("a Low-Level key condition keeps the query builder, so a High-Level filter can follow it") {
+      val q: QueryBuilder[Customer] =
+        query(customers, 10)
+          .whereKey(ProjectionExpression.$("customer_id").partitionKey === "c1")
+          .filter(Customer.name === "Ada")
+      assert(q.read)(
+        isSubtype[DynamoDBQuery.Query](
+          hasField[DynamoDBQuery.Query, Boolean]("keyed", _.keyConditionExpr.isDefined, isTrue) &&
+            hasField[DynamoDBQuery.Query, Boolean]("filtered", _.filterExpression.isDefined, isTrue)
+        )
+      )
+    },
     test("a builder runs directly, with no conversion, and gives a page of decoded items") {
       val page: Page[Either[DynamoDBError.DecodingError, Customer]] =
         run(query(customers, 10).whereKey(Customer.id.partitionKey === "c1"))

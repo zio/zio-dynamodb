@@ -171,18 +171,21 @@ final class QueryBuilder[From] private[ddbexpr] (
     ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
   ): QueryBuilder[From]                                         = next(BuilderSupport.filterPage(query, filterExpression))
 
-  override def startKey(exclusiveStartKey: LastEvaluatedKey): QueryBuilder[From] = next(
+  override def startKey(exclusiveStartKey: LastEvaluatedKey): QueryBuilder[From]            = next(
     query.startKey(exclusiveStartKey)
   )
-  override def capacity(capacity: ReturnConsumedCapacity): QueryBuilder[From]    = next(query.capacity(capacity))
-  override def consistency(consistency: ConsistencyMode): QueryBuilder[From]     = next(query.consistency(consistency))
-  override def indexName(indexName: String): QueryBuilder[From]                  = next(query.indexName(indexName))
-  override def withRetryPolicy(policy: RetryPolicy): QueryBuilder[From]          = next(query.withRetryPolicy(policy))
-  override def sortOrder(ascending: Boolean): QueryBuilder[From]                 = next(query.sortOrder(ascending))
-  override def selectAllAttributes: QueryBuilder[From]                           = next(query.selectAllAttributes)
-  override def selectAllProjectedAttributes: QueryBuilder[From]                  = next(query.selectAllProjectedAttributes)
-  override def selectSpecificAttributes: QueryBuilder[From]                      = next(query.selectSpecificAttributes)
-  override def selectCount: QueryBuilder[From]                                   = next(query.selectCount)
+  override def capacity(capacity: ReturnConsumedCapacity): QueryBuilder[From]               = next(query.capacity(capacity))
+  override def consistency(consistency: ConsistencyMode): QueryBuilder[From]                = next(query.consistency(consistency))
+  override def indexName(indexName: String): QueryBuilder[From]                             = next(query.indexName(indexName))
+  override def withRetryPolicy(policy: RetryPolicy): QueryBuilder[From]                     = next(query.withRetryPolicy(policy))
+  override def sortOrder(ascending: Boolean): QueryBuilder[From]                            = next(query.sortOrder(ascending))
+  // A Low-Level key condition, e.g. `$("id").partitionKey === "x"`; the High-Level one is `whereKey(DdbKeyExpr)`.
+  override def whereKey[F](keyConditionExpression: KeyConditionExpr[F]): QueryBuilder[From] =
+    next(query.whereKey(keyConditionExpression))
+  override def selectAllAttributes: QueryBuilder[From]                                      = next(query.selectAllAttributes)
+  override def selectAllProjectedAttributes: QueryBuilder[From]                             = next(query.selectAllProjectedAttributes)
+  override def selectSpecificAttributes: QueryBuilder[From]                                 = next(query.selectSpecificAttributes)
+  override def selectCount: QueryBuilder[From]                                              = next(query.selectCount)
 }
 
 /**
