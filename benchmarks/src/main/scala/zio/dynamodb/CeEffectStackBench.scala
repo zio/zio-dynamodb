@@ -110,6 +110,15 @@ class CeEffectStackBench extends BaseBenchmark {
   private val cannedGetResponseBigScanamo: GetItemResponse =
     GetItemResponse.builder().item(ScanamoCodec.bigRecord.write(bigRecord).toAttributeValue.m()).build()
 
+  // A page of five BigRecords for the High-Level query / scan run benchmarks, so decoding is included.
+  private val bigPageItems = java.util.Collections.nCopies(5, AwsCodecs.toAwsItem(bigItemBlocks))
+
+  private val cannedQueryResponseBig: QueryResponse =
+    QueryResponse.builder().items(bigPageItems).count(5).scannedCount(5).build()
+
+  private val cannedScanResponseBig: ScanResponse =
+    ScanResponse.builder().items(bigPageItems).count(5).scannedCount(5).build()
+
   // BigRecord after the 12-field update below - 7 top-level fields and 5 nested ones, across
   // String / Int / Long / Double / Boolean and an enum. Returned as ALL_NEW in each library's
   // own wire shape, since Scanamo's update always decodes the updated item.
@@ -163,8 +172,10 @@ class CeEffectStackBench extends BaseBenchmark {
     def deleteItem(req: DeleteItemRequest): IO[DeleteItemResponse]                         = unsupported
     def batchGetItem(req: BatchGetItemRequest): IO[BatchGetItemResponse]                   = unsupported
     def batchWriteItem(req: BatchWriteItemRequest): IO[BatchWriteItemResponse]             = unsupported
-    def query(req: QueryRequest): IO[QueryResponse]                                        = unsupported
-    def scan(req: ScanRequest): IO[ScanResponse]                                           = unsupported
+    def query(req: QueryRequest): IO[QueryResponse]                                        =
+      if (req.tableName == BIG_TABLE) IO.pure(cannedQueryResponseBig) else unsupported
+    def scan(req: ScanRequest): IO[ScanResponse]                                           =
+      if (req.tableName == BIG_TABLE) IO.pure(cannedScanResponseBig) else unsupported
     def createTable(req: CreateTableRequest): IO[CreateTableResponse]                      = unsupported
     def deleteTable(req: DeleteTableRequest): IO[DeleteTableResponse]                      = unsupported
     def describeTable(req: DescribeTableRequest): IO[DescribeTableResponse]                = unsupported
@@ -300,6 +311,10 @@ class CeEffectStackBench extends BaseBenchmark {
   private var prebuiltBigGetQuery: DynamoDBQuery[BigRecord, Option[Either[DynamoDBError.DecodingError, BigRecord]]] =
     uninitialized
   private var prebuiltBigPutQuery: DynamoDBQuery[BigRecord, Unit]                                                   = uninitialized
+  private var prebuiltBigQuery: DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]]      =
+    uninitialized
+  private var prebuiltBigScan: DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]]       =
+    uninitialized
 
   @Setup def setup(): Unit = {
     prebuiltGetQuery = DdbExprApi.get(personDdbTable)(PersonOps.id.partitionKey === personId)
@@ -311,6 +326,16 @@ class CeEffectStackBench extends BaseBenchmark {
       DdbExprApi.update(personDdbTable)(PersonOps.id.partitionKey === personId)(PersonOps.name.set(newName))
     prebuiltBigGetQuery = DdbExprApi.get(bigDdbTable)(BigRecordOps.id.partitionKey === bigId)
     prebuiltBigPutQuery = DdbExprApi.put(bigDdbTable, bigRecord)
+    prebuiltBigQuery = DdbExprApi
+      .query(bigDdbTable, 20)
+      .whereKey(BigRecordOps.id.partitionKey === bigId)
+      .filter(BigRecordOps.auditVersion > 0)
+    prebuiltBigScan = DdbExprApi.scan(bigDdbTable, 20).filter(BigRecordOps.auditVersion > 0)
+
+    // The read benchmarks must really decode a page, or they measure an error path.
+    for ((name, page) <- List("query" -> blocksQueryBigPrebuilt, "scan" -> blocksScanBigPrebuilt))
+      if (page.items != zio.blocks.chunk.Chunk.fill(5)(Right(bigRecord)))
+        sys.error(s"blocks $name page did not decode five BigRecords: ${page.items}")
 
     // Both sides must really decode the updated record, or the comparison measures an error path.
     val blocksResult  = blocksUpdateBig12
@@ -505,5 +530,21 @@ class CeEffectStackBench extends BaseBenchmark {
   @Benchmark def blocksScanBigNestedFilterConstructOnly
     : DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]] =
     DdbExprApi.scan(bigDdbTable, 20).filter(BigRecordOps.auditVersion > 0)
+
+  // ── High-Level reads: query construction, and query / scan runs decoding a page of five BigRecords ─
+
+  /** Construction only: query + key condition + a 2-segment nested-field `.filter`. */
+  @Benchmark def blocksQueryBigConstructOnly
+    : DynamoDBQuery[BigRecord, Page[Either[DynamoDBError.DecodingError, BigRecord]]] =
+    DdbExprApi
+      .query(bigDdbTable, 20)
+      .whereKey(BigRecordOps.id.partitionKey === bigId)
+      .filter(BigRecordOps.auditVersion > 0)
+
+  @Benchmark def blocksQueryBigPrebuilt: Page[Either[DynamoDBError.DecodingError, BigRecord]] =
+    interpreter.run(prebuiltBigQuery).unsafeRunSync()
+
+  @Benchmark def blocksScanBigPrebuilt: Page[Either[DynamoDBError.DecodingError, BigRecord]] =
+    interpreter.run(prebuiltBigScan).unsafeRunSync()
 
 }
