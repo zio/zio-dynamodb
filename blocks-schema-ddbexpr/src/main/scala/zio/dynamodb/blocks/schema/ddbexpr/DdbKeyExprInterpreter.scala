@@ -21,7 +21,7 @@ import zio.blocks.schema.{ DynamicOptic, Optic }
 import zio.dynamodb.blocks.schema.DynamoDBCodec
 import zio.dynamodb.{ AttributeValue, KeyConditionExpr, PartitionKey, ProjectionExpression, SortKey }
 import zio.dynamodb.DynamoDBError.QueryBuilderError
-import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, Problem, UnencodableValue }
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ InvalidPath, Problem, UnencodableValue, UnsupportedOperation }
 
 /**
  * Interprets a [[DdbKeyExpr]][S] into a [[KeyConditionExpr]][S].
@@ -259,13 +259,37 @@ private[dynamodb] object DdbKeyExprInterpreter {
       case _          => error
     }
 
-  // The encoded value, or an UnencodableValue when the encoder throws (an encoder has no other way to fail).
-  // Untyped, so a value that encodes allocates nothing extra; the catch only hands off, keeping this method small.
+  // The encoded value, or a problem: an UnencodableValue when the encoder throws, or an UnsupportedOperation when the
+  // field is stored as anything but a string, number or binary, the only key types DynamoDB accepts. Untyped, so a key
+  // that encodes to one of those allocates nothing extra.
   private def encode(key: DynamoDBCodec.CodecAtSegment, value: Any): AnyRef =
+    encodeValue(key, value) match {
+      case av @ (_: AttributeValue.String | _: AttributeValue.Number | _: AttributeValue.Binary) => av
+      case av: AttributeValue                                                                    => notAKeyType(key, av)
+      case problem                                                                               => problem
+    }
+
+  // An encoder has no other way to fail than throwing; the catch only hands off, keeping this method small.
+  private def encodeValue(key: DynamoDBCodec.CodecAtSegment, value: Any): AnyRef =
     try key.codec.encoder(value)
     catch { case e: Throwable => unencodable(key, e) }
 
   private def unencodable(key: DynamoDBCodec.CodecAtSegment, e: Throwable): Problem =
     if (NonFatal(e)) new UnencodableValue(s"the value for key '${keyName(key)}' can't be stored: ${e.getMessage}")
     else throw e
+
+  private def notAKeyType(key: DynamoDBCodec.CodecAtSegment, av: AttributeValue): Problem =
+    new UnsupportedOperation(
+      s"key '${keyName(key)}' is stored as ${storedAs(av)}; a DynamoDB key must be a string, number or binary"
+    )
+
+  private def storedAs(av: AttributeValue): String =
+    av match {
+      case _: AttributeValue.Map                                                                   => "a map"
+      case _: AttributeValue.List                                                                  => "a list"
+      case _: AttributeValue.Bool                                                                  => "a boolean"
+      case AttributeValue.Null                                                                     => "null"
+      case _: AttributeValue.StringSet | _: AttributeValue.NumberSet | _: AttributeValue.BinarySet => "a set"
+      case other                                                                                   => other.getClass.getSimpleName
+    }
 }
