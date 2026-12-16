@@ -76,7 +76,7 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
           val table                                                        = DdbExprApi.Table[Reading](name)
           def found(filter: DdbExpr[Reading, Boolean]): Task[Set[Reading]] =
             interp
-              .run(DdbExprApi.scan(table, 10).filter(filter).toQuery)
+              .run(DdbExprApi.scan(table, 10).filter(filter))
               .map(_.items.collect { case Right(r) => r }.toSet)
           for {
             _        <- ZIO.foreachDiscard(List(low, high))(r => interp.run(DynamoDBQuery.putItem(name, lowLevelItem(r))))

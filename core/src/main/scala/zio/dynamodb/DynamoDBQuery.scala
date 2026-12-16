@@ -282,7 +282,7 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
     }
   }
 
-  final def indexName(indexName: String): DynamoDBQuery[In, Out] =
+  def indexName(indexName: String): DynamoDBQuery[In, Out] =
     self match {
       case ZipPar(left, right, zippable)    => ZipPar(left.indexName(indexName), right.indexName(indexName), zippable)
       case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].indexName(indexName)

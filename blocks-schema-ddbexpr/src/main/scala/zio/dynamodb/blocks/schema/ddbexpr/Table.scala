@@ -19,7 +19,7 @@ package zio.dynamodb.blocks.schema.ddbexpr
 import scala.util.control.NonFatal
 import zio.blocks.schema.Schema
 import zio.dynamodb.DynamoDBError.QueryBuilderError.UnencodableValue
-import zio.dynamodb.{ DynamoDBError, FromAttributeValue, Item, ProjectionExpression }
+import zio.dynamodb.{ DynamoDBError, FromAttributeValue, Item, Page, ProjectionExpression }
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 
 /**
@@ -68,6 +68,10 @@ final class Table[From] private (val name: String, mkCodec: () => DynamoDBCodec[
   // Decodes the item a `.returning` write gets back; held here so building a write allocates no closure.
   private[ddbexpr] lazy val decodeReturned: Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
     BuilderSupport.decodeReturned(this)
+
+  // Decodes each item of a query or scan page; held here so building a read allocates no closure.
+  private[ddbexpr] lazy val decodePage: Page[Item] => Page[Either[DynamoDBError.DecodingError, From]] =
+    BuilderSupport.decodePage(this)
 
   /**
    * Decodes an [[Item]] — as returned by the Low-Level API (`DynamoDBQuery.getItem`,
