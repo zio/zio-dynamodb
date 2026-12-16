@@ -95,7 +95,7 @@ private[ddbexpr] object BuilderSupport {
 
   // A read builder filters its raw page of items. The filter's type parameter is only a compile-time check, already
   // made against the model by the builder's own `filter`, so the condition attaches as an item filter.
-  def filterPage(read: DynamoDBQuery[Any, Page[Item]], filter: FilterExpression[_]): DynamoDBQuery[Any, Page[Item]] =
+  def filterPage[In](read: DynamoDBQuery[In, Page[Item]], filter: FilterExpression[_]): DynamoDBQuery[In, Page[Item]] =
     read.filter[Item](filter.asInstanceOf[FilterExpression[Item]])
 
   // A key that can't be built fails the whole query, so the rest of the operation's problems are added to its
@@ -119,29 +119,29 @@ private[ddbexpr] object BuilderSupport {
  */
 final class ScanBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private val scan: DynamoDBQuery[Any, Page[Item]]
-) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](scan, table.decodePage) {
-  private def next(scan: DynamoDBQuery[Any, Page[Item]]): ScanBuilder[From] = new ScanBuilder(table, scan)
+  read0: DynamoDBQuery[From, Page[Item]]
+) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](read0, table.decodePage) {
+  private def next(read: DynamoDBQuery[From, Page[Item]]): ScanBuilder[From] = new ScanBuilder(table, read)
 
   def filter(expr: DdbExpr[From, Boolean]): ScanBuilder[From]  = filter(BuilderSupport.condition(expr, table))
   def filter(se: SchemaExpr[From, Boolean]): ScanBuilder[From] = filter(DdbExpr.Builtin(se))
   // A Low-Level condition such as `$("name") === "x"`: more specific than the inherited `filter[B]`, so it's chosen
   // without searching for `CanFilter`, which can't pin `B` for a condition on `Any`.
-  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = next(BuilderSupport.filterPage(scan, ce))
+  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = next(BuilderSupport.filterPage(read, ce))
   override def filter[B](filterExpression: FilterExpression[B])(implicit
     ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
-  ): ScanBuilder[From]                                         = next(BuilderSupport.filterPage(scan, filterExpression))
+  ): ScanBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
 
-  override def startKey(exclusiveStartKey: LastEvaluatedKey): ScanBuilder[From] = next(scan.startKey(exclusiveStartKey))
-  override def capacity(capacity: ReturnConsumedCapacity): ScanBuilder[From]    = next(scan.capacity(capacity))
-  override def consistency(consistency: ConsistencyMode): ScanBuilder[From]     = next(scan.consistency(consistency))
-  override def indexName(indexName: String): ScanBuilder[From]                  = next(scan.indexName(indexName))
-  override def withRetryPolicy(policy: RetryPolicy): ScanBuilder[From]          = next(scan.withRetryPolicy(policy))
-  override def segment(index: Int, total: Int): ScanBuilder[From]               = next(scan.segment(index, total))
-  override def selectAllAttributes: ScanBuilder[From]                           = next(scan.selectAllAttributes)
-  override def selectAllProjectedAttributes: ScanBuilder[From]                  = next(scan.selectAllProjectedAttributes)
-  override def selectSpecificAttributes: ScanBuilder[From]                      = next(scan.selectSpecificAttributes)
-  override def selectCount: ScanBuilder[From]                                   = next(scan.selectCount)
+  override def startKey(exclusiveStartKey: LastEvaluatedKey): ScanBuilder[From] = next(read.startKey(exclusiveStartKey))
+  override def capacity(capacity: ReturnConsumedCapacity): ScanBuilder[From]    = next(read.capacity(capacity))
+  override def consistency(consistency: ConsistencyMode): ScanBuilder[From]     = next(read.consistency(consistency))
+  override def indexName(indexName: String): ScanBuilder[From]                  = next(read.indexName(indexName))
+  override def withRetryPolicy(policy: RetryPolicy): ScanBuilder[From]          = next(read.withRetryPolicy(policy))
+  override def segment(index: Int, total: Int): ScanBuilder[From]               = next(read.segment(index, total))
+  override def selectAllAttributes: ScanBuilder[From]                           = next(read.selectAllAttributes)
+  override def selectAllProjectedAttributes: ScanBuilder[From]                  = next(read.selectAllProjectedAttributes)
+  override def selectSpecificAttributes: ScanBuilder[From]                      = next(read.selectSpecificAttributes)
+  override def selectCount: ScanBuilder[From]                                   = next(read.selectCount)
 }
 
 /**
@@ -151,14 +151,14 @@ final class ScanBuilder[From] private[ddbexpr] (
  */
 final class QueryBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private val query: DynamoDBQuery[Any, Page[Item]]
-) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](query, table.decodePage) {
-  private def next(query: DynamoDBQuery[Any, Page[Item]]): QueryBuilder[From] = new QueryBuilder(table, query)
+  read0: DynamoDBQuery[From, Page[Item]]
+) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](read0, table.decodePage) {
+  private def next(read: DynamoDBQuery[From, Page[Item]]): QueryBuilder[From] = new QueryBuilder(table, read)
 
   /** Sets the key condition every `query` needs; see [[DdbExprApiSyntax.query]]. */
   def whereKey(expr: DdbKeyExpr[From]): QueryBuilder[From] =
     next(
-      query.whereKey(
+      read.whereKey(
         DdbKeyExprInterpreter.toKeyConditionExpr(expr, table.exprCtx).fold(KeyConditionExpr.Failure(_), identity)
       )
     )
@@ -166,26 +166,26 @@ final class QueryBuilder[From] private[ddbexpr] (
   def filter(expr: DdbExpr[From, Boolean]): QueryBuilder[From]  = filter(BuilderSupport.condition(expr, table))
   def filter(se: SchemaExpr[From, Boolean]): QueryBuilder[From] = filter(DdbExpr.Builtin(se))
   // A Low-Level condition: more specific than the inherited `filter[B]`; see ScanBuilder.
-  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = next(BuilderSupport.filterPage(query, ce))
+  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = next(BuilderSupport.filterPage(read, ce))
   override def filter[B](filterExpression: FilterExpression[B])(implicit
     ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
-  ): QueryBuilder[From]                                         = next(BuilderSupport.filterPage(query, filterExpression))
+  ): QueryBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
 
   override def startKey(exclusiveStartKey: LastEvaluatedKey): QueryBuilder[From]            = next(
-    query.startKey(exclusiveStartKey)
+    read.startKey(exclusiveStartKey)
   )
-  override def capacity(capacity: ReturnConsumedCapacity): QueryBuilder[From]               = next(query.capacity(capacity))
-  override def consistency(consistency: ConsistencyMode): QueryBuilder[From]                = next(query.consistency(consistency))
-  override def indexName(indexName: String): QueryBuilder[From]                             = next(query.indexName(indexName))
-  override def withRetryPolicy(policy: RetryPolicy): QueryBuilder[From]                     = next(query.withRetryPolicy(policy))
-  override def sortOrder(ascending: Boolean): QueryBuilder[From]                            = next(query.sortOrder(ascending))
+  override def capacity(capacity: ReturnConsumedCapacity): QueryBuilder[From]               = next(read.capacity(capacity))
+  override def consistency(consistency: ConsistencyMode): QueryBuilder[From]                = next(read.consistency(consistency))
+  override def indexName(indexName: String): QueryBuilder[From]                             = next(read.indexName(indexName))
+  override def withRetryPolicy(policy: RetryPolicy): QueryBuilder[From]                     = next(read.withRetryPolicy(policy))
+  override def sortOrder(ascending: Boolean): QueryBuilder[From]                            = next(read.sortOrder(ascending))
   // A Low-Level key condition, e.g. `$("id").partitionKey === "x"`; the High-Level one is `whereKey(DdbKeyExpr)`.
   override def whereKey[F](keyConditionExpression: KeyConditionExpr[F]): QueryBuilder[From] =
-    next(query.whereKey(keyConditionExpression))
-  override def selectAllAttributes: QueryBuilder[From]                                      = next(query.selectAllAttributes)
-  override def selectAllProjectedAttributes: QueryBuilder[From]                             = next(query.selectAllProjectedAttributes)
-  override def selectSpecificAttributes: QueryBuilder[From]                                 = next(query.selectSpecificAttributes)
-  override def selectCount: QueryBuilder[From]                                              = next(query.selectCount)
+    next(read.whereKey(keyConditionExpression))
+  override def selectAllAttributes: QueryBuilder[From]                                      = next(read.selectAllAttributes)
+  override def selectAllProjectedAttributes: QueryBuilder[From]                             = next(read.selectAllProjectedAttributes)
+  override def selectSpecificAttributes: QueryBuilder[From]                                 = next(read.selectSpecificAttributes)
+  override def selectCount: QueryBuilder[From]                                              = next(read.selectCount)
 }
 
 /**
