@@ -103,11 +103,13 @@ object ReadBuilderHighLevelSpec extends ZIOSpecDefault {
       )
     },
     test("a Low-Level condition filters a High-Level read and keeps the builder") {
-      val s: ScanBuilder[Customer]        = scan(customers, 10).filter(ProjectionExpression.$("name") === "Ada")
-      val q: QueryBuilder[Customer]       = query(customers, 10).filter(ProjectionExpression.$("name") === "Ada")
+      val s: ScanBuilder[Customer]              = scan(customers, 10).filter(ProjectionExpression.$("name") === "Ada")
+      val q: QueryBuilder[Customer]             = query(customers, 10).filter(ProjectionExpression.$("name") === "Ada")
       // With an explicit type argument the inherited generic `filter` is chosen; it's overridden to keep the builder too.
-      val explicit: ScanBuilder[Customer] =
+      val explicit: ScanBuilder[Customer]       =
         scan(customers, 10).filter[Customer](ProjectionExpression.$("name") === "Ada")
+      val explicitQuery: QueryBuilder[Customer] =
+        query(customers, 10).filter[Customer](ProjectionExpression.$("name") === "Ada")
       assert(s.read)(
         isSubtype[DynamoDBQuery.Scan](
           hasField[DynamoDBQuery.Scan, Boolean]("filtered", _.filterExpression.isDefined, isTrue)
@@ -119,6 +121,10 @@ object ReadBuilderHighLevelSpec extends ZIOSpecDefault {
       ) && assert(explicit.read)(
         isSubtype[DynamoDBQuery.Scan](
           hasField[DynamoDBQuery.Scan, Boolean]("filtered", _.filterExpression.isDefined, isTrue)
+        )
+      ) && assert(explicitQuery.read)(
+        isSubtype[DynamoDBQuery.Query](
+          hasField[DynamoDBQuery.Query, Boolean]("filtered", _.filterExpression.isDefined, isTrue)
         )
       )
     },
