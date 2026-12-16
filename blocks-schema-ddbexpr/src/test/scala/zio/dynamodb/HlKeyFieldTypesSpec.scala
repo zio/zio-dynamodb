@@ -113,6 +113,14 @@ object HlKeyFieldTypesSpec extends ZIOSpecDefault {
       val q = get(odds)(Odd.map.partitionKey === Map("a" -> "b") && Odd.list.sortKey === List("c"))
       assert(run(q))(isLeft(hasProblemKinds(classOf[UnsupportedOperation], classOf[UnsupportedOperation])))
     },
+    test("a sort-key range on a field stored as a list fails too, and between reports both bounds") {
+      // Range operators on a key aren't limited to ordered types at compile time, so a list sort key compiles.
+      val gt      = query(odds, 10).whereKey(Odd.opt.partitionKey === Some("p") && Odd.list.sortKey > List("a"))
+      val between =
+        query(odds, 10).whereKey(Odd.opt.partitionKey === Some("p") && Odd.list.sortKey.between(List("a"), List("b")))
+      assert(run(gt))(failsAsKeyType("list", "a list")) &&
+      assert(run(between))(isLeft(hasProblemKinds(classOf[UnsupportedOperation], classOf[UnsupportedOperation])))
+    },
     test("query's whereKey and batchGet check their keys the same way") {
       val q = query(odds, 10).whereKey(Odd.flag.partitionKey === true)
       val b = batchGet(odds)(List(Map("a" -> "b")))(m => Odd.map.partitionKey === m)
