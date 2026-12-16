@@ -94,21 +94,20 @@ object HlKeyFieldTypesSpec extends ZIOSpecDefault {
       assert(run(get(odds)(Odd.flag.partitionKey === true)))(failsAsKeyType("flag", "a boolean")) &&
       assert(run(get(odds)(Odd.opt.partitionKey === None)))(failsAsKeyType("opt", "null"))
     },
-    test("a key on a field stored as a string, number or binary runs") {
-      val now                                  = Instant.parse("2026-12-16T10:15:30.123456789Z")
-      val keys: List[DynamoDBQuery[Fine, Any]] = List(
-        get(fines)(Fine.s.partitionKey === "a"),
-        get(fines)(Fine.i.partitionKey === 1),
-        get(fines)(Fine.l.partitionKey === 1L),
-        get(fines)(Fine.bd.partitionKey === BigDecimal("1.5")),
-        get(fines)(Fine.bytes.partitionKey === Chunk[Byte](1, 2)),
-        get(fines)(Fine.at.partitionKey === now),
-        get(fines)(Fine.uuid.partitionKey === UUID.fromString("00000000-0000-0000-0000-000000000001")),
-        get(fines)(Fine.colour.partitionKey === Colour.Red),
-        get(fines)(Fine.opt.partitionKey === Some("a"))
-      )
-      assertTrue(keys.forall(q => run(q).isRight))
-    },
+    suite("a key on a field stored as a string, number or binary runs")(
+      // One named test per type, so a regression says which type broke and shows its error.
+      List[(String, DynamoDBQuery[Fine, Any])](
+        "String"      -> get(fines)(Fine.s.partitionKey === "a"),
+        "Int"         -> get(fines)(Fine.i.partitionKey === 1),
+        "Long"        -> get(fines)(Fine.l.partitionKey === 1L),
+        "BigDecimal"  -> get(fines)(Fine.bd.partitionKey === BigDecimal("1.5")),
+        "Chunk[Byte]" -> get(fines)(Fine.bytes.partitionKey === Chunk[Byte](1, 2)),
+        "Instant"     -> get(fines)(Fine.at.partitionKey === Instant.parse("2026-12-16T10:15:30.123456789Z")),
+        "UUID"        -> get(fines)(Fine.uuid.partitionKey === UUID.fromString("00000000-0000-0000-0000-000000000001")),
+        "enum"        -> get(fines)(Fine.colour.partitionKey === Colour.Red),
+        "Some"        -> get(fines)(Fine.opt.partitionKey === Some("a"))
+      ).map { case (name, q) => test(s"$name key runs")(assert(run(q))(isRight(anything))) }: _*
+    ),
     test("a partition key and a sort key that both can't be keys report two problems") {
       val q = get(odds)(Odd.map.partitionKey === Map("a" -> "b") && Odd.list.sortKey === List("c"))
       assert(run(q))(isLeft(hasProblemKinds(classOf[UnsupportedOperation], classOf[UnsupportedOperation])))
