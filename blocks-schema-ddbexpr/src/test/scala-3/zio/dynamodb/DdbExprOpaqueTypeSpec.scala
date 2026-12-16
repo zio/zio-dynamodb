@@ -106,20 +106,19 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
       },
       test(".returning decodes the returned item, for put and update") {
         val interp  = new CannedItemInterpreter(Some(hlItem))
-        val put     = interp.run(DdbExprApi.put(hlTable, hlModel).returning(ReturnValues.AllOld).toQuery).unsafeRun()
+        val put     = interp.run(DdbExprApi.put(hlTable, hlModel).returning(ReturnValues.AllOld)).unsafeRun()
         val updated = interp
           .run(
             DdbExprApi
               .update(hlTable)(Invoice.id.partitionKey === InvoiceId("INV-1"))(Invoice.amount.set(Amount(42)))
               .returning(ReturnValues.AllNew)
-              .toQuery
           )
           .unsafeRun()
         assertTrue(put.contains(Right(hlModel)), updated.contains(Right(hlModel)))
       },
       test("conditional put executes to Unit; the item and the condition's literal are sent as primitives") {
         val interp = new CannedItemInterpreter(None)
-        interp.run[Unit](DdbExprApi.put(hlTable, hlModel).where(Invoice.amount > Amount(0)).toQuery).unsafeRun()
+        interp.run[Unit](DdbExprApi.put(hlTable, hlModel).where(Invoice.amount > Amount(0))).unsafeRun()
         assert(interp.requests)(
           hasFirst(
             isSubtype[DynamoDBQuery.PutItem](

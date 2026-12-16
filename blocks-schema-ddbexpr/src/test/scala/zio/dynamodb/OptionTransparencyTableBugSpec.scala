@@ -44,16 +44,16 @@ object OptionTransparencyTableBugSpec extends ZIOSpecDefault {
   def spec = suite("Option[A] transparency through a real Table (public API only)")(
     test("update on an Option[List] element resolves") {
       val q = update(profiles)(Profile.name.partitionKey === "n")(Profile.tagAt(3).remove)
-      val _ = run(q.toQuery)
+      val _ = run(q)
       assertCompletes
     },
     test("update on an Option[Map] key resolves") {
       val q = update(profiles)(Profile.name.partitionKey === "n")(Profile.metaAt("views").set(42))
-      val _ = run(q.toQuery)
+      val _ = run(q)
       assertCompletes
     },
     test("filter on an Option[List] element resolves") {
-      val page = run(scan(profiles, 20).filter(Profile.tagAt(0).attributeExists).toQuery)
+      val page = run(scan(profiles, 20).filter(Profile.tagAt(0).attributeExists))
       assertTrue(page.items.isEmpty)
     }
   )

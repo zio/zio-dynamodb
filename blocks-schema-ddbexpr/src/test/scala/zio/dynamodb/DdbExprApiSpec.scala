@@ -83,7 +83,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     suite("put — encode-failure path")(
       test("put on a non-record schema (encodes to a non-Map AttributeValue) fails, not silently drops the write") {
         implicit val intSchema: Schema[Int] = Schema.int
-        val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tasks"), 5).toQuery
+        val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tasks"), 5)
         assert(scala.util.Try(run(q)).toEither)(
           isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](anything))
         )
@@ -159,7 +159,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       },
       test("but an untyped $ condition fits any model") {
         val q = DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).where(ProjectionExpression.$("score") > 0)
-        assertTrue(run(q.toQuery) == (()))
+        assertTrue(run(q) == (()))
       }
     ),
     suite("transactWriteItems")(

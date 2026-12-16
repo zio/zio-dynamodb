@@ -113,7 +113,7 @@ object QueryBuilderErrorSpec extends ZIOSpecDefault {
       }
     ),
     test("a .where after the query has failed still reports the condition's problems") {
-      val q = DynamoDBQuery.putItem(table, item).toQuery.indexName("i").where($("a..b") === 1)
+      val q = DynamoDBQuery.putItem(table, item).indexName("i").where($("a..b") === 1)
       assert(runFailure(q))(hasProblemKinds(classOf[UnsupportedRequestParameter], classOf[InvalidPath]))
     },
     test("after an unsupported request parameter, later request parameters are not reported: the operation is gone") {

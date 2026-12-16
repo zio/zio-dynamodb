@@ -418,7 +418,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
     test("a scan filtered by such a comparison fails in F with that message when run") {
       val table  = DdbExprApi.Table("numbers", legacyByteCodec)
       val query  = DdbExprApi.scan(table, 10).filter(Numbers.byte > 0.toByte)
-      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query).unsafeRun()).failed.toOption
       assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     },
     test("a range on a sort key stored as Binary fails; equality doesn't") {
@@ -449,7 +449,7 @@ object DdbExprNumericFieldsSpec extends ZIOSpecDefault {
       val table  = DdbExprApi.Table("numbers", legacyByteCodec)
       val query  =
         DdbExprApi.query(table, 10).whereKey(Numbers.text.partitionKey === "t" && Numbers.byte.sortKey > 0.toByte)
-      val thrown = scala.util.Try(DummyIOInterpreter.run(query.toQuery).unsafeRun()).failed.toOption
+      val thrown = scala.util.Try(DummyIOInterpreter.run(query).unsafeRun()).failed.toOption
       assert(thrown)(isSome(hasField("message", _.getMessage, containsString("'byte' stores a number as Binary"))))
     },
     test("the same holds for a Byte inside a boxed wrapper or an Option") {

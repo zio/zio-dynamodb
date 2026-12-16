@@ -67,7 +67,7 @@ object Scalars {
   val bBetween: DdbExpr[Widget, Boolean] = Widget.blob.between(Chunk[Byte](0), Chunk[Byte](-1))
 
   // Wired into the six CRUD operations — see ScalarsSpec for these actually run. Each
-  // builder converts to a DynamoDBQuery implicitly, so no `.toQuery` call is needed.
+  // builder is itself a DynamoDBQuery, so it's typed as one directly.
   val putQuery: DynamoDBQuery[Widget, Unit] =
     put(widgets, Widget("w-1", 10, 9.99, active = true, Chunk[Byte](1, 2, 3)))
 

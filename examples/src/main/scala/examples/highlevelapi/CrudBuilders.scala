@@ -60,8 +60,8 @@ object CrudBuilders {
   val updateWithCondition: DynamoDBQuery[Task, Unit] =
     update(tasks)(Task.id.partitionKey === "t1")(Task.priority.increment(1)).where(Task.done === false)
 
-  // sortOrder is a method on DynamoDBQuery itself, not on the builder, so the builder converts
-  // to a DynamoDBQuery implicitly at that point in the chain.
+  // The builder is itself a DynamoDBQuery, and request parameters such as sortOrder return the
+  // same builder, so they can come anywhere in the chain.
   val queryQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.DecodingError, Task]]] =
     query(tasks, limit = 20)
       .whereKey(Task.id.partitionKey === "t1")

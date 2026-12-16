@@ -443,7 +443,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
           ): ZIO[Any, Throwable, (List[Event], Int)] =
             interpreter
               .run(
-                DdbExprApi.query[Event](table, 2).whereKey(Event.id.partitionKey === "alice").toQuery.startKey(startKey)
+                DdbExprApi.query[Event](table, 2).whereKey(Event.id.partitionKey === "alice").startKey(startKey)
               )
               .flatMap { page =>
                 val all = acc ++ page.items.collect { case Right(e) => e }

@@ -20,9 +20,9 @@ import zio.blocks.chunk.Chunk
 import zio.blocks.schema.SchemaExpr
 import zio.dynamodb._
 import zio.dynamodb.blocks.schema.DynamoDBCodec
+import zio.dynamodb.proofs.CanFilter
 
 import scala.annotation.implicitNotFound
-import scala.language.implicitConversions
 
 private[ddbexpr] final case class CodecEntry[A](codec: DynamoDBCodec[A], projections: Chunk[ProjectionExpression[_, _]])
 
@@ -90,6 +90,14 @@ private[ddbexpr] object BuilderSupport {
   ): Option[Item] => Option[Either[DynamoDBError.DecodingError, From]] =
     _.map(decode(table, _))
 
+  def decodePage[From](table: Table[From]): Page[Item] => Page[Either[DynamoDBError.DecodingError, From]] =
+    page => Page(page.items.map(decode(table, _)), page.lastEvaluatedKey, page.count, page.scannedCount)
+
+  // A read builder filters its raw page of items. The filter's type parameter is only a compile-time check, already
+  // made against the model by the builder's own `filter`, so the condition attaches as an item filter.
+  def filterPage[In](read: DynamoDBQuery[In, Page[Item]], filter: FilterExpression[_]): DynamoDBQuery[In, Page[Item]] =
+    read.filter[Item](filter.asInstanceOf[FilterExpression[Item]])
+
   // A key that can't be built fails the whole query, so the rest of the operation's problems are added to its
   // error; one run then reports them all.
   def keyFailed(
@@ -105,61 +113,79 @@ private[ddbexpr] object BuilderSupport {
 }
 
 /**
- * Chainable builder returned by [[DdbExprApiSyntax.scan]]. `.filter` interprets its
- *  argument with the originating [[Table]]'s deriver configuration so filtered attribute
- *  names and encoded literals match what `put` writes for the item body. Converts
- *  implicitly to the underlying [[DynamoDBQuery]] (so `interpreter.run(scan(t, 20))` and
- *  `.map` chains keep working); `.execute` is also provided directly.
+ * A scan of one page of a [[Table]]; running it gives a `Page` of decoded items, each a `Left` if it doesn't decode.
+ * `.filter` resolves attribute names and encodes values with the table's codec, so it matches what `put` writes. Every
+ * request parameter that applies to a scan keeps the builder, so a chain stays table-aware in any order.
  */
 final class ScanBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]
-) {
-  private def attach(ce: ConditionExpression[From]): ScanBuilder[From] =
-    new ScanBuilder(table, query.filter(ce))
+  read0: DynamoDBQuery[From, Page[Item]]
+) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](read0, table.decodePage) {
+  private def next(read: DynamoDBQuery[From, Page[Item]]): ScanBuilder[From] = new ScanBuilder(table, read)
 
-  def filter(expr: DdbExpr[From, Boolean]): ScanBuilder[From]  = attach(BuilderSupport.condition(expr, table))
+  def filter(expr: DdbExpr[From, Boolean]): ScanBuilder[From]  = filter(BuilderSupport.condition(expr, table))
   def filter(se: SchemaExpr[From, Boolean]): ScanBuilder[From] = filter(DdbExpr.Builtin(se))
-  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = attach(ce)
+  // A Low-Level condition such as `$("name") === "x"`: more specific than the inherited `filter[B]`, so it's chosen
+  // without searching for `CanFilter`, which can't pin `B` for a condition on `Any`.
+  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = next(BuilderSupport.filterPage(read, ce))
+  override def filter[B](filterExpression: FilterExpression[B])(implicit
+    ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
+  ): ScanBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
 
-  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = query
-
-  def execute[F[_]](implicit
-    interpreter: Interpreter[F]
-  ): F[Page[Either[DynamoDBError.DecodingError, From]]] =
-    interpreter.run(query)
+  override def startKey(exclusiveStartKey: LastEvaluatedKey): ScanBuilder[From] = next(read.startKey(exclusiveStartKey))
+  override def capacity(capacity: ReturnConsumedCapacity): ScanBuilder[From]    = next(read.capacity(capacity))
+  override def consistency(consistency: ConsistencyMode): ScanBuilder[From]     = next(read.consistency(consistency))
+  override def indexName(indexName: String): ScanBuilder[From]                  = next(read.indexName(indexName))
+  override def withRetryPolicy(policy: RetryPolicy): ScanBuilder[From]          = next(read.withRetryPolicy(policy))
+  override def segment(index: Int, total: Int): ScanBuilder[From]               = next(read.segment(index, total))
+  override def selectAllAttributes: ScanBuilder[From]                           = next(read.selectAllAttributes)
+  override def selectAllProjectedAttributes: ScanBuilder[From]                  = next(read.selectAllProjectedAttributes)
+  override def selectSpecificAttributes: ScanBuilder[From]                      = next(read.selectSpecificAttributes)
+  override def selectCount: ScanBuilder[From]                                   = next(read.selectCount)
 }
 
 /**
- * Chainable builder returned by [[DdbExprApiSyntax.query]]. `.whereKey` and `.filter`
- *  interpret with the originating [[Table]]'s deriver configuration. Converts implicitly
- *  to the underlying [[DynamoDBQuery]]; `.execute` is also provided directly.
+ * A query of one page of a [[Table]]; running it gives a `Page` of decoded items, each a `Left` if it doesn't decode.
+ * `.whereKey` and `.filter` resolve attribute names and encode values with the table's codec. Every request parameter
+ * that applies to a query keeps the builder, so a chain stays table-aware in any order.
  */
 final class QueryBuilder[From] private[ddbexpr] (
   private[ddbexpr] val table: Table[From],
-  private[ddbexpr] val query: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]
-) {
-  private def attach(ce: ConditionExpression[From]): QueryBuilder[From] =
-    new QueryBuilder(table, query.filter(ce))
+  read0: DynamoDBQuery[From, Page[Item]]
+) extends ReadBuilder[From, Page[Either[DynamoDBError.DecodingError, From]]](read0, table.decodePage) {
+  private def next(read: DynamoDBQuery[From, Page[Item]]): QueryBuilder[From] = new QueryBuilder(table, read)
 
   /** Sets the key condition every `query` needs; see [[DdbExprApiSyntax.query]]. */
-  def whereKey(expr: DdbKeyExpr[From]): QueryBuilder[From] = {
-    val kce = DdbKeyExprInterpreter
-      .toKeyConditionExpr(expr, table.exprCtx)
-      .fold(KeyConditionExpr.Failure(_), identity)
-    new QueryBuilder(table, query.whereKey(kce))
-  }
+  def whereKey(expr: DdbKeyExpr[From]): QueryBuilder[From] =
+    next(
+      read.whereKey(
+        DdbKeyExprInterpreter.toKeyConditionExpr(expr, table.exprCtx).fold(KeyConditionExpr.Failure(_), identity)
+      )
+    )
 
-  def filter(expr: DdbExpr[From, Boolean]): QueryBuilder[From]  = attach(BuilderSupport.condition(expr, table))
+  def filter(expr: DdbExpr[From, Boolean]): QueryBuilder[From]  = filter(BuilderSupport.condition(expr, table))
   def filter(se: SchemaExpr[From, Boolean]): QueryBuilder[From] = filter(DdbExpr.Builtin(se))
-  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = attach(ce)
+  // A Low-Level condition: more specific than the inherited `filter[B]`; see ScanBuilder.
+  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = next(BuilderSupport.filterPage(read, ce))
+  override def filter[B](filterExpression: FilterExpression[B])(implicit
+    ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
+  ): QueryBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
 
-  def toQuery: DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = query
-
-  def execute[F[_]](implicit
-    interpreter: Interpreter[F]
-  ): F[Page[Either[DynamoDBError.DecodingError, From]]] =
-    interpreter.run(query)
+  override def startKey(exclusiveStartKey: LastEvaluatedKey): QueryBuilder[From]            = next(
+    read.startKey(exclusiveStartKey)
+  )
+  override def capacity(capacity: ReturnConsumedCapacity): QueryBuilder[From]               = next(read.capacity(capacity))
+  override def consistency(consistency: ConsistencyMode): QueryBuilder[From]                = next(read.consistency(consistency))
+  override def indexName(indexName: String): QueryBuilder[From]                             = next(read.indexName(indexName))
+  override def withRetryPolicy(policy: RetryPolicy): QueryBuilder[From]                     = next(read.withRetryPolicy(policy))
+  override def sortOrder(ascending: Boolean): QueryBuilder[From]                            = next(read.sortOrder(ascending))
+  // A Low-Level key condition, e.g. `$("id").partitionKey === "x"`; the High-Level one is `whereKey(DdbKeyExpr)`.
+  override def whereKey[F](keyConditionExpression: KeyConditionExpr[F]): QueryBuilder[From] =
+    next(read.whereKey(keyConditionExpression))
+  override def selectAllAttributes: QueryBuilder[From]                                      = next(read.selectAllAttributes)
+  override def selectAllProjectedAttributes: QueryBuilder[From]                             = next(read.selectAllProjectedAttributes)
+  override def selectSpecificAttributes: QueryBuilder[From]                                 = next(read.selectSpecificAttributes)
+  override def selectCount: QueryBuilder[From]                                              = next(read.selectCount)
 }
 
 /**
@@ -282,10 +308,10 @@ final class ConditionalTableWriteBuilder[From, Out, Op <: WriteOp] private[ddbex
  *  `deleteFrom` return a [[TableWriteBuilder]]. Chain `.whereKey` / `.filter` / `.where` on
  *  them - each is interpreted with the table's deriver configuration, so filtered and
  *  conditioned attribute names and literal encodings match what `put` writes for the item
- *  body. The builders convert implicitly to the underlying [[DynamoDBQuery]] and also
- *  expose `.execute` directly.
+ *  body. The builders are themselves [[DynamoDBQuery]] values, so they run and compose
+ *  directly, and request parameters such as `.startKey` return the same builder.
  *
- *  All ZB [[zio.blocks.schema.Optic]] operators (===, >, <, >=, <=) encode sealed-trait
+ *  All ZIO Blocks [[zio.blocks.schema.Optic]] operators (===, >, <, >=, <=) encode sealed-trait
  *  literals correctly. Since zio-blocks v0.0.47
  *  [[zio.blocks.schema.DynamicSchemaExpr.Literal]] carries a [[zio.blocks.schema.Schema]], the
  *  interpreter derives a [[zio.dynamodb.blocks.schema.DynamoDBCodec]] at evaluation time -
@@ -460,39 +486,15 @@ trait DdbExprApiSyntax {
     )
 
   /**
-   * One page of results, like `DynamoDBQuery.query`; needs `.whereKey`. Each item decodes on its
-   * own, so one that doesn't decode is a `Left` in the page, not a failed effect.
+   * A query on `table`; running it gives one `Page[Either[DynamoDBError.DecodingError, From]]`, each item decoded on
+   * its own, so one that doesn't decode is a `Left` in the page, not a failed effect. Needs `.whereKey`.
    */
   def query[From](table: Table[From], limit: Int): QueryBuilder[From] =
-    new QueryBuilder(table, mapPage(DynamoDBQuery.query(table.name, limit), table))
+    new QueryBuilder(table, DynamoDBQuery.query(table.name, limit))
 
-  /** One page of results, decoded item by item like [[query]]'s. */
+  /** A scan of `table`; running it gives one page of items, decoded item by item like [[query]]'s. */
   def scan[From](table: Table[From], limit: Int): ScanBuilder[From] =
-    new ScanBuilder(table, mapPage(DynamoDBQuery.scan(table.name, limit), table))
-
-  private def mapPage[From](
-    q: DynamoDBQuery[Any, Page[Item]],
-    table: Table[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] =
-    q.map(page =>
-      Page(
-        items = page.items.map(item => table.decode(item)),
-        lastEvaluatedKey = page.lastEvaluatedKey,
-        count = page.count,
-        scannedCount = page.scannedCount
-      )
-    ).asInstanceOf[DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]]]
-
-  // -- Builder -> DynamoDBQuery implicit conversions ---------------------------
-
-  implicit def scanBuilderToQuery[From](
-    b: ScanBuilder[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = b.toQuery
-
-  implicit def queryBuilderToQuery[From](
-    b: QueryBuilder[From]
-  ): DynamoDBQuery[From, Page[Either[DynamoDBError.DecodingError, From]]] = b.toQuery
-
+    new ScanBuilder(table, DynamoDBQuery.scan(table.name, limit))
 }
 
 /**

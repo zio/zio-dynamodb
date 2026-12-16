@@ -621,6 +621,8 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
         )
       case m: DynamoDBQuery.Map[_, _]          =>
         map(runAny(m.query))(m.mapper.asInstanceOf[Any => Any])
+      case r: ReadBuilder[_, _]                =>
+        map(runAny(r.read))(r.finish.asInstanceOf[Any => Any])
       case w: WriteNode[_, _]                  =>
         map(runAny(w.write))(w.finish.asInstanceOf[Any => Any])
       case c: ConditionCheckBuilder[_]         => runAny(c.check)

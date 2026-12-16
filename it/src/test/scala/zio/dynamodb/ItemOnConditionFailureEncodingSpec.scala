@@ -65,7 +65,7 @@ object ItemOnConditionFailureEncodingSpec extends ZIOSpecDefault {
     test("single put: ALL_OLD by default") {
       val client = new Capturing
       new ZioInterpreter(client)
-        .run(conditional.toQuery)
+        .run(conditional)
         .as(
           assert(client.put.returnValuesOnConditionCheckFailure())(
             equalTo(AwsReturnValuesOnConditionCheckFailure.ALL_OLD)
@@ -75,7 +75,7 @@ object ItemOnConditionFailureEncodingSpec extends ZIOSpecDefault {
     test("single put: NONE with withoutItemOnConditionFailure") {
       val client = new Capturing
       new ZioInterpreter(client)
-        .run(conditional.withoutItemOnConditionFailure.toQuery)
+        .run(conditional.withoutItemOnConditionFailure)
         .as(
           assert(client.put.returnValuesOnConditionCheckFailure())(equalTo(AwsReturnValuesOnConditionCheckFailure.NONE))
         )
@@ -83,7 +83,7 @@ object ItemOnConditionFailureEncodingSpec extends ZIOSpecDefault {
     test("transaction action: ALL_OLD by default") {
       val client = new Capturing
       new ZioInterpreter(client)
-        .run(DynamoDBQuery.transactWriteItems(conditional.toQuery))
+        .run(DynamoDBQuery.transactWriteItems(conditional))
         .as(
           assert(client.transactWrite.transactItems().get(0).put().returnValuesOnConditionCheckFailure())(
             equalTo(AwsReturnValuesOnConditionCheckFailure.ALL_OLD)
@@ -93,7 +93,7 @@ object ItemOnConditionFailureEncodingSpec extends ZIOSpecDefault {
     test("transaction action: NONE with withoutItemOnConditionFailure") {
       val client = new Capturing
       new ZioInterpreter(client)
-        .run(DynamoDBQuery.transactWriteItems(conditional.withoutItemOnConditionFailure.toQuery))
+        .run(DynamoDBQuery.transactWriteItems(conditional.withoutItemOnConditionFailure))
         .as(
           assert(client.transactWrite.transactItems().get(0).put().returnValuesOnConditionCheckFailure())(
             equalTo(AwsReturnValuesOnConditionCheckFailure.NONE)

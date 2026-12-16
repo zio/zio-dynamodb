@@ -455,7 +455,7 @@ object TransactionSpec extends ZIOSpecDefault {
       assertTrue(result.failed.get.getMessage.contains("between 1 and 100"))
     },
     test("transactWriteItems with 101 items fails with InvalidTransaction") {
-      val writes = (1 to 101).map(i => DynamoDBQuery.putItem(table, Item("id" -> i.toString)).toQuery)
+      val writes = (1 to 101).map(i => DynamoDBQuery.putItem(table, Item("id" -> i.toString)))
       val result = run(DynamoDBQuery.transactWriteItems(writes: _*))
       assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.InvalidTransaction](anything))
     },

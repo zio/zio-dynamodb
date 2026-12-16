@@ -80,14 +80,14 @@ object InstantOrderingSpec extends DynamoDBLocalSpec {
     key: DdbKeyExpr[Event]
   ): Task[List[Instant]] =
     interp
-      .run(DdbExprApi.query(table, 100).whereKey(key).toQuery)
+      .run(DdbExprApi.query(table, 100).whereKey(key))
       .map(_.items.collect { case Right(e) => e.createdAt }.toList)
 
   private def filtered(table: DdbExprApi.Table[Event], interp: Interpreter[Task])(
     filter: DdbExpr[Event, Boolean]
   ): Task[Set[Instant]] =
     interp
-      .run(DdbExprApi.scan(table, 100).filter(filter).toQuery)
+      .run(DdbExprApi.scan(table, 100).filter(filter))
       .map(_.items.collect { case Right(e) => e.updatedAt }.toSet)
 
   private val envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =

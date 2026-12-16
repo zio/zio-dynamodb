@@ -115,7 +115,7 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
       },
       test("both bounds of between") {
         val q = scan(measures, 10).filter(Measure.value.between(Double.NaN, Double.PositiveInfinity))
-        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
           isLeft(
             hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
               hasField(
@@ -128,7 +128,7 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
       },
       test("every value of in") {
         val q = scan(measures, 10).filter(Measure.value.in(Double.NaN, 1.0, Double.NegativeInfinity))
-        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
           isLeft(
             hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
               hasField(
@@ -242,7 +242,7 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
       },
       test("a partition key and a sort key range") {
         val q = query(labelThrows, 10).whereKey(Measure.label.partitionKey === "x" && Measure.at.sortKey > Double.NaN)
-        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
           isLeft(hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]))
         )
       },
@@ -250,7 +250,7 @@ object DdbExprUnencodableValueSpec extends ZIOSpecDefault {
         val q = query(measures, 10).whereKey(
           Measure.id.partitionKey === "m" && Measure.at.sortKey.between(Double.NaN, Double.PositiveInfinity)
         )
-        assert(Try(DummyIOInterpreter.run(q.toQuery).unsafeRun()).toEither)(
+        assert(Try(DummyIOInterpreter.run(q).unsafeRun()).toEither)(
           isLeft(
             hasProblemKinds(classOf[UnencodableValue], classOf[UnencodableValue]) &&
               hasField(
