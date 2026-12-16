@@ -308,10 +308,10 @@ final class ConditionalTableWriteBuilder[From, Out, Op <: WriteOp] private[ddbex
  *  `deleteFrom` return a [[TableWriteBuilder]]. Chain `.whereKey` / `.filter` / `.where` on
  *  them - each is interpreted with the table's deriver configuration, so filtered and
  *  conditioned attribute names and literal encodings match what `put` writes for the item
- *  body. The builders convert implicitly to the underlying [[DynamoDBQuery]] and also
- *  expose `.execute` directly.
+ *  body. The builders are themselves [[DynamoDBQuery]] values, so they run and compose
+ *  directly, and request parameters such as `.startKey` return the same builder.
  *
- *  All ZB [[zio.blocks.schema.Optic]] operators (===, >, <, >=, <=) encode sealed-trait
+ *  All ZIO Blocks [[zio.blocks.schema.Optic]] operators (===, >, <, >=, <=) encode sealed-trait
  *  literals correctly. Since zio-blocks v0.0.47
  *  [[zio.blocks.schema.DynamicSchemaExpr.Literal]] carries a [[zio.blocks.schema.Schema]], the
  *  interpreter derives a [[zio.dynamodb.blocks.schema.DynamoDBCodec]] at evaluation time -

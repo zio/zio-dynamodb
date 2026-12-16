@@ -236,8 +236,8 @@ object CompileTimeRejectionsSpec extends ZIOSpecDefault {
       // by the CanWhere/CanFilter compile-time proofs (not by which HL builder method exists)
       // — CanWhere only holds when Out matches a put/update/delete result shape, CanFilter
       // only when Out is a Page (scan/query). Calling the wrong one on a builder still
-      // compiles as far as method lookup goes (the builder converts to a DynamoDBQuery
-      // implicitly), so it's the proof, not a missing method, that rejects it.
+      // compiles as far as method lookup goes (the builder is itself a DynamoDBQuery, so it
+      // has both), so it's the proof, not a missing method, that rejects it.
       //
       // The condition is built with the type-unsafe, low-level `$` API (`ConditionExpression`/
       // `FilterExpression` are the same type — see core/package.scala) rather than a
