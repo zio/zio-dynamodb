@@ -365,7 +365,7 @@ trait DdbExprApiSyntax {
         case Right(encodedItem) => DynamoDBQuery.PutItem(table.name, encodedItem)
         case Left(err)          => DynamoDBQuery.fail(err)
       },
-      WriteBuilder.discard
+      WriteBuilder.unit
     )
 
   /** `None` when there is no item with that key, `Left` when the stored item doesn't decode as `From`. */
@@ -441,7 +441,7 @@ trait DdbExprApiSyntax {
             UpdateExpression.collectFailures(DdbUpdateExprInterpreter.toAction(action, table.exprCtx))
           )
       },
-      WriteBuilder.discard
+      WriteBuilder.unit
     )
 
   def deleteFrom[From](
@@ -455,7 +455,7 @@ trait DdbExprApiSyntax {
         case Left(error)   =>
           DynamoDBQuery.fail(error)
       },
-      WriteBuilder.discard
+      WriteBuilder.unit
     )
 
   /**

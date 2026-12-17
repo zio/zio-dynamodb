@@ -48,17 +48,17 @@ object DslSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Priority] = Schema.derived
   }
 
-  private case class Task(id: String, score: Int, priority: Priority)
-  private object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task]  = Schema.derived
-    val id: Lens[Task, String]         = $(_.id)
-    val score: Lens[Task, Int]         = $(_.score)
-    val priority: Lens[Task, Priority] = $(_.priority)
+  private case class Ticket(id: String, score: Int, priority: Priority)
+  private object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket]  = Schema.derived
+    val id: Lens[Ticket, String]         = $(_.id)
+    val score: Lens[Ticket, Int]         = $(_.score)
+    val priority: Lens[Ticket, Priority] = $(_.priority)
   }
 
   private def run[A](q: DynamoDBQuery[_, A]): A = DummyIOInterpreter.run(q).unsafeRun()
 
-  private val tasks = Table[Task]("tasks")
+  private val tickets = Table[Ticket]("tickets")
 
   // Mirrors the docs/index.md "See it in action" snippet exactly (model names included) as a
   // compile-time check of that precise shape — a method's body is type-checked whether or not
@@ -90,36 +90,37 @@ object DslSpec extends ZIOSpecDefault {
 
   def spec = suite("dsl facade")(
     test("put/get CRUD, callable unqualified via dsl") {
-      val putQuery = put(tasks, Task("t1", 42, Priority.High))
-      val getQuery = get(tasks)(Task.id.partitionKey === "t1")
+      val putQuery = put(tickets, Ticket("t1", 42, Priority.High))
+      val getQuery = get(tickets)(Ticket.id.partitionKey === "t1")
       assertTrue(run(putQuery) == () && run(getQuery).isEmpty)
     },
     test("partitionKey === plus sortKey > builds a KeyRange key expression (DdbKeyExpr syntax)") {
-      val keyExpr = Task.id.partitionKey === "t1" && Task.score.sortKey > 10
+      val keyExpr = Ticket.id.partitionKey === "t1" && Ticket.score.sortKey > 10
       assert(keyExpr)(isSubtype[DdbKeyExpr.KeyRange[_, _]](anything))
     },
     // SchemaExpr && SchemaExpr resolves via ZB's own native &&, producing a SchemaExpr —
     // it's mixing a SchemaExpr predicate with a DDB-specific one (.attributeExists) that
     // actually needs DdbExpr's SchemaExprBoolBridge to combine them into a DdbExpr.
     test("&& combinator mixing a SchemaExpr predicate with a DDB-specific one (SchemaExprBoolBridge)") {
-      val cond = Task.score > 0 && Task.id.attributeExists
+      val cond = Ticket.score > 0 && Ticket.id.attributeExists
       assert(cond)(isSubtype[DdbExpr.And[_]](anything))
     },
     test("a High-Level get with a request parameter it doesn't support fails with UnsupportedRequestParameter") {
-      val result = scala.util.Try(run(get(tasks)(Task.id.partitionKey === "t1").segment(1, 4)))
+      val result = scala.util.Try(run(get(tickets)(Ticket.id.partitionKey === "t1").segment(1, 4)))
       assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
     },
     test("a High-Level put with a request parameter it doesn't support fails with UnsupportedRequestParameter") {
-      val result = scala.util.Try(run(put(tasks, Task("t1", 42, Priority.High)).consistency(ConsistencyMode.Strong)))
+      val result =
+        scala.util.Try(run(put(tickets, Ticket("t1", 42, Priority.High)).consistency(ConsistencyMode.Strong)))
       assert(result.failed.get)(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
     },
     test(".filter with a combined condition runs through scan") {
-      val scanQuery = scan(tasks, 20).filter(Task.score > 0 && Task.priority === Priority.High)
+      val scanQuery = scan(tickets, 20).filter(Ticket.score > 0 && Ticket.priority === Priority.High)
       assertTrue(run(scanQuery).items.isEmpty)
     },
     test("update syntax (OpticUpdateOps) renders a SET action") {
       val action =
-        DdbUpdateExprInterpreter.toAction(Task.score.set(99), Task.schema.deriving(DynamoDBCodecDeriver).derive)
+        DdbUpdateExprInterpreter.toAction(Ticket.score.set(99), Ticket.schema.deriving(DynamoDBCodecDeriver).derive)
       assertTrue(action.render.execute._2.startsWith("set"))
     }
   )

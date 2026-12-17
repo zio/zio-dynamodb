@@ -43,22 +43,22 @@ import scala.language.implicitConversions
  *    import DdbExpr._
  *
  *    // scalars and sealed traits — ZB Optic operators, lifted to Builtin
- *    Task.score > 0
- *    Task.name === "alice"
- *    Task.priority === Priority.High
+ *    Ticket.score > 0
+ *    Ticket.name === "alice"
+ *    Ticket.priority === Priority.High
  *
  *    // DDB functions
- *    Task.name.beginsWith("prefix")
- *    Task.name.contains("needle")
- *    Task.id.attributeExists
- *    Task.score.between(1, 100)
- *    Task.id.in("a", "b")
+ *    Ticket.name.beginsWith("prefix")
+ *    Ticket.name.contains("needle")
+ *    Ticket.id.attributeExists
+ *    Ticket.score.between(1, 100)
+ *    Ticket.id.in("a", "b")
  *
  *    // logical combinators — ordering unrestricted since ZB v0.0.47+
- *    Task.score > 0 && Task.priority === Priority.High
- *    Task.score > 0 && Task.id.attributeExists
- *    Task.name.beginsWith("p") || Task.id.attributeExists
- *    !(Task.name === "bob")
+ *    Ticket.score > 0 && Ticket.priority === Priority.High
+ *    Ticket.score > 0 && Ticket.id.attributeExists
+ *    Ticket.name.beginsWith("p") || Ticket.id.attributeExists
+ *    !(Ticket.name === "bob")
  *  }}}
  */
 sealed trait DdbExpr[S, A]
@@ -153,7 +153,7 @@ trait DdbExprSyntax {
   // ── Implicit lift ───────────────────────────────────────────────────────────
 
   // Lifts SchemaExpr[S, Boolean] → DdbExpr[S, Boolean].
-  // Enables: val expr: DdbExpr[S, Boolean] = Task.score > 0
+  // Enables: val expr: DdbExpr[S, Boolean] = Ticket.score > 0
   // and passes SchemaExpr where DdbExpr is expected (e.g. as DdbExprBoolSyntax.&& RHS).
   implicit def schemaExprToDdbExpr[S](se: SchemaExpr[S, Boolean]): DdbExpr[S, Boolean] =
     DdbExpr.Builtin(se)

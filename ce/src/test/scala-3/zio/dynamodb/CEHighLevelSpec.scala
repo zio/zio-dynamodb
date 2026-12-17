@@ -124,9 +124,9 @@ class CEHighLevelSpec extends CatsEffectSuite:
   enum Priority derives Schema:
     case Low, Medium, High
 
-  case class Task(id: String, name: String, priority: Priority, tags: List[String]) derives Schema
+  case class Ticket(id: String, name: String, priority: Priority, tags: List[String]) derives Schema
 
-  object Task extends CompanionOptics[Task]:
+  object Ticket extends CompanionOptics[Ticket]:
     val id       = $(_.id)
     val name     = $(_.name)
     val priority = $(_.priority)
@@ -320,23 +320,23 @@ class CEHighLevelSpec extends CatsEffectSuite:
 
   test("Scala 3 enum field round-trips through DdbExprApi") {
     singleKeyTable { tableName =>
-      val table = Table[Task](tableName)
-      val task  = Task("t1", "Write Scala 3 specs", Priority.High, List("ci", "scala3"))
+      val table  = Table[Ticket](tableName)
+      val ticket = Ticket("t1", "Write Scala 3 specs", Priority.High, List("ci", "scala3"))
       for
-        _      <- put(table, task).execute
-        result <- get[Task](table)(Task.id.partitionKey === "t1").execute
-      yield assertEquals(result, Some(Right(task)))
+        _      <- put(table, ticket).execute
+        result <- get[Ticket](table)(Ticket.id.partitionKey === "t1").execute
+      yield assertEquals(result, Some(Right(ticket)))
     }
   }
 
   test("Scala 3 enum field: updating a non-enum field preserves the enum value in the stored record") {
     singleKeyTable { tableName =>
-      val table = Table[Task](tableName)
+      val table = Table[Ticket](tableName)
       for
-        _      <- put(table, Task("t1", "Original", Priority.High, List("a"))).execute
-        _      <- update(table)(Task.id.partitionKey === "t1")(Task.name.set("Renamed")).execute
-        result <- get[Task](table)(Task.id.partitionKey === "t1").execute
-      yield assertEquals(result, Some(Right(Task("t1", "Renamed", Priority.High, List("a")))))
+        _      <- put(table, Ticket("t1", "Original", Priority.High, List("a"))).execute
+        _      <- update(table)(Ticket.id.partitionKey === "t1")(Ticket.name.set("Renamed")).execute
+        result <- get[Ticket](table)(Ticket.id.partitionKey === "t1").execute
+      yield assertEquals(result, Some(Right(Ticket("t1", "Renamed", Priority.High, List("a")))))
     }
   }
 

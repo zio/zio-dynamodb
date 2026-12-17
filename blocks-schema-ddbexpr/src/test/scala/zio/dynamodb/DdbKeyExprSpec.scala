@@ -27,12 +27,12 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
 
   // ── Models ───────────────────────────────────────────────────────────────────
 
-  private case class Task(id: String, score: Int, name: String)
-  private object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task] = Schema.derived
-    val id: Lens[Task, String]        = $(_.id)
-    val score: Lens[Task, Int]        = $(_.score)
-    val name: Lens[Task, String]      = $(_.name)
+  private case class Ticket(id: String, score: Int, name: String)
+  private object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket] = Schema.derived
+    val id: Lens[Ticket, String]        = $(_.id)
+    val score: Lens[Ticket, Int]        = $(_.score)
+    val name: Lens[Ticket, String]      = $(_.name)
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -49,11 +49,11 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
   def spec = suite("DdbKeyExpr")(
     suite("partition key only")(
       test("partitionKey produces PartitionKeyEquals") {
-        val expr = Task.id.partitionKey === "alice"
-        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.PartitionKeyEquals[Task]](anything)))
+        val expr = Ticket.id.partitionKey === "alice"
+        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.PartitionKeyEquals[Ticket]](anything)))
       },
       test("partitionKey renders field alias = value alias") {
-        val expr = Task.id.partitionKey === "alice"
+        val expr = Ticket.id.partitionKey === "alice"
         interpret(expr)
           .map(render)
           .fold(
@@ -64,11 +64,11 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
     ),
     suite("composite (partitionKey + sortKey equality)")(
       test("partitionKey && sortKey === produces CompositePrimaryKeyExpr") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey === 42
-        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.CompositePrimaryKeyExpr[Task]](anything)))
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey === 42
+        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.CompositePrimaryKeyExpr[Ticket]](anything)))
       },
       test("partitionKey && sortKey === renders partitionKey AND sortKey") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey === 42
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey === 42
         interpret(expr)
           .map(render)
           .fold(
@@ -79,11 +79,11 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
     ),
     suite("key range (partitionKey + sortKey range / function)")(
       test("partitionKey && sortKey > produces KeyRangeExpr") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey > 10
-        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.KeyRangeExpr[Task]](anything)))
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10
+        assert(interpret(expr))(isRight(isSubtype[KeyConditionExpr.KeyRangeExpr[Ticket]](anything)))
       },
       test("partitionKey && sortKey > renders >") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey > 10
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10
         interpret(expr)
           .map(render)
           .fold(
@@ -92,7 +92,7 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
           )
       },
       test("partitionKey && sortKey >= renders >=") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey >= 10
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey >= 10
         interpret(expr)
           .map(render)
           .fold(
@@ -101,7 +101,7 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
           )
       },
       test("partitionKey && sortKey < renders <") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey < 100
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey < 100
         interpret(expr)
           .map(render)
           .fold(
@@ -110,7 +110,7 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
           )
       },
       test("partitionKey && sortKey <= renders <=") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey <= 100
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey <= 100
         interpret(expr)
           .map(render)
           .fold(
@@ -119,7 +119,7 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
           )
       },
       test("partitionKey && sortKey.between renders BETWEEN ... AND ...") {
-        val expr = Task.id.partitionKey === "alice" && Task.score.sortKey.between(10, 100)
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey.between(10, 100)
         interpret(expr)
           .map(render)
           .fold(
@@ -128,7 +128,7 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
           )
       },
       test("partitionKey && sortKey.beginsWith renders begins_with") {
-        val expr = Task.id.partitionKey === "alice" && Task.name.sortKey.beginsWith("prefix")
+        val expr = Ticket.id.partitionKey === "alice" && Ticket.name.sortKey.beginsWith("prefix")
         interpret(expr)
           .map(render)
           .fold(
