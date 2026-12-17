@@ -2531,7 +2531,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     },
     test("per-type annotation overrides deriver-level mapper") {
       val deriver = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.fromString("PascalCase"))
-      val av      = implicitly[Schema[SnakeRecord]]
+      val av      = Schema[SnakeRecord]
         .deriving(deriver)
         .derive
         .encoder(SnakeRecord("Alice", "Smith", "London"))
@@ -2585,7 +2585,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     suite("withRejectExtraFields(true) on deriver")(
       test("known fields decode successfully") {
         val av    = avMap("id" -> AttributeValue.String("x"), "value" -> AttributeValue.Number(1))
-        val codec = implicitly[Schema[Lenient]].deriving(DynamoDBCodecDeriver.withRejectExtraFields(true)).derive
+        val codec = Schema[Lenient].deriving(DynamoDBCodecDeriver.withRejectExtraFields(true)).derive
         assertTrue(codec.decoder(av) == Right(Lenient("x", 1)))
       },
       test("unknown field yields Left") {
@@ -2594,7 +2594,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
           "value"   -> AttributeValue.Number(1),
           "unknown" -> AttributeValue.String("surprise")
         )
-        val codec = implicitly[Schema[Lenient]].deriving(DynamoDBCodecDeriver.withRejectExtraFields(true)).derive
+        val codec = Schema[Lenient].deriving(DynamoDBCodecDeriver.withRejectExtraFields(true)).derive
         assertTrue(codec.decoder(av).isLeft)
       }
     ),
@@ -2619,7 +2619,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   // ---- Schema1Compat Instant compatibility ---------------------------------
 
   private def instantCodecFor(mode: Schema1Compat): DynamoDBCodec[Instant] =
-    implicitly[Schema[Instant]]
+    Schema[Instant]
       .deriving(DynamoDBCodecDeriver.withSchema1InstantCompatibility(mode))
       .derive
 
@@ -2705,7 +2705,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   // ---- Schema1Compat Year compatibility ------------------------------------
 
   private def yearCodecFor(mode: Schema1Compat): DynamoDBCodec[Year] =
-    implicitly[Schema[Year]]
+    Schema[Year]
       .deriving(DynamoDBCodecDeriver.withSchema1YearCompatibility(mode))
       .derive
 
@@ -2789,7 +2789,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   // single-byte AttributeValue.Binary, never as a Number.
 
   private def byteCodecFor(mode: Schema1Compat): DynamoDBCodec[Byte] =
-    implicitly[Schema[Byte]]
+    Schema[Byte]
       .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(mode))
       .derive
 

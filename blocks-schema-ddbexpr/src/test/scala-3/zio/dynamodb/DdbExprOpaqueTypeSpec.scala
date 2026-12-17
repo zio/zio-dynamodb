@@ -61,7 +61,7 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
     cfg: Deriver[DynamoDBCodec]
   ): ConditionExpression[Invoice] =
     DdbExprInterpreter
-      .toConditionExpression(expr, summon[Schema[Invoice]].deriving(cfg).derive)
+      .toConditionExpression(expr, Schema[Invoice].deriving(cfg).derive)
       .fold(m => throw new AssertionError(s"interpretation failed: $m"), identity)
 
   private def leafName(ce: ConditionExpression[?]): Option[String] = {
@@ -213,7 +213,7 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
     suite("configured deriver - attribute name + literal encoding thread through an opaque field")(
       test("opaque String field: withModifier rename reaches the filter's attribute name") {
         val cfg = DynamoDBCodecDeriver
-          .withModifier(summon[Schema[Invoice]].reflect.typeId, "id", Modifier.rename("invoice_id"))
+          .withModifier(Schema[Invoice].reflect.typeId, "id", Modifier.rename("invoice_id"))
         val ce  = interpretConfigured(Invoice.id === InvoiceId("INV-001"), cfg)
         assertTrue(
           leafName(ce).contains("invoice_id"),

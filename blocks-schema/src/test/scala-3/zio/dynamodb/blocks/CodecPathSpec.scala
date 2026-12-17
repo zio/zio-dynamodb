@@ -52,15 +52,15 @@ object CodecPathSpec extends ZIOSpecDefault {
     val zipPath: Lens[Order, String]    = $(_.shipping.address.zipCode)
   }
 
-  private val orderTypeId = summon[Schema[Order]].reflect.typeId
+  private val orderTypeId = Schema[Order].reflect.typeId
 
   private def resolve(lens: Lens[Order, ?], cfg: Deriver[DynamoDBCodec]): Either[String, String] = {
-    val codec = summon[Schema[Order]].deriving(cfg).derive
+    val codec = Schema[Order].deriving(cfg).derive
     CodecNavigator.resolve(codec, lens.toDynamic).map(_.path.toString)
   }
 
   private def bodyName[A: Schema](scalaField: String, cfg: Deriver[DynamoDBCodec]): String =
-    summon[Schema[A]].deriving(cfg).derive.recordFieldNameMap(scalaField)
+    Schema[A].deriving(cfg).derive.recordFieldNameMap(scalaField)
 
   def spec = suite("codec paths")(
     suite("top-level field, parity with the body codec")(
@@ -128,7 +128,7 @@ object CodecPathSpec extends ZIOSpecDefault {
     }
 
   private def variantPath(cfg: Deriver[DynamoDBCodec]): Either[String, String] = {
-    val root = summon[Schema[Parcel]].deriving(cfg).derive
+    val root = Schema[Parcel].deriving(cfg).derive
     val dyn  = DynamicOptic(
       IndexedSeq(
         DynamicOptic.Node.Field("shipment"),
@@ -142,7 +142,7 @@ object CodecPathSpec extends ZIOSpecDefault {
   private def variantParitySuite = suite("variant Case segment, parity with the actual encoding")(
     test("DiscriminatorKind.Key: case contributes a path segment") {
       val cfg     = DynamoDBCodecDeriver
-      val codec   = summon[Schema[Parcel]].deriving(cfg).derive
+      val codec   = Schema[Parcel].deriving(cfg).derive
       val encoded = codec.encoder(Parcel("p1", Shipment.Tracked("dhl")))
       assertTrue(
         variantPath(cfg) == Right("shipment.Tracked.carrier"),
@@ -151,7 +151,7 @@ object CodecPathSpec extends ZIOSpecDefault {
     },
     test("DiscriminatorKind.Field: case contributes no path segment - the discriminator is a sibling field") {
       val cfg     = DynamoDBCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Field("type"))
-      val codec   = summon[Schema[Parcel]].deriving(cfg).derive
+      val codec   = Schema[Parcel].deriving(cfg).derive
       val encoded = codec.encoder(Parcel("p1", Shipment.Tracked("dhl")))
       assertTrue(
         variantPath(cfg) == Right("shipment.carrier"),
@@ -170,14 +170,14 @@ object CodecPathSpec extends ZIOSpecDefault {
 
   private def sequenceMapSuite = suite("Sequence element and Map value resolve through to the nested type")(
     test("List[Item] element field") {
-      val root = summon[Schema[Cart]].deriving(DynamoDBCodecDeriver).derive
+      val root = Schema[Cart].deriving(DynamoDBCodecDeriver).derive
       val dyn  = DynamicOptic(
         IndexedSeq(DynamicOptic.Node.Field("items"), DynamicOptic.Node.AtIndex(0), DynamicOptic.Node.Field("sku"))
       )
       assertTrue(CodecNavigator.resolve(root, dyn).map(_.path.toString) == Right("items[0].sku"))
     },
     test("Map[String, Tagged] value field - the nested type's own @Modifier.fieldNaming still applies") {
-      val root = summon[Schema[Cart]].deriving(DynamoDBCodecDeriver).derive
+      val root = Schema[Cart].deriving(DynamoDBCodecDeriver).derive
       val dyn  = DynamicOptic(
         IndexedSeq(
           DynamicOptic.Node.Field("tags"),
@@ -208,7 +208,7 @@ object CodecPathSpec extends ZIOSpecDefault {
   private def wrapperPassThroughSuite = suite("opaque-type fields")(
     test("opaque top-level field: the containing record's field-name mapper still applies") {
       val cfg  = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
-      val root = summon[Schema[Widget]].deriving(cfg).derive
+      val root = Schema[Widget].deriving(cfg).derive
       val dyn  = DynamicOptic(IndexedSeq(DynamicOptic.Node.Field("productSku")))
       assertTrue(
         CodecNavigator.resolve(root, dyn).map(_.path.toString) == Right("product_sku"),
@@ -217,8 +217,8 @@ object CodecPathSpec extends ZIOSpecDefault {
     },
     test("opaque top-level field: withModifier rename wins, parity with the body codec") {
       val cfg  = DynamoDBCodecDeriver
-        .withModifier(summon[Schema[Widget]].reflect.typeId, "productSku", Modifier.rename("sku"))
-      val root = summon[Schema[Widget]].deriving(cfg).derive
+        .withModifier(Schema[Widget].reflect.typeId, "productSku", Modifier.rename("sku"))
+      val root = Schema[Widget].deriving(cfg).derive
       val dyn  = DynamicOptic(IndexedSeq(DynamicOptic.Node.Field("productSku")))
       assertTrue(
         CodecNavigator.resolve(root, dyn).map(_.path.toString) == Right("sku"),
@@ -227,7 +227,7 @@ object CodecPathSpec extends ZIOSpecDefault {
     },
     test("path continues through an opaque-over-record field - per-segment config still applies") {
       val cfg  = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
-      val root = summon[Schema[Widget]].deriving(cfg).derive
+      val root = Schema[Widget].deriving(cfg).derive
       val dyn  = DynamicOptic(
         IndexedSeq(DynamicOptic.Node.Field("packaging"), DynamicOptic.Node.Field("boxType"))
       )
@@ -243,13 +243,13 @@ object CodecPathSpec extends ZIOSpecDefault {
 
   private def instanceOverrideSuite = suite("a codec instance override resolves as opaque")(
     test("a path through a withInstance-overridden type is Left, not a guessed name") {
-      val weirdTypeId                      = summon[Schema[Weird]].reflect.typeId
+      val weirdTypeId                      = Schema[Weird].reflect.typeId
       val dummyCodec: DynamoDBCodec[Weird] = new DynamoDBCodec[Weird] {
         def encoder: Encoder[Weird] = _ => AttributeValue.Null
         def decoder: Decoder[Weird] = _ => Left(DynamoDBError.DecodingError.failure("dummy"))
       }
       val cfg                              = DynamoDBCodecDeriver.withInstance(dummyCodec)(weirdTypeId)
-      val root                             = summon[Schema[Holder]].deriving(cfg).derive
+      val root                             = Schema[Holder].deriving(cfg).derive
       val dyn                              =
         DynamicOptic(IndexedSeq(DynamicOptic.Node.Field("weird"), DynamicOptic.Node.Field("x")))
       assertTrue(CodecNavigator.resolve(root, dyn).isLeft)

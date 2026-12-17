@@ -16,7 +16,6 @@
 
 package zio.dynamodb
 
-import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 import zio.test.Assertion.{ equalTo, hasField, isSome, isSubtype }
 

@@ -17,12 +17,11 @@
 package zio.dynamodb
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
-import software.amazon.awssdk.services.dynamodb.model.{ ConditionalCheckFailedException, ResourceNotFoundException }
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException
 import zio._
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, NameMapper, Schema }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
   DdbExprBoolSyntax,

@@ -44,7 +44,7 @@ object DdbExprOpaqueTypeNoGivenSpec extends ZIOSpecDefault {
   private def interpret(
     expr: DdbExpr[Shipment, Boolean]
   ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Shipment]] =
-    DdbExprInterpreter.toConditionExpression(expr, summon[Schema[Shipment]].deriving(DynamoDBCodecDeriver).derive)
+    DdbExprInterpreter.toConditionExpression(expr, Schema[Shipment].deriving(DynamoDBCodecDeriver).derive)
 
   private val one: AttributeValue = AttributeValue.Number(BigDecimal(1))
 

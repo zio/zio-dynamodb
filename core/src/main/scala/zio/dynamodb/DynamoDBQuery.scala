@@ -21,10 +21,7 @@ import zio.dynamodb.DynamoDBError.QueryBuilderError
 import zio.dynamodb.Batch.{ Delete, Put, TableGet }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
-import zio.dynamodb.Utils.ListUtils
 import zio.dynamodb.proofs.{ CanFilter, CanWhere }
-
-import scala.+:
 
 /**
  * A description of a DynamoDB request (or a composition of several) that stays independent

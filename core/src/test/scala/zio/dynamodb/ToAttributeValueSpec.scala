@@ -16,7 +16,6 @@
 
 package zio.dynamodb
 
-import zio.blocks.chunk.Chunk
 import zio.test._
 import zio.test.Assertion.{ equalTo, hasField, isSome, isSubtype }
 

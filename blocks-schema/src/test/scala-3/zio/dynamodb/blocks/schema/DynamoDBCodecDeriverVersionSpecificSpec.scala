@@ -735,7 +735,7 @@ object DynamoDBCodecDeriverVersionSpecificSpec extends ZIOSpecDefault {
         given innerSch: Schema[InnerValue] = Schema.derived
         given baseSch: Schema[Base]        = Schema.derived
         val none                           = DynamoDBCodecDeriver.withDiscriminatorKind(DiscriminatorKind.None)
-        val codec                          = summon[Schema[Base]].deriving(none).derive
+        val codec                          = Schema[Base].deriving(none).derive
         assertTrue(
           codec.decoder(codec.encoder(Case1(42))) == Right(Case1(42)) &&
             codec.decoder(codec.encoder(Case1(true))) == Right(Case1(true)) &&
@@ -765,7 +765,7 @@ object DynamoDBCodecDeriverVersionSpecificSpec extends ZIOSpecDefault {
       test("no-field enum case encodes as Key-discriminator Map with empty inner") {
         // Direction.North stored as "North" (enumValuesAsStrings=true), but
         // dynamicValueCodec lacks schema context so produces {"North": {}}.
-        val dv = summon[Schema[Direction]].toDynamicValue(Direction.North)
+        val dv = Schema[Direction].toDynamicValue(Direction.North)
         assert(dvCodec.encoder(dv))(
           isSubtype[AttributeValue.Map](
             hasField(
@@ -778,7 +778,7 @@ object DynamoDBCodecDeriverVersionSpecificSpec extends ZIOSpecDefault {
       },
       test("data-carrying enum case encodes as Key-discriminator Map with inner fields") {
         // Shape.Circle(5) stored as {"Circle": {"radius": 5}} — matches here.
-        val dv = summon[Schema[Shape]].toDynamicValue(Shape.Circle(5))
+        val dv = Schema[Shape].toDynamicValue(Shape.Circle(5))
         assert(dvCodec.encoder(dv))(
           isSubtype[AttributeValue.Map](
             hasField(
@@ -792,7 +792,7 @@ object DynamoDBCodecDeriverVersionSpecificSpec extends ZIOSpecDefault {
         )
       },
       test("multi-field data-carrying enum case encodes all fields in inner Map") {
-        val dv = summon[Schema[Shape]].toDynamicValue(Shape.Rect(10, 20))
+        val dv = Schema[Shape].toDynamicValue(Shape.Rect(10, 20))
         assert(dvCodec.encoder(dv))(
           isSubtype[AttributeValue.Map](
             hasField(

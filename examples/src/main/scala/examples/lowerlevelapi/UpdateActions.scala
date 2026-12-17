@@ -16,7 +16,7 @@
 
 package examples.lowerlevelapi
 
-import zio.dynamodb.{ DynamoDBQuery, Item, PrimaryKey }
+import zio.dynamodb.{ DynamoDBQuery, PrimaryKey }
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.{ Action, RenderableAction }
 

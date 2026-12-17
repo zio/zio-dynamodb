@@ -73,7 +73,7 @@ object Scored extends CompanionOptics[Scored]:
 
 object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
 
-  private val codec = summon[Schema[Stock]].deriving(DynamoDBCodecDeriver).derive
+  private val codec = Schema[Stock].deriving(DynamoDBCodecDeriver).derive
 
   private def condition(
     expr: DdbExpr[Stock, Boolean]
@@ -105,7 +105,7 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
         )
       },
       test("between accepts an opaque type over Instant") {
-        val posted = summon[Schema[Posted]].deriving(DynamoDBCodecDeriver).derive
+        val posted = Schema[Posted].deriving(DynamoDBCodecDeriver).derive
         val epoch  = CreatedAt(Instant.EPOCH)
         assert(DdbExprInterpreter.toConditionExpression(Posted.at.between(epoch, epoch), posted))(
           isRight(isSubtype[ConditionExpression.Between[_]](anything))
@@ -222,7 +222,7 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
     ),
     suite("ordering under 2.x byte compatibility")(
       test("ordering on an opaque type over Byte stored as Binary fails; equality doesn't") {
-        val legacy                                                                                               = summon[Schema[Ranked]]
+        val legacy                                                                                               = Schema[Ranked]
           .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
           .derive
         def interpret(e: DdbExpr[Ranked, Boolean])                                                               = DdbExprInterpreter.toConditionExpression(e, legacy)
@@ -239,7 +239,7 @@ object DdbExprOpaqueTypeOperatorsSpec extends ZIOSpecDefault {
         assert(interpret(Ranked.rank === Ranked.rank))(isRight(isSubtype[ConditionExpression.Equals[_]](anything)))
       },
       test("ordering on a Maybe[Byte] stored as Binary fails; equality doesn't") {
-        val legacy                                                                                               = summon[Schema[Scored]]
+        val legacy                                                                                               = Schema[Scored]
           .deriving(DynamoDBCodecDeriver.withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld))
           .derive
         def interpret(e: DdbExpr[Scored, Boolean])                                                               = DdbExprInterpreter.toConditionExpression(e, legacy)

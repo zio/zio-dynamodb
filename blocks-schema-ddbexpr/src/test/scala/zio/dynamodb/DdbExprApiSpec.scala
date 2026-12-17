@@ -19,7 +19,6 @@ package zio.dynamodb
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._

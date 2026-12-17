@@ -29,16 +29,10 @@ import java.net.URI
 import java.util.UUID
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Modifier, Schema }
-import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
+import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbKeyExpr }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
-  DdbExprBoolSyntax,
-  OpticDdbExprOps,
-  OpticStringDdbExprOps,
-  OpticUpdateOps,
-  SchemaExprBoolBridge
-}
+import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ OpticDdbExprOps, OpticUpdateOps, SchemaExprBoolBridge }
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
 import zio.dynamodb.ExecuteSyntax._
 
