@@ -171,10 +171,10 @@ Some specific pain points from 2.x drove the redesign:
 - Interpreters for ZIO, Cats Effect, and `Future`.
 - Retry policies with batch unprocessed retry built into query execution.
 
-Batch and transaction operations are Low-Level only, on purpose — see
-[Batch Operations](docs/reference/crud/batch.md) and
-[Transactions](docs/reference/crud/transactions.md). `Table#decode` / `Table#encode` bridge the
-raw `Item`s back to your models using the same codec configuration the High-Level API uses.
+`batchGet` reads models from one table in a batch, and `batchWriteItem` and `transactWriteItems` accept
+High-Level values directly; `transactGetItems` is Low-Level only — see
+[Batch Operations](docs/reference/crud/batch.md) and [Transactions](docs/reference/crud/transactions.md). `Table#decode` / `Table#encode` bridge the raw `Item`s back to your models
+using the same codec configuration the High-Level API uses.
 
 Still ahead: additional effect-system interpreters (a Kyo interpreter is designed but not
 yet built).
@@ -184,14 +184,21 @@ yet built).
 ```scala
 resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots"
 
+val zioDynamoDBVersion = "3.0.0-M0+<commits>-<commit hash>-SNAPSHOT" // the latest snapshot, see below
+
 libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-dynamodb-ce"             % "3.0.0-SNAPSHOT", // brings core + the Low-Level API; swap for -zio / -future
-  "dev.zio" %% "zio-dynamodb-blocks-schema-ddbexpr" % "3.0.0-SNAPSHOT"  // the High-Level API (Table, DdbExprApi, dsl)
+  "dev.zio" %% "zio-dynamodb-ce"             % zioDynamoDBVersion, // brings core + the Low-Level API; swap for -zio / -future
+  "dev.zio" %% "zio-dynamodb-blocks-schema-ddbexpr" % zioDynamoDBVersion  // the High-Level API (Table, DdbExprApi, dsl)
 )
 ```
 
+Every merge to `series/3.x` publishes a snapshot under its own version, `3.0.0-M0+<commits>-<commit hash>-SNAPSHOT`, so
+a build keeps resolving to the same code. The
+[snapshot repository](https://central.sonatype.com/repository/maven-snapshots/dev/zio/zio-dynamodb-core_3/maven-metadata.xml)
+lists them; the last one is the newest.
+
 It's early — the API is still moving, and we'd rather hear what's awkward now than after
-1.0. Issues and feedback are welcome on [GitHub](https://github.com/zio/zio-dynamodb).
+3.0.0. Issues and feedback are welcome on [GitHub](https://github.com/zio/zio-dynamodb).
 
 ## Documentation
 

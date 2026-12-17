@@ -184,11 +184,18 @@ yet built).
 ```scala
 resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots"
 
+val zioDynamoDBVersion = "3.0.0-M0+<commits>-<commit hash>-SNAPSHOT" // the latest snapshot, see below
+
 libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-dynamodb-ce"             % "3.0.0-SNAPSHOT", // brings core + the Low-Level API; swap for -zio / -future
-  "dev.zio" %% "zio-dynamodb-blocks-schema-ddbexpr" % "3.0.0-SNAPSHOT"  // the High-Level API (Table, DdbExprApi, dsl)
+  "dev.zio" %% "zio-dynamodb-ce"             % zioDynamoDBVersion, // brings core + the Low-Level API; swap for -zio / -future
+  "dev.zio" %% "zio-dynamodb-blocks-schema-ddbexpr" % zioDynamoDBVersion  // the High-Level API (Table, DdbExprApi, dsl)
 )
 ```
 
+Every merge to `series/3.x` publishes a snapshot under its own version, `3.0.0-M0+<commits>-<commit hash>-SNAPSHOT`, so
+a build keeps resolving to the same code. The
+[snapshot repository](https://central.sonatype.com/repository/maven-snapshots/dev/zio/zio-dynamodb-core_3/maven-metadata.xml)
+lists them; the last one is the newest.
+
 It's early — the API is still moving, and we'd rather hear what's awkward now than after
-1.0. Issues and feedback are welcome on [GitHub](https://github.com/zio/zio-dynamodb).
+3.0.0. Issues and feedback are welcome on [GitHub](https://github.com/zio/zio-dynamodb).
