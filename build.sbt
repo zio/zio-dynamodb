@@ -28,7 +28,11 @@ val fs2Version        = "3.14.0"
 val scala213Version   = "2.13.18"
 val scala3Version     = "3.9.0" // Scala 3.9 LTS
 
-ThisBuild / version       := "3.0.0-SNAPSHOT"
+// sbt-dynver derives the version from the nearest `v` tag. Before the first 3.x tag it gives `0.0.0+<commits>-<sha>`,
+// which sorts below the 1.0.0-RC releases, so that prefix becomes `3.0.0-M0`: each snapshot gets its own version
+// (`3.0.0-M0+150-d7699cd9-SNAPSHOT`) that sorts after 1.0.0-RC27 and before 3.0.0-M1. A tag makes this a no-op.
+ThisBuild / version ~= (v => if (v.startsWith("0.0.0+")) "3.0.0-M0" + v.stripPrefix("0.0.0") else v)
+ThisBuild / versionScheme := Some("early-semver")
 ThisBuild / resolvers += "Central Snapshots" at "https://central.sonatype.com/repository/maven-snapshots/"
 ThisBuild / organization  := "dev.zio"
 // Scala 3 LTS is the primary/default version; later Scala 3 compilers read its artifacts. 2.13 is the
