@@ -29,7 +29,7 @@ import scala.language.implicitConversions
 /**
  * Typed DDB condition expression ADT.
  *
- *  Scalar comparisons and sealed-trait equality use ZB `Optic`
+ *  Scalar comparisons and sealed-trait equality use ZIO Blocks' `Optic`
  *  operators directly (`===`, `>`, `<`, etc.), which produce `SchemaExpr[S, Boolean]`;
  *  [[DdbExprSyntax.schemaExprToDdbExpr]] lifts them into a `DdbExpr`. Literal values are
  *  encoded with the table's codec, so a sealed-trait value compares as `put` writes it.
@@ -42,7 +42,7 @@ import scala.language.implicitConversions
  *  {{{
  *    import DdbExpr._
  *
- *    // scalars and sealed traits — ZB Optic operators, lifted to Builtin
+ *    // scalars and sealed traits — ZIO Blocks Optic operators, lifted to Builtin
  *    Ticket.score > 0
  *    Ticket.name === "alice"
  *    Ticket.priority === Priority.High
@@ -54,7 +54,7 @@ import scala.language.implicitConversions
  *    Ticket.score.between(1, 100)
  *    Ticket.id.in("a", "b")
  *
- *    // logical combinators — ordering unrestricted since ZB v0.0.47+
+ *    // logical combinators — either kind of expression can come first
  *    Ticket.score > 0 && Ticket.priority === Priority.High
  *    Ticket.score > 0 && Ticket.id.attributeExists
  *    Ticket.name.beginsWith("p") || Ticket.id.attributeExists
@@ -81,7 +81,7 @@ trait DdbExprSyntax {
 
   // ── Optic extension methods ─────────────────────────────────────────────────
 
-  // DDB-specific ops for any Optic[S, A]. ZB's Optic already provides ===, >,
+  // DDB-specific ops for any Optic[S, A]. ZIO Blocks' Optic already provides ===, >,
   // <, >= etc. as direct methods returning SchemaExpr; we add DDB functions here.
   // Not `extends AnyVal`: value classes may only be top-level or object members, not
   // trait members, and this trait is mixed into more than one object (DdbExpr, dsl).
@@ -142,8 +142,8 @@ trait DdbExprSyntax {
 
   // Bridge: SchemaExpr → DdbExpr for !, &&, ||.
   // !SchemaExpr: SchemaExpr has no unary_! of its own, so this class provides it.
-  // &&/||: ZB v0.0.47+ moved &&/|| off SchemaExpr onto the BooleanOps companion implicit
-  // class, so under Scala 2, SchemaExpr && DdbExpr needs this explicit bridge to resolve.
+  // &&/||: ZIO Blocks defines && / || for SchemaExpr in a BooleanOps companion implicit class,
+  // so under Scala 2, SchemaExpr && DdbExpr needs this explicit bridge to resolve.
   implicit class SchemaExprBoolBridge[S](val self: SchemaExpr[S, Boolean]) {
     def unary_! : DdbExpr[S, Boolean]                     = DdbExpr.Not(DdbExpr.Builtin(self))
     def &&(rhs: DdbExpr[S, Boolean]): DdbExpr[S, Boolean] = DdbExpr.And(DdbExpr.Builtin(self), rhs)
@@ -248,9 +248,9 @@ object DdbExpr extends DdbExprSyntax {
   // Declared directly in this singleton object (not in DdbExprSyntax above) so they stay
   // path-independent — see the note on DdbExprSyntax for why.
 
-  // Wraps a ZB SchemaExpr for scalar comparisons and sealed-trait equality (===, >, <, >=, <=, !=).
-  // The interpreter delegates to fromDynamicSchemaExpr for these nodes; since v0.0.47
-  // the embedded Literal carries Schema[_] so the codec is derived there for correct encoding.
+  // Wraps a ZIO Blocks SchemaExpr for scalar comparisons and sealed-trait equality (===, >, <, >=, <=, !=).
+  // The interpreter delegates to fromDynamicSchemaExpr for these nodes; the embedded Literal carries
+  // its Schema[_], so the codec is derived from it for correct encoding.
   final case class Builtin[S](se: SchemaExpr[S, Boolean]) extends DdbExpr[S, Boolean]
 
   // DDB condition functions — carry the Optic directly.

@@ -22,7 +22,7 @@ import zio.blocks.schema.Optic
  * Deferred, typed update-expression ADT — the update-action counterpart of [[DdbExpr]].
  *
  *  Built by the [[DdbExprSyntax.OpticUpdateOps]] extension methods on
- *  [[zio.blocks.schema.Optic]] (`Task.score.set(1)`, `Task.tags.appendList(List("x"))`, …)
+ *  [[zio.blocks.schema.Optic]] (`Ticket.score.set(1)`, `Ticket.tags.appendList(List("x"))`, …)
  *  and composed with `+`. Values are encoded, and attribute paths resolved, with the [[Table]]'s
  *  configuration when the action is passed to `update` - as `.where` / `.filter` do for
  *  conditions - so an update writes the same names and encodings as `put`.

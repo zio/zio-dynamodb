@@ -2325,8 +2325,8 @@ class DynamoDBCodecDeriver private (
       caseReflect.isRecord || caseReflect.asVariant.map(_.cases).forall(hasOnlyRecordAndVariantCases)
     }
 
-  // Which register a record field of this type occupies must match the Binding.Record ZB's macro
-  // generated, which decides by the field's Scala type: a primitive, or an opaque type / zio-prelude
+  // Which register a record field of this type occupies must match the Binding.Record that ZIO Blocks'
+  // macro generated, which decides by the field's Scala type: a primitive, or an opaque type / zio-prelude
   // newtype / alias over one (all erased to the primitive), sits in that primitive's register; a
   // class - including an AnyVal value class - is stored boxed, in an object register. A wrapper's
   // TypeId kind tells the two apart; its Reflect structure alone does not.

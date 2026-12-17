@@ -98,7 +98,7 @@ object DslSpec extends ZIOSpecDefault {
       val keyExpr = Ticket.id.partitionKey === "t1" && Ticket.score.sortKey > 10
       assert(keyExpr)(isSubtype[DdbKeyExpr.KeyRange[_, _]](anything))
     },
-    // SchemaExpr && SchemaExpr resolves via ZB's own native &&, producing a SchemaExpr —
+    // SchemaExpr && SchemaExpr resolves via ZIO Blocks' own native &&, producing a SchemaExpr —
     // it's mixing a SchemaExpr predicate with a DDB-specific one (.attributeExists) that
     // actually needs DdbExpr's SchemaExprBoolBridge to combine them into a DdbExpr.
     test("&& combinator mixing a SchemaExpr predicate with a DDB-specific one (SchemaExprBoolBridge)") {

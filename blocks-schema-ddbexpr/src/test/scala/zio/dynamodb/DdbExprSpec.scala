@@ -90,7 +90,7 @@ object DdbExprSpec extends ZIOSpecDefault {
   // ── Spec ─────────────────────────────────────────────────────────────────────
 
   def spec = suite("DdbExpr")(
-    suite("relational operators via ZB Optic (Builtin path)")(
+    suite("relational operators via ZIO Blocks Optic (Builtin path)")(
       test("field === literal renders as equality") {
         val expr: DdbExpr[Score, Boolean] = Score.id === "alice"
         assert(interpret(expr))(isRight(anything)) &&
@@ -147,7 +147,7 @@ object DdbExprSpec extends ZIOSpecDefault {
         val expr = Score.id.attributeExists && (Score.score > 0)
         interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
       },
-      test("SchemaExpr && DdbExpr (ordering unrestricted since ZB v0.0.47+)") {
+      test("SchemaExpr && DdbExpr (a SchemaExpr on the left)") {
         val expr = (Score.score > 0) && Score.id.attributeExists
         interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
       },

@@ -68,12 +68,11 @@ trait DdbKeyExprSyntax {
 
   // ── Lens extension methods ─────────────────────────────────────────────────
 
-  // Following the ZB query-dsl-extending guide pattern: extension methods on
-  // Optic return builders that provide operator syntax. Naming matches the LL API's
-  // ProjectionExpression.partitionKey/.sortKey:
-  //   Ticket.id.partitionKey === "alice"                                   (partition key only)
-  //   Ticket.id.partitionKey === "alice" && Ticket.score.sortKey === 42      (composite)
-  //   Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10        (key range)
+  // `.partitionKey` / `.sortKey` on any optic return a builder with the key operators, named like the
+  // Low-Level API's ProjectionExpression.partitionKey / .sortKey:
+  //   Ticket.id.partitionKey === "alice"                                    (partition key only)
+  //   Ticket.id.partitionKey === "alice" && Ticket.score.sortKey === 42     (composite)
+  //   Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10       (key range)
   // Not `extends AnyVal`: value classes may only be top-level or object members, not
   // trait members, and this trait is mixed into more than one object (DdbKeyExpr, dsl).
   implicit class LensKeyOps[S, A](private val optic: Optic[S, A]) {

@@ -323,21 +323,21 @@ final class ConditionalTableWriteBuilder[From, Out, Op <: WriteOp] private[ddbex
  *    import DdbKeyExpr._
  *    import DdbExpr.{ DdbExprBoolSyntax, OpticDdbExprOps, OpticStringDdbExprOps, SchemaExprBoolBridge }
  *
- *    val tasks = Table[Task]("tasks")
+ *    val tickets = Table[Ticket]("tickets")
  *
  *    // CRUD
- *    DdbExprApi.put(tasks, task)
- *    DdbExprApi.get(tasks)(Task.id.partitionKey === "t1")
- *    DdbExprApi.deleteFrom(tasks)(Task.id.partitionKey === "t1")
+ *    DdbExprApi.put(tickets, ticket)
+ *    DdbExprApi.get(tickets)(Ticket.id.partitionKey === "t1")
+ *    DdbExprApi.deleteFrom(tickets)(Ticket.id.partitionKey === "t1")
  *
- *    // scalars and sealed traits - ZB Optic operators, lifted to Builtin
- *    DdbExprApi.scan(tasks, 20).filter(Task.score > 0)
- *    DdbExprApi.scan(tasks, 20).filter(Task.priority === Priority.High)
+ *    // scalars and sealed traits - ZIO Blocks Optic operators, lifted to Builtin
+ *    DdbExprApi.scan(tickets, 20).filter(Ticket.score > 0)
+ *    DdbExprApi.scan(tickets, 20).filter(Ticket.priority === Priority.High)
  *
  *    // DDB functions + combinators
- *    DdbExprApi.query(tasks, 20)
- *      .whereKey(Task.id.partitionKey === "alice" && Task.score.sortKey > 10)
- *      .filter(Task.name.beginsWith("A") && Task.score.between(1, 100))
+ *    DdbExprApi.query(tickets, 20)
+ *      .whereKey(Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10)
+ *      .filter(Ticket.name.beginsWith("A") && Ticket.score.between(1, 100))
  *  }}}
  *
  *  `.whereKey` / `.filter` / `.where` on the builders take `DdbKeyExpr` / `DdbExpr` /
@@ -417,11 +417,8 @@ trait DdbExprApiSyntax {
   }
 
   /**
-   * Never retries automatically, unlike other operations — `action` may be a delta
-   * (`.add`/`.increment`/`.decrement`/`.appendList`/`.prependList`), and retrying one after an
-   * ambiguous-outcome failure can double-apply it. Attach a policy explicitly via
-   * `.withRetryPolicy(...)` on the resulting query only when `action` is idempotent
-   * (`.set`/`.remove`/`.deleteFromSet`).
+   * Updates the item `keyExpr` identifies with `action`, creating it if it doesn't exist. Not retried automatically,
+   * since an action such as `.increment` or `.appendList` could then apply twice; see the Retries reference.
    */
   def update[From](table: Table[From])(keyExpr: DdbKeyExpr.PrimaryKey[From])(
     action: DdbUpdateExpr[From]
