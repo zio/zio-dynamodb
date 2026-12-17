@@ -321,6 +321,12 @@ fields (`Order.status === Status.Pending` above) — the interpreter derives the
 `DynamoDBCodec` from the embedded `Schema` at evaluation time, so encoding rules like
 `enumValuesAsStrings` are respected automatically, the same as `put`/`get` use.
 
+A key value's type is checked at compile time against its field. DynamoDB keys must also be stored as a string, number
+or binary, and that's checked on the value you pass: a key stored as anything else - a map, list, boolean, or an
+`Option` that's `None` - fails with an `UnsupportedOperation` problem naming the field, before anything is sent. Dates,
+UUIDs and enums whose cases are all objects are stored as strings and are fine as keys; a case with fields is stored
+as a map.
+
 The other condition operators, for `.where` and `.filter`:
 
 | Operator | Applies to | Example |

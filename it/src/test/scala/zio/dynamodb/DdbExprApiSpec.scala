@@ -63,6 +63,13 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     val priority: Lens[Task, Priority] = $(_.priority)
   }
 
+  // A key field DynamoDB can't take: it's stored as a map.
+  private case class MapKeyed(id: Map[String, String])
+  private object MapKeyed extends CompanionOptics[MapKeyed] {
+    implicit val schema: Schema[MapKeyed]       = Schema.derived
+    val id: Lens[MapKeyed, Map[String, String]] = $(_.id)
+  }
+
   // ── Env layer ─────────────────────────────────────────────────────────────────
 
   private val envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
@@ -89,6 +96,24 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
           for {
             result <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "ghost"))
           } yield assert(result)(isNone)
+        }
+      },
+      test("a key on a field stored as a map fails in F before sending, not as DynamoDB's invalid attribute type") {
+        withSingleIdKeyTable { (tableName, interpreter) =>
+          val table = DdbExprApi.Table[MapKeyed](tableName)
+          interpreter.run(DdbExprApi.get(table)(MapKeyed.id.partitionKey === Map("a" -> "b"))).either.map { result =>
+            assert(result)(
+              isLeft(
+                isSubtype[DynamoDBError.QueryBuilderError](
+                  hasField[DynamoDBError.QueryBuilderError, String](
+                    "message",
+                    _.message,
+                    containsString("key 'id' is stored as a map")
+                  )
+                )
+              )
+            )
+          }
         }
       }
     )
