@@ -22,7 +22,6 @@ import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExprApi, QueryBuilder, ScanBuilder }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.test._
 import zio.test.Assertion._

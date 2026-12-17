@@ -32,7 +32,7 @@ object DdbExprZioPreludeSpec extends ZIOSpecDefault {
   // Per-field DDB operators (===, .partitionKey, .sortKey, etc.) each need a
   // Schema[A] implicit in their own right, so an explicit instance
   // is required here — same as value classes (DdbExprValueClassSpec) and Scala 3
-  // opaque types (DdbExprOpaqueTypeSpec). ZB's auto-derivation (see the
+  // opaque types (DdbExprOpaqueTypeSpec). ZIO Blocks' auto-derivation (see the
   // "Schema.derived auto-derivation" suite below) only elides this boilerplate
   // for a *containing* case class's Schema.derived, not for standalone field use.
   private object UserId extends Newtype[String] {
@@ -50,7 +50,7 @@ object DdbExprZioPreludeSpec extends ZIOSpecDefault {
     val weight: Lens[Product, Weight.Type] = $(_.weight)
   }
 
-  // No explicit Schema[OrderId.Type] defined anywhere: ZB's Schema.derived macro
+  // No explicit Schema[OrderId.Type] defined anywhere: ZIO Blocks' Schema.derived macro
   // detects the plain (no custom assertion) Newtype and synthesizes the field
   // schema inline while deriving Schema[Order] itself.
   private object OrderId extends Newtype[String]

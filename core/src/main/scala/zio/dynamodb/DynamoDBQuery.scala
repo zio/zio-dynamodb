@@ -21,10 +21,7 @@ import zio.dynamodb.DynamoDBError.QueryBuilderError
 import zio.dynamodb.Batch.{ Delete, Put, TableGet }
 import zio.dynamodb.DynamoDBQuery.ZipPar
 import zio.dynamodb.UpdateExpression.Action
-import zio.dynamodb.Utils.ListUtils
 import zio.dynamodb.proofs.{ CanFilter, CanWhere }
-
-import scala.+:
 
 /**
  * A description of a DynamoDB request (or a composition of several) that stays independent
@@ -1041,24 +1038,22 @@ object DynamoDBQuery {
   }
 
   def putItem(tableName: String, item: Item): ItemWriteBuilder[Any, Unit, WriteOp.Put] =
-    new ItemWriteBuilder(PutItem(tableName, item), WriteBuilder.discard)
+    new ItemWriteBuilder(PutItem(tableName, item), WriteBuilder.unit)
 
   /**
-   * Never retries automatically, unlike every other operation — `action` may be a delta
-   * (`.add`/`.increment`/`.decrement`/`.appendList`/`.prependList`), and retrying one after an
-   * ambiguous-outcome failure can double-apply it. Attach a policy explicitly via
-   * `.withRetryPolicy(...)` only when `action` is idempotent (`.set`/`.remove`/`.deleteFromSet`).
+   * Updates the item with `key` in `tableName` with `action`, creating it if it doesn't exist. Not retried
+   * automatically, since an action such as `.add` or `.appendList` could then apply twice; see the Retries reference.
    */
   def updateItem[A](tableName: String, key: PrimaryKey)(action: Action[A]): ItemWriteBuilder[A, Unit, WriteOp.Update] =
-    new ItemWriteBuilder(UpdateItem(tableName, key, UpdateExpression(action)), WriteBuilder.discard)
+    new ItemWriteBuilder(UpdateItem(tableName, key, UpdateExpression(action)), WriteBuilder.unit)
 
-  /** @see the other `updateItem` overload — same retry caveat applies to `updateExpression`. */
+  /** As the other `updateItem`, with a prebuilt `updateExpression`; not retried automatically either. */
   def updateItem(
     tableName: String,
     key: PrimaryKey,
     updateExpression: UpdateExpression[_]
   ): ItemWriteBuilder[Any, Unit, WriteOp.Update] =
-    new ItemWriteBuilder(UpdateItem(tableName, key, updateExpression), WriteBuilder.discard)
+    new ItemWriteBuilder(UpdateItem(tableName, key, updateExpression), WriteBuilder.unit)
 
   /** `None` when there is no item with that key. `projections` limit the attributes returned. */
   def getItem(
@@ -1069,7 +1064,7 @@ object DynamoDBQuery {
     GetItem(tableName, key, projections.toList)
 
   def deleteItem(tableName: String, key: PrimaryKey): ItemWriteBuilder[Any, Unit, WriteOp.Delete] =
-    new ItemWriteBuilder(DeleteItem(tableName, key), WriteBuilder.discard)
+    new ItemWriteBuilder(DeleteItem(tableName, key), WriteBuilder.unit)
 
   /** Sends `CreateTable` only; it doesn't wait for the table to become active. */
   def createTable(
@@ -1235,7 +1230,7 @@ abstract class WriteBuilder[In, Out, Op <: WriteOp] private[dynamodb] (
 }
 
 private[dynamodb] object WriteBuilder {
-  val discard: Option[Item] => Unit = _ => ()
+  val unit: Option[Item] => Unit = _ => ()
 
   def conditional[In](
     write: DynamoDBQuery[In, Option[Item]],

@@ -20,7 +20,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.chunk.Chunk
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, equalTo, hasField, isLeft, isSubtype }
+import zio.test.Assertion.{ anything, containsString, hasField, isLeft, isSubtype }
 
 import java.util.UUID
 

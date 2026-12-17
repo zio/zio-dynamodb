@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import scala.collection.immutable.{ Map => SMap, Set }
+import scala.collection.immutable.Set
 import scala.util.Try
 
 /**

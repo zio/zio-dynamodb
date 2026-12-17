@@ -20,7 +20,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio.{ URLayer, ZIO, ZLayer }
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._
 import zio.test.TestAspect

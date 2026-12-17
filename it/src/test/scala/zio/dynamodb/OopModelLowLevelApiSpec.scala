@@ -39,7 +39,7 @@ import zio.test.TestAspect
 // per-case wrapper path, no manual Or, proven here against a real DynamoDB Local instance.
 // Queried purely through the LL API + DynamoDBCodec.toItem/fromItem — this project's HL
 // API optic sugar is deliberately never offered for abstract-declared fields (see the
-// doc's TL;DR), so there's no ZB-side dependency here at all, local or published — and
+// doc's TL;DR), so there's no dependency on ZIO Blocks here at all, local or published — and
 // no Scala-3-only syntax either, hence plain (cross-compiled) source, not scala-3/.
 @Modifier.discriminator("_type")
 sealed trait OopInvoice { def id: Int }

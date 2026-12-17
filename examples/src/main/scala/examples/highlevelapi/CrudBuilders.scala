@@ -26,48 +26,48 @@ import zio.dynamodb.blocks.schema.ddbexpr.dsl._
  */
 object CrudBuilders {
 
-  final case class Task(id: String, title: String, done: Boolean, priority: Int)
+  final case class Ticket(id: String, title: String, done: Boolean, priority: Int)
 
-  object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task] = Schema.derived
+  object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket] = Schema.derived
 
-    val id: Lens[Task, String]    = $(_.id)
-    val title: Lens[Task, String] = $(_.title)
-    val done: Lens[Task, Boolean] = $(_.done)
-    val priority: Lens[Task, Int] = $(_.priority)
+    val id: Lens[Ticket, String]    = $(_.id)
+    val title: Lens[Ticket, String] = $(_.title)
+    val done: Lens[Ticket, Boolean] = $(_.done)
+    val priority: Lens[Ticket, Int] = $(_.priority)
   }
 
-  val tasks: Table[Task] = Table[Task]("tasks")
+  val tickets: Table[Ticket] = Table[Ticket]("tickets")
 
-  val putQuery: DynamoDBQuery[Task, Unit] =
-    put(tasks, Task("t1", "write docs", done = false, priority = 1))
+  val putQuery: DynamoDBQuery[Ticket, Unit] =
+    put(tickets, Ticket("t1", "write docs", done = false, priority = 1))
 
-  val putWithCondition: DynamoDBQuery[Task, Unit] =
-    put(tasks, Task("t1", "write docs", done = false, priority = 1)).where(Task.id.attributeNotExists)
+  val putWithCondition: DynamoDBQuery[Ticket, Unit] =
+    put(tickets, Ticket("t1", "write docs", done = false, priority = 1)).where(Ticket.id.attributeNotExists)
 
-  val getQuery: DynamoDBQuery[Task, Option[Either[DynamoDBError.DecodingError, Task]]] =
-    get(tasks)(Task.id.partitionKey === "t1")
+  val getQuery: DynamoDBQuery[Ticket, Option[Either[DynamoDBError.DecodingError, Ticket]]] =
+    get(tickets)(Ticket.id.partitionKey === "t1")
 
-  val deleteQuery: DynamoDBQuery[Task, Unit] =
-    deleteFrom(tasks)(Task.id.partitionKey === "t1")
+  val deleteQuery: DynamoDBQuery[Ticket, Unit] =
+    deleteFrom(tickets)(Ticket.id.partitionKey === "t1")
 
-  val deleteWithCondition: DynamoDBQuery[Task, Unit] =
-    deleteFrom(tasks)(Task.id.partitionKey === "t1").where(Task.done === true)
+  val deleteWithCondition: DynamoDBQuery[Ticket, Unit] =
+    deleteFrom(tickets)(Ticket.id.partitionKey === "t1").where(Ticket.done === true)
 
-  val updateQuery: DynamoDBQuery[Task, Unit] =
-    update(tasks)(Task.id.partitionKey === "t1")(Task.done.set(true))
+  val updateQuery: DynamoDBQuery[Ticket, Unit] =
+    update(tickets)(Ticket.id.partitionKey === "t1")(Ticket.done.set(true))
 
-  val updateWithCondition: DynamoDBQuery[Task, Unit] =
-    update(tasks)(Task.id.partitionKey === "t1")(Task.priority.increment(1)).where(Task.done === false)
+  val updateWithCondition: DynamoDBQuery[Ticket, Unit] =
+    update(tickets)(Ticket.id.partitionKey === "t1")(Ticket.priority.increment(1)).where(Ticket.done === false)
 
   // The builder is itself a DynamoDBQuery, and request parameters such as sortOrder return the
   // same builder, so they can come anywhere in the chain.
-  val queryQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.DecodingError, Task]]] =
-    query(tasks, limit = 20)
-      .whereKey(Task.id.partitionKey === "t1")
-      .filter(Task.priority > 0)
+  val queryQuery: DynamoDBQuery[Ticket, Page[Either[DynamoDBError.DecodingError, Ticket]]] =
+    query(tickets, limit = 20)
+      .whereKey(Ticket.id.partitionKey === "t1")
+      .filter(Ticket.priority > 0)
       .sortOrder(ascending = false)
 
-  val scanQuery: DynamoDBQuery[Task, Page[Either[DynamoDBError.DecodingError, Task]]] =
-    scan(tasks, limit = 20).filter(Task.done === false)
+  val scanQuery: DynamoDBQuery[Ticket, Page[Either[DynamoDBError.DecodingError, Ticket]]] =
+    scan(tickets, limit = 20).filter(Ticket.done === false)
 }

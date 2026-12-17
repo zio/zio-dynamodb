@@ -16,10 +16,9 @@
 
 package zio.dynamodb
 
-import zio.blocks.chunk.Chunk
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action.{ Actions, RemoveAction, SetAction }
-import zio.dynamodb.UpdateExpression.SetOperand.{ Minus, PathOperand, Plus, ValueOperand }
+import zio.dynamodb.UpdateExpression.SetOperand.{ Minus, Plus, ValueOperand }
 import zio.test._
 import zio.test.Assertion.{ anything, isSubtype }
 

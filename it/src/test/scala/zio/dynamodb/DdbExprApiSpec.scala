@@ -17,12 +17,11 @@
 package zio.dynamodb
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
-import software.amazon.awssdk.services.dynamodb.model.{ ConditionalCheckFailedException, ResourceNotFoundException }
+import software.amazon.awssdk.services.dynamodb.model.ResourceNotFoundException
 import zio._
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, NameMapper, Schema }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
   DdbExprBoolSyntax,
@@ -56,11 +55,11 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     implicit val schema: Schema[Priority] = Schema.derived
   }
 
-  private case class Task(id: String, priority: Priority)
-  private object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task]  = Schema.derived
-    val id: Lens[Task, String]         = $(_.id)
-    val priority: Lens[Task, Priority] = $(_.priority)
+  private case class Ticket(id: String, priority: Priority)
+  private object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket]  = Schema.derived
+    val id: Lens[Ticket, String]         = $(_.id)
+    val priority: Lens[Ticket, Priority] = $(_.priority)
   }
 
   // A key field DynamoDB can't take: it's stored as a map.
@@ -81,20 +80,20 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
 
   private val putGetTests: Spec[DynamoDBEnv, Throwable] =
     suite("put + get round-trip with all-no-field sealed trait")(
-      test("DdbExprApi.get returns Right(Task) with Priority.High decoded correctly") {
+      test("DdbExprApi.get returns Right(Ticket) with Priority.High decoded correctly") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
-            _      <- interpreter.run(DdbExprApi.put(table, Task("t1", Priority.High)))
-            result <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "t1"))
-          } yield assertTrue(result.contains(Right(Task("t1", Priority.High))))
+            _      <- interpreter.run(DdbExprApi.put(table, Ticket("t1", Priority.High)))
+            result <- interpreter.run(DdbExprApi.get[Ticket](table)(Ticket.id.partitionKey === "t1"))
+          } yield assertTrue(result.contains(Right(Ticket("t1", Priority.High))))
         }
       },
       test("DdbExprApi.get returns None for absent item") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
-            result <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "ghost"))
+            result <- interpreter.run(DdbExprApi.get[Ticket](table)(Ticket.id.partitionKey === "ghost"))
           } yield assert(result)(isNone)
         }
       },
@@ -122,25 +121,25 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     suite("batchWriteItem with High-Level writes")(
       test("High-Level puts and deletes in a batch round-trip against a real table") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
             written <- interpreter.run(
-                         DynamoDBQuery.batchWriteItem(List(Task("t1", Priority.High), Task("t2", Priority.Low)))(t =>
-                           DdbExprApi.put(table, t)
+                         DynamoDBQuery.batchWriteItem(List(Ticket("t1", Priority.High), Ticket("t2", Priority.Low)))(
+                           t => DdbExprApi.put(table, t)
                          )
                        )
-            t1      <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "t1"))
-            t2      <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "t2"))
+            t1      <- interpreter.run(DdbExprApi.get[Ticket](table)(Ticket.id.partitionKey === "t1"))
+            t2      <- interpreter.run(DdbExprApi.get[Ticket](table)(Ticket.id.partitionKey === "t2"))
             deleted <- interpreter.run(
                          DynamoDBQuery.batchWriteItem(List("t1"))(id =>
-                           DdbExprApi.deleteFrom(table)(Task.id.partitionKey === id)
+                           DdbExprApi.deleteFrom(table)(Ticket.id.partitionKey === id)
                          )
                        )
-            gone    <- interpreter.run(DdbExprApi.get[Task](table)(Task.id.partitionKey === "t1"))
+            gone    <- interpreter.run(DdbExprApi.get[Ticket](table)(Ticket.id.partitionKey === "t1"))
           } yield assertTrue(
             written.outcome == Batch.BatchOutcome.Complete,
-            t1.contains(Right(Task("t1", Priority.High))),
-            t2.contains(Right(Task("t2", Priority.Low))),
+            t1.contains(Right(Ticket("t1", Priority.High))),
+            t2.contains(Right(Ticket("t2", Priority.Low))),
             deleted.outcome == Batch.BatchOutcome.Complete,
             gone.isEmpty
           )
@@ -148,43 +147,43 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
       },
       test("batchGet with no values is Complete, so empty leftovers can go back into the same call") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           interpreter
-            .run(DdbExprApi.batchGet(table)(List.empty[String])(Task.id.partitionKey === _))
+            .run(DdbExprApi.batchGet(table)(List.empty[String])(Ticket.id.partitionKey === _))
             .map(result => assertTrue(result.items.isEmpty, result.outcome == Batch.BatchOutcome.Complete))
         }
       },
       test("batchGet with a strongly consistent read sees a write made just before it") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
-            _      <- interpreter.run(DdbExprApi.put(table, Task("t1", Priority.High)))
+            _      <- interpreter.run(DdbExprApi.put(table, Ticket("t1", Priority.High)))
             result <-
               interpreter.run(
-                DdbExprApi.batchGet(table)(List("t1"))(Task.id.partitionKey === _).consistency(ConsistencyMode.Strong)
+                DdbExprApi.batchGet(table)(List("t1"))(Ticket.id.partitionKey === _).consistency(ConsistencyMode.Strong)
               )
           } yield assertTrue(
-            result.items == Chunk(Right(Task("t1", Priority.High))),
+            result.items == Chunk(Right(Ticket("t1", Priority.High))),
             result.outcome == Batch.BatchOutcome.Complete
           )
         }
       },
       test("batchGet reads and decodes several items in one call; a key with no item has none") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
             _      <- interpreter.run(
-                        DynamoDBQuery.batchWriteItem(List(Task("t1", Priority.High), Task("t2", Priority.Low)))(t =>
+                        DynamoDBQuery.batchWriteItem(List(Ticket("t1", Priority.High), Ticket("t2", Priority.Low)))(t =>
                           DdbExprApi.put(table, t)
                         )
                       )
             result <-
-              interpreter.run(DdbExprApi.batchGet(table)(List("t1", "t2", "missing"))(Task.id.partitionKey === _))
+              interpreter.run(DdbExprApi.batchGet(table)(List("t1", "t2", "missing"))(Ticket.id.partitionKey === _))
           } yield assertTrue(
             result.outcome == Batch.BatchOutcome.Complete,
-            result.items.toSet == Set[Either[DynamoDBError.DecodingError, Task]](
-              Right(Task("t1", Priority.High)),
-              Right(Task("t2", Priority.Low))
+            result.items.toSet == Set[Either[DynamoDBError.DecodingError, Ticket]](
+              Right(Ticket("t1", Priority.High)),
+              Right(Ticket("t2", Priority.Low))
             )
           )
         }
@@ -374,16 +373,16 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     suite("DdbExpr filter — enum literal encoding correctness")(
       test("scan.filter finds item where priority === Priority.High") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
-            _    <- interpreter.run(DdbExprApi.put(table, Task("t1", Priority.High)))
-            _    <- interpreter.run(DdbExprApi.put(table, Task("t2", Priority.Low)))
+            _    <- interpreter.run(DdbExprApi.put(table, Ticket("t1", Priority.High)))
+            _    <- interpreter.run(DdbExprApi.put(table, Ticket("t2", Priority.Low)))
             page <- interpreter.run(
                       DdbExprApi
-                        .scan[Task](table, 10)
-                        .filter(Task.priority === Priority.High)
+                        .scan[Ticket](table, 10)
+                        .filter(Ticket.priority === Priority.High)
                     )
-          } yield assertTrue(page.items.collect { case Right(t) => t } == Chunk(Task("t1", Priority.High)))
+          } yield assertTrue(page.items.collect { case Right(t) => t } == Chunk(Ticket("t1", Priority.High)))
         }
       }
     )
@@ -392,16 +391,16 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     suite("query with DdbKeyExpr key condition")(
       test("query.whereKey(partitionKey) returns items for that partition key") {
         withSingleIdKeyTable { (tableName, interpreter) =>
-          val table = DdbExprApi.Table[Task](tableName)
+          val table = DdbExprApi.Table[Ticket](tableName)
           for {
-            _    <- interpreter.run(DdbExprApi.put(table, Task("t1", Priority.High)))
-            _    <- interpreter.run(DdbExprApi.put(table, Task("t2", Priority.Low)))
+            _    <- interpreter.run(DdbExprApi.put(table, Ticket("t1", Priority.High)))
+            _    <- interpreter.run(DdbExprApi.put(table, Ticket("t2", Priority.Low)))
             page <- interpreter.run(
                       DdbExprApi
-                        .query[Task](table, 10)
-                        .whereKey(Task.id.partitionKey === "t1")
+                        .query[Ticket](table, 10)
+                        .whereKey(Ticket.id.partitionKey === "t1")
                     )
-          } yield assertTrue(page.items.collect { case Right(t) => t } == Chunk(Task("t1", Priority.High)))
+          } yield assertTrue(page.items.collect { case Right(t) => t } == Chunk(Ticket("t1", Priority.High)))
         }
       },
       test("query with partitionKey + sortKey > filters to range") {
@@ -788,7 +787,7 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
 
   // All-no-field sealed trait + a case class with a to-be-renamed key field - object-level
   // members (not declared inside a test block: a locally-scoped sealed trait triggers a
-  // self-referential lazy-val loop in macro schema derivation - see Priority/Task above for
+  // self-referential lazy-val loop in macro schema derivation - see Priority/Ticket above for
   // the same reason those are object-level too).
   private sealed trait ArticleStatus
   private object ArticleStatus {

@@ -29,17 +29,17 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
 
   // ── Models ───────────────────────────────────────────────────────────────────
 
-  private case class Record(id: String, score: Int, count: Int, tags: List[String], labels: Set[String])
-  private object Record extends CompanionOptics[Record] {
-    implicit val schema: Schema[Record]   = Schema.derived
-    val id: Lens[Record, String]          = $(_.id)
-    val score: Lens[Record, Int]          = $(_.score)
-    val count: Lens[Record, Int]          = $(_.count)
-    val tags: Lens[Record, List[String]]  = $(_.tags)
-    val labels: Lens[Record, Set[String]] = $(_.labels)
+  private case class Player(id: String, score: Int, count: Int, tags: List[String], labels: Set[String])
+  private object Player extends CompanionOptics[Player] {
+    implicit val schema: Schema[Player]   = Schema.derived
+    val id: Lens[Player, String]          = $(_.id)
+    val score: Lens[Player, Int]          = $(_.score)
+    val count: Lens[Player, Int]          = $(_.count)
+    val tags: Lens[Player, List[String]]  = $(_.tags)
+    val labels: Lens[Player, Set[String]] = $(_.labels)
   }
 
-  private val records = DdbExprApi.Table[Record]("records")
+  private val players = DdbExprApi.Table[Player]("players")
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -53,14 +53,14 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
   def spec = suite("DdbExpr — update expressions")(
     suite("set(value)")(
       test("renders SET with field alias and value alias") {
-        val action = Record.score.set(42)
+        val action = Player.score.set(42)
         assert(render(action))(startsWithString("set") && containsString("=") && containsString(":v"))
       }
     ),
 
     suite("set(otherOptic) — field copy")(
       test("renders SET path = other_path with two field aliases and no value alias") {
-        val action   = Record.count.set(Record.score)
+        val action   = Player.count.set(Player.score)
         val rendered = render(action)
         // both fields get aliases; no bare value alias (:v) since the RHS is a path
         assert(rendered)(startsWithString("set") && containsString("="))
@@ -69,67 +69,67 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
 
     suite("setIfNotExists(value)")(
       test("renders SET path = if_not_exists(path, :v)") {
-        val action = Record.score.setIfNotExists(0)
+        val action = Player.score.setIfNotExists(0)
         assert(render(action))(containsString("if_not_exists") && containsString(":v"))
       }
     ),
 
     suite("remove")(
       test("remove renders REMOVE field_alias") {
-        val action = Record.score.remove
+        val action = Player.score.remove
         assert(render(action))(startsWithString("remove"))
       },
       test("remove(index) renders REMOVE field_alias[index]") {
-        val action = Record.tags.remove(0)
+        val action = Player.tags.remove(0)
         assert(render(action))(startsWithString("remove") && containsString("[0]"))
       }
     ),
 
     suite("add(value)")(
       test("renders ADD field_alias :v") {
-        val action = Record.count.add(1)
+        val action = Player.count.add(1)
         assert(render(action))(startsWithString("add") && containsString(":v"))
       }
     ),
 
     suite("addSet(value)")(
       test("renders ADD field_alias :v on a set attribute") {
-        val action = Record.labels.addSet(Set("new-label"))
+        val action = Player.labels.addSet(Set("new-label"))
         assert(render(action))(startsWithString("add") && containsString(":v"))
       }
     ),
 
     suite("deleteFromSet(value)")(
       test("renders DELETE field_alias :v on a set attribute") {
-        val action = Record.labels.deleteFromSet(Set("bad-label"))
+        val action = Player.labels.deleteFromSet(Set("bad-label"))
         assert(render(action))(startsWithString("delete") && containsString(":v"))
       }
     ),
 
     suite("appendList / prependList")(
       test("appendList renders SET path = list_append(path, :v)") {
-        val action = Record.tags.appendList(Seq("new-tag"))
+        val action = Player.tags.appendList(Seq("new-tag"))
         assert(render(action))(containsString("list_append") && containsString(":v"))
       },
       test("prependList renders SET path = list_append(:v, path) — items prepended") {
-        val action = Record.tags.prependList(Seq("first-tag"))
+        val action = Player.tags.prependList(Seq("first-tag"))
         assert(render(action))(containsString("list_append") && containsString(":v"))
       }
     ),
 
     suite("increment / decrement (arithmetic SET operand)")(
       test("increment renders SET path = path + :v") {
-        val action   = Record.count.increment(5)
+        val action   = Player.count.increment(5)
         val rendered = render(action)
         assert(rendered)(startsWithString("set") && containsString("+") && containsString(":v"))
       },
       test("decrement renders SET path = path - :v") {
-        val action   = Record.count.decrement(1)
+        val action   = Player.count.decrement(1)
         val rendered = render(action)
         assert(rendered)(startsWithString("set") && containsString("-") && containsString(":v"))
       },
       test("increment: field alias appears on both sides of assignment (path operand reuses alias)") {
-        val action   = Record.count.increment(5)
+        val action   = Player.count.increment(5)
         val rendered = render(action)
         // format is: "set #alias = #alias + :v"
         // strip "set " and split on " = " to get lhs and rhs
@@ -141,15 +141,15 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
     ),
     suite("action composition with +")(
       test("set + remove renders both SET and REMOVE clauses") {
-        val action = Record.score.set(42) + Record.tags.remove
+        val action = Player.score.set(42) + Player.tags.remove
         assert(render(action))(containsString("set") && containsString("remove"))
       },
       test("set + set renders single SET clause covering both paths") {
-        val action = Record.score.set(42) + Record.count.set(0)
+        val action = Player.score.set(42) + Player.count.set(0)
         assert(render(action))(startsWithString("set"))
       },
       test("three-action composition renders correctly") {
-        val action   = Record.score.set(42) + Record.count.add(1) + Record.tags.remove
+        val action   = Player.score.set(42) + Player.count.add(1) + Player.tags.remove
         val rendered = render(action)
         assert(rendered)(containsString("set") && containsString("add") && containsString("remove"))
       }
@@ -158,13 +158,13 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
     suite("DdbExprApi.update")(
       test("update with set action runs without error") {
         val q = DdbExprApi
-          .update(records)(Record.id.partitionKey === "r1")(Record.score.set(99))
+          .update(players)(Player.id.partitionKey === "r1")(Player.score.set(99))
         val _ = run(q)
         assertCompletes
       },
       test("update with composed set + add runs without error") {
         val q = DdbExprApi
-          .update(records)(Record.id.partitionKey === "r1")(Record.score.set(99) + Record.count.add(1))
+          .update(players)(Player.id.partitionKey === "r1")(Player.score.set(99) + Player.count.add(1))
         val _ = run(q)
         assertCompletes
       }
@@ -227,16 +227,16 @@ object DdbExprUpdateSpec extends ZIOSpecDefault {
     suite("Action.Failure")(
       test("Action.Failure raises QueryBuilderError on updateItem run") {
         val action =
-          UpdateExpression.Action.Failure[Record](new DynamoDBError.QueryBuilderError.InvalidPath("bad action"))
-        val q      = DynamoDBQuery.updateItem("records", PrimaryKey("id" -> "r1"))(action)
+          UpdateExpression.Action.Failure[Player](new DynamoDBError.QueryBuilderError.InvalidPath("bad action"))
+        val q      = DynamoDBQuery.updateItem("players", PrimaryKey("id" -> "r1"))(action)
         val thrown = scala.util.Try(run(q)).failed.toOption
         assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
       },
       test("Action.Failure message is preserved in the thrown error") {
-        val action = UpdateExpression.Action.Failure[Record](
+        val action = UpdateExpression.Action.Failure[Player](
           new DynamoDBError.QueryBuilderError.InvalidPath("specific action failure")
         )
-        val q      = DynamoDBQuery.updateItem("records", PrimaryKey("id" -> "r1"))(action)
+        val q      = DynamoDBQuery.updateItem("players", PrimaryKey("id" -> "r1"))(action)
         val thrown = scala.util.Try(run(q)).failed.toOption
         assert(thrown)(isSome(hasMessage(containsString("specific action failure"))))
       }

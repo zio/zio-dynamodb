@@ -20,7 +20,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio.{ Task, ZIO, ZIOAppDefault, ZLayer }
 import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
 import zio.dynamodb.{ Interpreter, ZioInterpreter }
-import zio.dynamodb.ExecuteSyntax._
 import zio.dynamodb.blocks.schema.ddbexpr.dsl._
 
 /**

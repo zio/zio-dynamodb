@@ -70,12 +70,12 @@ object DdbExprSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Status] = Schema.derived
   }
 
-  private case class Task(id: String, priority: Priority, status: Status)
-  private object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task]  = Schema.derived
-    val id: Lens[Task, String]         = $(_.id)
-    val priority: Lens[Task, Priority] = $(_.priority)
-    val status: Lens[Task, Status]     = $(_.status)
+  private case class Ticket(id: String, priority: Priority, status: Status)
+  private object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket]  = Schema.derived
+    val id: Lens[Ticket, String]         = $(_.id)
+    val priority: Lens[Ticket, Priority] = $(_.priority)
+    val status: Lens[Ticket, Status]     = $(_.status)
   }
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -90,7 +90,7 @@ object DdbExprSpec extends ZIOSpecDefault {
   // ── Spec ─────────────────────────────────────────────────────────────────────
 
   def spec = suite("DdbExpr")(
-    suite("relational operators via ZB Optic (Builtin path)")(
+    suite("relational operators via ZIO Blocks Optic (Builtin path)")(
       test("field === literal renders as equality") {
         val expr: DdbExpr[Score, Boolean] = Score.id === "alice"
         assert(interpret(expr))(isRight(anything)) &&
@@ -147,7 +147,7 @@ object DdbExprSpec extends ZIOSpecDefault {
         val expr = Score.id.attributeExists && (Score.score > 0)
         interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
       },
-      test("SchemaExpr && DdbExpr (ordering unrestricted since ZB v0.0.47+)") {
+      test("SchemaExpr && DdbExpr (a SchemaExpr on the left)") {
         val expr = (Score.score > 0) && Score.id.attributeExists
         interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
       },
@@ -338,7 +338,7 @@ object DdbExprSpec extends ZIOSpecDefault {
       // traits (enumValuesAsStrings) and mixed sealed traits both encode correctly
       // through the standard === path — no special workaround needed.
       test("all-no-field sealed trait: === produces AttributeValue.String") {
-        val expr: DdbExpr[Task, Boolean] = Task.priority === Priority.High
+        val expr: DdbExpr[Ticket, Boolean] = Ticket.priority === Priority.High
         assert(interpret(expr))(
           isRight(
             isSubtype[ConditionExpression.Equals[_]](
@@ -363,7 +363,7 @@ object DdbExprSpec extends ZIOSpecDefault {
         assertTrue(codec.encoder(Priority.Low) == AttributeValue.String("Low"))
       },
       test("mixed sealed trait: === produces Key-discriminator Map for no-field case") {
-        val expr: DdbExpr[Task, Boolean] = Task.status === Status.Active
+        val expr: DdbExpr[Ticket, Boolean] = Ticket.status === Status.Active
         assert(interpret(expr))(
           isRight(
             isSubtype[ConditionExpression.Equals[_]](
@@ -389,7 +389,7 @@ object DdbExprSpec extends ZIOSpecDefault {
         )
       },
       test("mixed sealed trait: === produces Key-discriminator Map for record case") {
-        val expr: DdbExpr[Task, Boolean] = Task.status === Status.Failed("oops")
+        val expr: DdbExpr[Ticket, Boolean] = Ticket.status === Status.Failed("oops")
         assert(interpret(expr))(
           isRight(
             isSubtype[ConditionExpression.Equals[_]](

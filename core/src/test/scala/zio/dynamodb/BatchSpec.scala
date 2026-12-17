@@ -17,7 +17,6 @@
 package zio.dynamodb
 
 import zio.test._
-import zio.test.Assertion.{ anything, isSubtype }
 
 /**
  * Batch queries run through the same [[AbstractInterpreter.run]] entry point as every other

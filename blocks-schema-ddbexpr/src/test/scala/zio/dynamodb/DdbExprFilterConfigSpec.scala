@@ -16,7 +16,7 @@
 
 package zio.dynamodb
 
-import zio.blocks.schema.{ CompanionOptics, Lens, NameMapper, Schema, SchemaExpr }
+import zio.blocks.schema.{ CompanionOptics, Lens, NameMapper, Schema }
 import zio.blocks.schema.derive.Deriver
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter }
@@ -106,9 +106,7 @@ object DdbExprFilterConfigSpec extends ZIOSpecDefault {
     // `ConditionExpression` would not compile here; `attrPaths` then confirms the config
     // actually threaded.
     test("import DdbExprApi._ alone: 3-term && chain threads table config") {
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ DdbExprBoolSyntax, OpticDdbExprOps, OpticUpdateOps }
+      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.DdbExprBoolSyntax
       val cfg      = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
       val combined = Order.customerId === "c1" && Order.orderRef === "r1" && Order.status === Status.Shipped
       val ce       = interp(combined, cfg)
@@ -120,9 +118,7 @@ object DdbExprFilterConfigSpec extends ZIOSpecDefault {
       )
     },
     test("import DdbExprApi._ alone: 3-term || chain threads table config") {
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ DdbExprBoolSyntax, OpticDdbExprOps, OpticUpdateOps }
+      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.DdbExprBoolSyntax
       val cfg      = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
       val combined = Order.customerId === "c1" || Order.orderRef === "r1" || Order.status === Status.Shipped
       val ce       = interp(combined, cfg)
@@ -134,14 +130,7 @@ object DdbExprFilterConfigSpec extends ZIOSpecDefault {
       )
     },
     test("with SchemaExprBoolBridge imported: 3-term && chain threads table config") {
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
-        DdbExprBoolSyntax,
-        OpticDdbExprOps,
-        OpticUpdateOps,
-        SchemaExprBoolBridge
-      }
+      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ DdbExprBoolSyntax, SchemaExprBoolBridge }
       val cfg      = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
       val combined = Order.customerId === "c1" && Order.orderRef === "r1" && Order.status === Status.Shipped
       val ce       = interp(combined, cfg)
@@ -153,14 +142,7 @@ object DdbExprFilterConfigSpec extends ZIOSpecDefault {
       )
     },
     test("with SchemaExprBoolBridge imported: 3-term || chain threads table config") {
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
-      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
-        DdbExprBoolSyntax,
-        OpticDdbExprOps,
-        OpticUpdateOps,
-        SchemaExprBoolBridge
-      }
+      import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ DdbExprBoolSyntax, SchemaExprBoolBridge }
       val cfg      = DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase)
       val combined = Order.customerId === "c1" || Order.orderRef === "r1" || Order.status === Status.Shipped
       val ce       = interp(combined, cfg)

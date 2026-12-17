@@ -17,8 +17,7 @@
 package zio.dynamodb.blocks.schema.ddbexpr
 
 import scala.util.control.NonFatal
-import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Optic, Reflect, Schema }
-import zio.blocks.schema.binding.Binding
+import zio.blocks.schema.{ DynamicSchemaExpr, DynamicValue, Optic, Schema }
 import zio.dynamodb.blocks.CodecNavigator
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.{ AttributeValue, ConditionExpression, ProjectionExpression }

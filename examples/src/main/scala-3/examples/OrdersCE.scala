@@ -20,7 +20,6 @@ import cats.effect.{ IO, IOApp, Resource }
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.{ CEInterpreter, Interpreter }
-import zio.dynamodb.ExecuteSyntax.*
 import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
 /**

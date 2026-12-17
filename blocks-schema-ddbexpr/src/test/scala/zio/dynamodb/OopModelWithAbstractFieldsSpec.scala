@@ -24,11 +24,11 @@ import zio.test._
 // Exercises the OO-style hierarchy from docs/design/SumTypesWithAbstractFields.md — the
 // same shape zio-schema's docs flag as unsupported ("Deep OO-style hierarchies are not
 // supported"). Schema derivation and DynamoDBCodecDeriver both already work for this
-// shape against standard, published ZB; this project's own decision (see the doc's
+// shape against standard, published ZIO Blocks; this project's own decision (see the doc's
 // "TL;DR" section) is that its HL API's optic-based sugar (`.partitionKey`, `===`, etc.)
 // is never offered for a field declared on an abstract/intermediate case, for either
 // discriminator style — not a pending gap, a deliberate, permanent choice, since the LL
-// API already covers every case uniformly with no ZB-side dependency at all. This spec
+// API already covers every case uniformly with no dependency on ZIO Blocks at all. This spec
 // proves that LL-API-plus-explicit-codec pattern. No Scala-3-only syntax either, hence
 // plain (cross-compiled) source, not scala-3/.
 object OopModelWithAbstractFieldsSpec extends ZIOSpecDefault {
@@ -55,7 +55,7 @@ object OopModelWithAbstractFieldsSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Prebilled] = Schema.derived
   }
 
-  def spec = suite("OO model with abstract fields — low-level API (works today, no ZB dependency)")(
+  def spec = suite("OO model with abstract fields — low-level API (works today, no ZIO Blocks dependency)")(
     test("A -> Item -> A round-trips via the derived codec") {
       val codec: DynamoDBCodec[Invoice] = Schema[Invoice].deriving(DynamoDBCodecDeriver).derive
       val original: Invoice             = BilledMonthly(1, 42.0, 3)

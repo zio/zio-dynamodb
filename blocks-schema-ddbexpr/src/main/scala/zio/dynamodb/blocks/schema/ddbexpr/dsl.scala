@@ -27,9 +27,9 @@ package zio.dynamodb.blocks.schema.ddbexpr
  *  {{{
  *    import zio.dynamodb.blocks.schema.ddbexpr.dsl._
  *
- *    DdbExprApi.put("tasks", task)
- *    DdbExprApi.get[Task]("tasks")(Task.id.partitionKey === "t1")
- *    DdbExprApi.scan[Task]("tasks", 20).filter(Task.score > 0 && Task.priority === Priority.High)
+ *    DdbExprApi.put("tickets", ticket)
+ *    DdbExprApi.get[Ticket]("tickets")(Ticket.id.partitionKey === "t1")
+ *    DdbExprApi.scan[Ticket]("tickets", 20).filter(Ticket.score > 0 && Ticket.priority === Priority.High)
  *  }}}
  *
  *  This is purely a convenience for the common case — `DdbExprApi`, `DdbKeyExpr`, and

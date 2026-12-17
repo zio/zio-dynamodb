@@ -19,7 +19,6 @@ package zio.dynamodb
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi, DdbKeyExpr }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
 import zio.test._
@@ -36,15 +35,15 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Priority] = Schema.derived
   }
 
-  private case class Task(id: String, score: Int, priority: Priority)
-  private object Task extends CompanionOptics[Task] {
-    implicit val schema: Schema[Task]  = Schema.derived
-    val id: Lens[Task, String]         = $(_.id)
-    val score: Lens[Task, Int]         = $(_.score)
-    val priority: Lens[Task, Priority] = $(_.priority)
+  private case class Ticket(id: String, score: Int, priority: Priority)
+  private object Ticket extends CompanionOptics[Ticket] {
+    implicit val schema: Schema[Ticket]  = Schema.derived
+    val id: Lens[Ticket, String]         = $(_.id)
+    val score: Lens[Ticket, Int]         = $(_.score)
+    val priority: Lens[Ticket, Priority] = $(_.priority)
   }
 
-  private val tasks = DdbExprApi.Table[Task]("tasks")
+  private val tickets = DdbExprApi.Table[Ticket]("tickets")
 
   // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -57,21 +56,21 @@ object DdbExprApiSpec extends ZIOSpecDefault {
   def spec = suite("DdbExprApi")(
     suite("item encoding round-trip")(
       test("codec decodes a well-formed item") {
-        val codec = Task.schema.deriving(zio.dynamodb.blocks.schema.DynamoDBCodecDeriver).derive
-        val task  = Task("t1", 42, Priority.High)
-        val av    = AttributeValue.Map(
+        val codec  = Ticket.schema.deriving(zio.dynamodb.blocks.schema.DynamoDBCodecDeriver).derive
+        val ticket = Ticket("t1", 42, Priority.High)
+        val av     = AttributeValue.Map(
           Map(
             AttributeValue.String("id")       -> AttributeValue.String("t1"),
             AttributeValue.String("score")    -> AttributeValue.Number(BigDecimal(42)),
             AttributeValue.String("priority") -> AttributeValue.String("High")
           )
         )
-        assertTrue(codec.decoder(av) == Right(task))
+        assertTrue(codec.decoder(av) == Right(ticket))
       },
       test("sealed-trait with all-no-field cases encodes as AttributeValue.String") {
-        val codec = Task.schema.deriving(zio.dynamodb.blocks.schema.DynamoDBCodecDeriver).derive
-        val task  = Task("t1", 42, Priority.High)
-        val av    = codec.encoder(task)
+        val codec  = Ticket.schema.deriving(zio.dynamodb.blocks.schema.DynamoDBCodecDeriver).derive
+        val ticket = Ticket("t1", 42, Priority.High)
+        val av     = codec.encoder(ticket)
         av match {
           case AttributeValue.Map(m) =>
             assertTrue(m.get(AttributeValue.String("priority")).contains(AttributeValue.String("High")))
@@ -83,7 +82,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     suite("put — encode-failure path")(
       test("put on a non-record schema (encodes to a non-Map AttributeValue) fails, not silently drops the write") {
         implicit val intSchema: Schema[Int] = Schema.int
-        val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tasks"), 5)
+        val q                               = DdbExprApi.put(DdbExprApi.Table[Int]("tickets"), 5)
         assert(scala.util.Try(run(q)).toEither)(
           isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnencodableValue](anything))
         )
@@ -91,7 +90,7 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     ),
     suite("get — via DummyIOInterpreter")(
       test("returns None when item is absent") {
-        val q      = DdbExprApi.get(tasks)(Task.id.partitionKey === "t1")
+        val q      = DdbExprApi.get(tickets)(Ticket.id.partitionKey === "t1")
         val result = run(q)
         assert(result)(isNone)
       }
@@ -100,18 +99,18 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     ),
     suite("write request parameters")(
       test("capacity / metrics / withRetryPolicy compose in any order with .where / .returning") {
-        val total: ReturnConsumedCapacity                                             = ReturnConsumedCapacity.Total
-        val size: ReturnItemCollectionMetrics                                         = ReturnItemCollectionMetrics.Size
-        val allOld: ReturnValues                                                      = ReturnValues.AllOld
-        val noItemOnFailure: ReturnValuesOnConditionCheckFailure                      =
+        val total: ReturnConsumedCapacity                                                 = ReturnConsumedCapacity.Total
+        val size: ReturnItemCollectionMetrics                                             = ReturnItemCollectionMetrics.Size
+        val allOld: ReturnValues                                                          = ReturnValues.AllOld
+        val noItemOnFailure: ReturnValuesOnConditionCheckFailure                          =
           ReturnValuesOnConditionCheckFailure.None
-        val q: DynamoDBQuery[Task, Option[Either[DynamoDBError.DecodingError, Task]]] =
+        val q: DynamoDBQuery[Ticket, Option[Either[DynamoDBError.DecodingError, Ticket]]] =
           DdbExprApi
-            .put(tasks, Task("t1", 1, Priority.Low))
+            .put(tickets, Ticket("t1", 1, Priority.Low))
             .capacity(total)
             .returning(ReturnValues.AllOld)
             .metrics(size)
-            .where(Task.score > 0)
+            .where(Ticket.score > 0)
             .withRetryPolicy(RetryPolicy.NoRetry)
             .withoutItemOnConditionFailure
         assert(q)(
@@ -149,23 +148,23 @@ object DdbExprApiSpec extends ZIOSpecDefault {
         for {
           otherModel <- typeCheck("""
                           val ce: ConditionExpression[String] = null
-                          DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).where(ce)
+                          DdbExprApi.put(tickets, Ticket("t1", 1, Priority.Low)).where(ce)
                         """)
           sameModel  <- typeCheck("""
-                          val ce: ConditionExpression[Task] = null
-                          DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).where(ce)
+                          val ce: ConditionExpression[Ticket] = null
+                          DdbExprApi.put(tickets, Ticket("t1", 1, Priority.Low)).where(ce)
                         """)
         } yield assertTrue(otherModel.isLeft, sameModel.isRight)
       },
       test("but an untyped $ condition fits any model") {
-        val q = DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).where(ProjectionExpression.$("score") > 0)
+        val q = DdbExprApi.put(tickets, Ticket("t1", 1, Priority.Low)).where(ProjectionExpression.$("score") > 0)
         assertTrue(run(q) == (()))
       }
     ),
     suite("transactWriteItems")(
       test("rejects a write with .returning: a transaction returns no items") {
         val q = DynamoDBQuery.transactWriteItems(
-          DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)).returning(ReturnValues.AllOld)
+          DdbExprApi.put(tickets, Ticket("t1", 1, Priority.Low)).returning(ReturnValues.AllOld)
         )
         assert(scala.util.Try(run(q)).toEither)(
           isLeft(hasProblem[DynamoDBError.QueryBuilderError.UnsupportedRequestParameter](anything))
@@ -173,8 +172,8 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       },
       test("accepts plain and conditional writes") {
         val q = DynamoDBQuery.transactWriteItems(
-          DdbExprApi.put(tasks, Task("t1", 1, Priority.Low)),
-          DdbExprApi.deleteFrom(tasks)(Task.id.partitionKey === "t2").where(Task.score > 0)
+          DdbExprApi.put(tickets, Ticket("t1", 1, Priority.Low)),
+          DdbExprApi.deleteFrom(tickets)(Ticket.id.partitionKey === "t2").where(Ticket.score > 0)
         )
         assert(scala.util.Try(run(q)).toEither)(isRight(anything))
       }
@@ -182,15 +181,15 @@ object DdbExprApiSpec extends ZIOSpecDefault {
     suite("query / scan chaining")(
       test("query builds successfully with .whereKey and .filter (===)") {
         val q = DdbExprApi
-          .query(tasks, 20)
-          .whereKey(Task.id.partitionKey === "alice" && Task.score.sortKey > 10)
-          .filter(Task.priority === Priority.High)
+          .query(tickets, 20)
+          .whereKey(Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10)
+          .filter(Ticket.priority === Priority.High)
         assertTrue(q != null)
       },
       test("scan builds successfully with .filter via SchemaExpr") {
         val q = DdbExprApi
-          .scan(tasks, 20)
-          .filter(Task.score > 0)
+          .scan(tickets, 20)
+          .filter(Ticket.score > 0)
         assertTrue(q != null)
       }
     ),
@@ -198,54 +197,55 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       suite("put.where")(
         test("put.where with DdbExpr (===) runs without error") {
           val q = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
-            .where(Task.priority === Priority.High)
+            .put(tickets, Ticket("t1", 42, Priority.High))
+            .where(Ticket.priority === Priority.High)
           val _ = run(q)
           assertCompletes
         },
         test("put.where with SchemaExpr (Builtin path) runs without error") {
           val q = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
-            .where(Task.score > 0)
+            .put(tickets, Ticket("t1", 42, Priority.High))
+            .where(Ticket.score > 0)
           val _ = run(q)
           assertCompletes
         },
         test("put.where with combined && expression runs without error") {
           val q = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
-            .where((Task.priority === Priority.High) && (Task.score > 0))
+            .put(tickets, Ticket("t1", 42, Priority.High))
+            .where((Ticket.priority === Priority.High) && (Ticket.score > 0))
           val _ = run(q)
           assertCompletes
         },
         test("put.where with attributeExists runs without error") {
           val q = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
-            .where(Task.id.attributeExists)
+            .put(tickets, Ticket("t1", 42, Priority.High))
+            .where(Ticket.id.attributeExists)
           val _ = run(q)
           assertCompletes
         },
         test("put.where with Failure CE raises QueryBuilderError on run") {
           val q      = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
+            .put(tickets, Ticket("t1", 42, Priority.High))
             .where(
-              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("version check failed"))
+              ConditionExpression
+                .Failure[Ticket](new DynamoDBError.QueryBuilderError.InvalidPath("version check failed"))
             )
           val thrown = scala.util.Try(run(q)).failed.toOption
           assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))
         },
         test("put.where Failure message is preserved in thrown error") {
           val q      = DdbExprApi
-            .put(tasks, Task("t1", 42, Priority.High))
+            .put(tickets, Ticket("t1", 42, Priority.High))
             .where(
-              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("specific message"))
+              ConditionExpression.Failure[Ticket](new DynamoDBError.QueryBuilderError.InvalidPath("specific message"))
             )
           val thrown = scala.util.Try(run(q)).failed.toOption
           assert(thrown)(isSome(hasMessage(containsString("specific message"))))
         },
         test("multiple Failure nodes accumulate via collectFailures") {
-          val ce   = ConditionExpression.Failure[Task](
+          val ce   = ConditionExpression.Failure[Ticket](
             new DynamoDBError.QueryBuilderError.InvalidPath("err1")
-          ) && ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("err2"))
+          ) && ConditionExpression.Failure[Ticket](new DynamoDBError.QueryBuilderError.InvalidPath("err2"))
           val msgs = ConditionExpression.collectFailures(ce).map(_.message)
           assertTrue(msgs == List("err1", "err2"))
         }
@@ -253,23 +253,24 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       suite("deleteFrom.where")(
         test("deleteFrom.where with DdbExpr (===) runs without error") {
           val q = DdbExprApi
-            .deleteFrom(tasks)(Task.id.partitionKey === "t1")
-            .where(Task.priority === Priority.High)
+            .deleteFrom(tickets)(Ticket.id.partitionKey === "t1")
+            .where(Ticket.priority === Priority.High)
           val _ = run(q)
           assertCompletes
         },
         test("deleteFrom.where with SchemaExpr runs without error") {
           val q = DdbExprApi
-            .deleteFrom(tasks)(Task.id.partitionKey === "t1")
-            .where(Task.score > 0)
+            .deleteFrom(tickets)(Ticket.id.partitionKey === "t1")
+            .where(Ticket.score > 0)
           val _ = run(q)
           assertCompletes
         },
         test("deleteFrom.where Failure CE raises QueryBuilderError on run") {
           val q      = DdbExprApi
-            .deleteFrom(tasks)(Task.id.partitionKey === "t1")
+            .deleteFrom(tickets)(Ticket.id.partitionKey === "t1")
             .where(
-              ConditionExpression.Failure[Task](new DynamoDBError.QueryBuilderError.InvalidPath("precondition failed"))
+              ConditionExpression
+                .Failure[Ticket](new DynamoDBError.QueryBuilderError.InvalidPath("precondition failed"))
             )
           val thrown = scala.util.Try(run(q)).failed.toOption
           assert(thrown)(isSome(hasProblem[DynamoDBError.QueryBuilderError.InvalidPath](anything)))

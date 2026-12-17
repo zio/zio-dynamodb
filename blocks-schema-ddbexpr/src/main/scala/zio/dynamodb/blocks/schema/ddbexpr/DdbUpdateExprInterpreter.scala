@@ -16,8 +16,7 @@
 
 package zio.dynamodb.blocks.schema.ddbexpr
 
-import zio.blocks.schema.{ DynamicOptic, Optic, Reflect, Schema }
-import zio.blocks.schema.binding.Binding
+import zio.blocks.schema.{ DynamicOptic, Optic }
 import zio.dynamodb.blocks.schema.DynamoDBCodec
 import zio.dynamodb.{ AttributeValue, ProjectionExpression, UpdateExpression }
 import zio.dynamodb.UpdateExpression.Action

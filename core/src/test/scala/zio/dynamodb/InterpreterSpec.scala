@@ -21,7 +21,7 @@ import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand.ValueOperand
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, hasField, isNone, isSome, isSubtype, isTrue }
+import zio.test.Assertion.{ anything, containsString, hasField, isSome, isSubtype }
 
 object InterpreterSpec extends ZIOSpecDefault {
 

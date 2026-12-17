@@ -22,7 +22,6 @@ import zio.dynamodb.{
   CannedItemInterpreter,
   ConsistencyMode,
   DummyIOInterpreter,
-  DynamoDBQuery,
   Interpreter,
   Item,
   PrimaryKey,

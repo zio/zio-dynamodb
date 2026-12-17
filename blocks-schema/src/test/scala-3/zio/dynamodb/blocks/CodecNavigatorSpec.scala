@@ -366,7 +366,7 @@ object CodecNavigatorSpec extends ZIOSpecDefault {
       }
     ),
     suite("the codec at a position")(
-      test("ZB optic overrides: the path is renamed and the codec there is the override") {
+      test("ZIO Blocks optic overrides: the path is renamed and the codec there is the override") {
         val codec  = Schema[Order]
           .deriving(DynamoDBCodecDeriver)
           .instance(Order.courierStreet, upper)

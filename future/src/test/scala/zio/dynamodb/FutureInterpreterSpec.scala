@@ -23,7 +23,6 @@ import software.amazon.awssdk.services.dynamodb.model.{
   BatchGetItemResponse,
   BatchWriteItemRequest,
   BatchWriteItemResponse,
-  Capacity => AwsCapacity,
   ConsumedCapacity => AwsConsumedCapacity,
   CreateTableRequest,
   CreateTableResponse,

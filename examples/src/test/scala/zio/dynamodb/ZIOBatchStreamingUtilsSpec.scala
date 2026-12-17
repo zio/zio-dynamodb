@@ -23,7 +23,7 @@ import zio.blocks.chunk.Chunk
 import zio.test._
 
 import scala.collection.immutable.{ Map => ScalaMap }
-import scala.concurrent.duration.{ FiniteDuration, MILLISECONDS }
+import scala.concurrent.duration.FiniteDuration
 
 object ZIOBatchStreamingUtilsSpec extends ZIOSpecDefault {
 
