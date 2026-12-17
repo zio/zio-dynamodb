@@ -18,8 +18,9 @@ package zio.dynamodb
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
-import zio.dynamodb.DynamoDBError.QueryBuilderError.UnsupportedOperation
+import zio.dynamodb.DynamoDBError.QueryBuilderError.{ UnencodableValue, UnsupportedOperation }
 import zio.dynamodb.QueryBuilderErrorAssertions._
+import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
@@ -77,6 +78,14 @@ object HlKeyFieldTypesSpec extends ZIOSpecDefault {
   private val odds  = DdbExprApi.Table[Odd]("odds")
   private val fines = DdbExprApi.Table[Fine]("fines")
 
+  // A broken hand-written field codec that returns null rather than an AttributeValue.
+  private val nulling: DynamoDBCodec[String] = new DynamoDBCodec[String] {
+    def encoder: Encoder[String] = _ => null
+    def decoder: Decoder[String] = av => FromAttributeValue[String].fromAttributeValue(av)
+  }
+  private val nullKeys                       =
+    DdbExprApi.Table("fines", Fine.schema.deriving(DynamoDBCodecDeriver).instance(Fine.s, nulling).derive)
+
   private def run[A](q: DynamoDBQuery[_, A]): Either[Throwable, A] = Try(DummyIOInterpreter.run(q).unsafeRun()).toEither
 
   private def failsAsKeyType(key: String, storedAs: String): Assertion[Either[Throwable, Any]] =
@@ -119,6 +128,14 @@ object HlKeyFieldTypesSpec extends ZIOSpecDefault {
         query(odds, 10).whereKey(Odd.opt.partitionKey === Some("p") && Odd.list.sortKey.between(List("a"), List("b")))
       assert(run(gt))(failsAsKeyType("list", "a list")) &&
       assert(run(between))(isLeft(hasProblemKinds(classOf[UnsupportedOperation], classOf[UnsupportedOperation])))
+    },
+    test("a codec that returns null for a key value fails in F with UnencodableValue, not a NullPointerException") {
+      assert(run(get(nullKeys)(Fine.s.partitionKey === "a")))(
+        isLeft(
+          hasProblemKinds(classOf[UnencodableValue]) &&
+            hasProblem[UnencodableValue](hasField("message", _.message, containsString("its codec returned null")))
+        )
+      )
     },
     test("query's whereKey and batchGet check their keys the same way") {
       val q = query(odds, 10).whereKey(Odd.flag.partitionKey === true)

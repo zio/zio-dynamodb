@@ -266,8 +266,13 @@ private[dynamodb] object DdbKeyExprInterpreter {
     encodeValue(key, value) match {
       case av @ (_: AttributeValue.String | _: AttributeValue.Number | _: AttributeValue.Binary) => av
       case av: AttributeValue                                                                    => notAKeyType(key, av)
+      case null                                                                                  => codecReturnedNull(key)
       case problem                                                                               => problem
     }
+
+  // Only a broken hand-written codec returns null; without this it would surface later as a NullPointerException.
+  private def codecReturnedNull(key: DynamoDBCodec.CodecAtSegment): Problem =
+    new UnencodableValue(s"the value for key '${keyName(key)}' can't be stored: its codec returned null")
 
   // An encoder has no other way to fail than throwing; the catch only hands off, keeping this method small.
   private def encodeValue(key: DynamoDBCodec.CodecAtSegment, value: Any): AnyRef =
