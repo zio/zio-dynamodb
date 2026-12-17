@@ -192,10 +192,11 @@ libraryDependencies ++= Seq(
 )
 ```
 
-Every merge to `series/3.x` publishes a snapshot under its own version, `3.0.0-M0+<commits>-<commit hash>-SNAPSHOT`, so
-a build keeps resolving to the same code. The
-[snapshot repository](https://central.sonatype.com/repository/maven-snapshots/dev/zio/zio-dynamodb-core_3/maven-metadata.xml)
-lists them; the last one is the newest.
+Every merge to `series/3.x` publishes a snapshot under its own version, so a build keeps resolving to the same code. A
+commit's version is `3.0.0-M0+<number of commits on series/3.x>-<first 8 characters of its hash>-SNAPSHOT`, e.g.
+`3.0.0-M0+151-c3eede6c-SNAPSHOT`. The
+[snapshot repository](https://central.sonatype.com/repository/maven-snapshots/dev/zio/zio-dynamodb-ce_3/maven-metadata.xml)
+lists them: the newest is the `3.0.0-M0+` entry with the highest commit count.
 
 It's early — the API is still moving, and we'd rather hear what's awkward now than after
 3.0.0. Issues and feedback are welcome on [GitHub](https://github.com/zio/zio-dynamodb).
