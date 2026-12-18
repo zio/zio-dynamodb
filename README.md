@@ -17,6 +17,9 @@ development, not yet published to Maven Central, and the API is still evolving.
 For the current, production-ready release, see the [`series/2.x`
 documentation](https://zio.dev/zio-dynamodb/) instead.
 
+For how and why the API changed from 2.x to 3.x, see the talk [ZIO DynamoDB 2.x → 3.x](https://speakerdeck.com/avinder/london-scala-2026-zio-dynamodb-3x)
+(London Scala Group Meetup, November 2026, slides).
+
 ## See it in action
 
 ```scala
