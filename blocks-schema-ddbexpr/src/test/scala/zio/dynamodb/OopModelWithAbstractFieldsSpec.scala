@@ -21,16 +21,10 @@ import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 import zio.dynamodb.ProjectionExpression.$
 import zio.test._
 
-// Exercises the OO-style hierarchy from docs/design/SumTypesWithAbstractFields.md — the
-// same shape zio-schema's docs flag as unsupported ("Deep OO-style hierarchies are not
-// supported"). Schema derivation and DynamoDBCodecDeriver both already work for this
-// shape against standard, published ZIO Blocks; this project's own decision (see the doc's
-// "TL;DR" section) is that its HL API's optic-based sugar (`.partitionKey`, `===`, etc.)
-// is never offered for a field declared on an abstract/intermediate case, for either
-// discriminator style — not a pending gap, a deliberate, permanent choice, since the LL
-// API already covers every case uniformly with no dependency on ZIO Blocks at all. This spec
-// proves that LL-API-plus-explicit-codec pattern. No Scala-3-only syntax either, hence
-// plain (cross-compiled) source, not scala-3/.
+// A sealed trait whose fields are declared on the traits (`id` on every case, `amount` on the `Billed` cases). The
+// High-Level API's optic shortcuts (`.partitionKey`, `===`) aren't offered for a field declared on a trait, so a model
+// like this uses the Low-Level API with its derived codec. By default each case is stored under its own name, so a
+// filter names the case (`BilledMonthly.amount`) and matching every `Billed` case needs an explicit `||`.
 object OopModelWithAbstractFieldsSpec extends ZIOSpecDefault {
 
   sealed trait Invoice { def id: Int }
@@ -55,7 +49,7 @@ object OopModelWithAbstractFieldsSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Prebilled] = Schema.derived
   }
 
-  def spec = suite("OO model with abstract fields — low-level API (works today, no ZIO Blocks dependency)")(
+  def spec = suite("OO model with fields declared on traits — Low-Level API")(
     test("A -> Item -> A round-trips via the derived codec") {
       val codec: DynamoDBCodec[Invoice] = Schema[Invoice].deriving(DynamoDBCodecDeriver).derive
       val original: Invoice             = BilledMonthly(1, 42.0, 3)
@@ -68,16 +62,10 @@ object OopModelWithAbstractFieldsSpec extends ZIOSpecDefault {
       val codec: DynamoDBCodec[Invoice] = Schema[Invoice].deriving(DynamoDBCodecDeriver).derive
       val item                          = codec.toItem(BilledMonthly(1, 42.0, 3))
 
-      // The user writes the real wire-level path themselves — "BilledMonthly.amount" —
-      // instead of an optic silently resolving (possibly to the wrong case). $ parses
-      // dot-notation directly (ProjectionExpressionParser); === is plain LL API syntax,
-      // no Invoice type ascription needed — ConditionExpression is contravariant in
-      // From, so the resulting ConditionExpression[Any] already works as [Invoice].
+      // The path names the case the field is stored under.
       val condition: ConditionExpression[Invoice] = $("BilledMonthly.amount") === 42.0
 
-      // Render aliases path segments/values (#n0, :v0, ...) rather than emitting literal
-      // names, so assert on the structure the interpreter actually builds, not a
-      // hand-guessed rendered string.
+      // Rendering replaces names and values with aliases (#n0, :v0), so match the shape.
       val rendered = condition.render.execute._2
       assertTrue(
         rendered.matches("""\(#n\d+\.#n\d+\) = \(:v\d+\)"""),
