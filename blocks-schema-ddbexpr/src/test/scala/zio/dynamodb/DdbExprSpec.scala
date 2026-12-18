@@ -93,50 +93,45 @@ object DdbExprSpec extends ZIOSpecDefault {
     suite("relational operators via ZIO Blocks Optic (Builtin path)")(
       test("field === literal renders as equality") {
         val expr: DdbExpr[Score, Boolean] = Score.id === "alice"
-        assert(interpret(expr))(isRight(anything)) &&
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("=")))
+        assert(interpret(expr).map(render))(isRight(containsString("=")))
       },
       test("field > literal renders with >") {
         val expr: DdbExpr[Score, Boolean] = Score.score > 42
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString(">")))
+        assert(interpret(expr).map(render))(isRight(containsString(">")))
       },
       test("field >= literal renders with >=") {
         val expr: DdbExpr[Score, Boolean] = Score.score >= 42
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString(">=")))
+        assert(interpret(expr).map(render))(isRight(containsString(">=")))
       },
       test("field < literal renders with <") {
         val expr: DdbExpr[Score, Boolean] = Score.score < 42
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("<")))
+        assert(interpret(expr).map(render))(isRight(containsString("<")))
       },
       test("field <= literal renders with <=") {
         val expr: DdbExpr[Score, Boolean] = Score.score <= 42
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("<=")))
+        assert(interpret(expr).map(render))(isRight(containsString("<=")))
       },
       test("field != literal renders with <>") {
         val expr: DdbExpr[Score, Boolean] = Score.score != 42
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("<>")))
+        assert(interpret(expr).map(render))(isRight(containsString("<>")))
       },
       test("! of === renders with NOT") {
         val expr: DdbExpr[Score, Boolean] = !(Score.id === "alice")
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(startsWithString("NOT")))
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT")))
       }
     ),
     suite("logical combinators")(
       test("&& produces AND in rendered expression") {
         val expr: DdbExpr[Score, Boolean] = (Score.id === "alice") && (Score.score > 0)
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
+        assert(interpret(expr).map(render))(isRight(containsString("AND")))
       },
       test("|| produces OR in rendered expression") {
         val expr: DdbExpr[Score, Boolean] = (Score.id === "alice") || (Score.score > 0)
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("OR")))
+        assert(interpret(expr).map(render))(isRight(containsString("OR")))
       },
       test("! (via SchemaExprBoolBridge) produces NOT in rendered expression") {
         val expr = !(Score.id === "alice")
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(startsWithString("NOT")))
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT")))
       },
       test("nested && and || compose correctly") {
         val andPart: DdbExpr[Score, Boolean] = (Score.id === "alice") && (Score.score > 0)
@@ -145,31 +140,21 @@ object DdbExprSpec extends ZIOSpecDefault {
       },
       test("DdbExpr && SchemaExpr (via schemaExprToDdbExpr on RHS)") {
         val expr = Score.id.attributeExists && (Score.score > 0)
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
+        assert(interpret(expr).map(render))(isRight(containsString("AND")))
       },
       test("SchemaExpr && DdbExpr (a SchemaExpr on the left)") {
         val expr = (Score.score > 0) && Score.id.attributeExists
-        interpret(expr).map(render).fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("AND")))
+        assert(interpret(expr).map(render))(isRight(containsString("AND")))
       },
       test("Not of And renders with NOT wrapping the AND") {
         val inner: DdbExpr[Score, Boolean] = (Score.id === "alice") && (Score.score > 0)
         val expr                           = !inner
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("NOT") && containsString("AND"))
-          )
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT") && containsString("AND")))
       },
       test("double Not renders with two NOT wrappers") {
         val inner: DdbExpr[Score, Boolean] = Score.id === "alice"
         val expr: DdbExpr[Score, Boolean]  = !(!inner)
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("NOT") && containsString("NOT"))
-          )
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT") && containsString("NOT")))
       }
     ),
     suite("field-to-field relational via Builtin path")(
@@ -180,12 +165,9 @@ object DdbExprSpec extends ZIOSpecDefault {
           SchemaExpr.optic(Score.id.toDynamic, Score.schema),
           SchemaExpr.RelationalOperator.Equal
         )
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("=") && containsString("#n") && not(containsString(":v")))
-          )
+        assert(interpret(expr).map(render))(
+          isRight(containsString("=") && containsString("#n") && not(containsString(":v")))
+        )
       },
       test("field > field renders with > and no value alias") {
         import zio.blocks.schema.SchemaExpr
@@ -194,59 +176,35 @@ object DdbExprSpec extends ZIOSpecDefault {
           SchemaExpr.optic(Score.score.toDynamic, Score.schema),
           SchemaExpr.RelationalOperator.GreaterThan
         )
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">") && containsString("#n") && not(containsString(":v")))
-          )
+        assert(interpret(expr).map(render))(
+          isRight(containsString(">") && containsString("#n") && not(containsString(":v")))
+        )
       }
     ),
     suite("DDB condition functions")(
       test("attributeExists renders attribute_exists") {
         val expr = Score.id.attributeExists
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("attribute_exists")))
+        assert(interpret(expr).map(render))(isRight(containsString("attribute_exists")))
       },
       test("attributeNotExists renders attribute_not_exists") {
         val expr = Score.id.attributeNotExists
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("attribute_not_exists")))
+        assert(interpret(expr).map(render))(isRight(containsString("attribute_not_exists")))
       },
       test("between renders BETWEEN with two value aliases") {
         val expr = Score.score.between(10, 100)
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("BETWEEN") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("BETWEEN") && containsString(":v")))
       },
       test("in renders IN with value aliases") {
         val expr = Score.id.in("a", "b", "c")
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("IN") && containsString(":v")))
+        assert(interpret(expr).map(render))(isRight(containsString("IN") && containsString(":v")))
       },
       test("beginsWith renders begins_with function") {
         val expr = Score.id.beginsWith("prefix")
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("begins_with") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("begins_with") && containsString(":v")))
       },
       test("contains renders contains function") {
         val expr = Score.id.contains("needle")
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("contains") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("contains") && containsString(":v")))
       }
     ),
     suite("size")(
@@ -292,15 +250,11 @@ object DdbExprSpec extends ZIOSpecDefault {
       },
       test("inSet on an Int field renders IN with value aliases") {
         val expr = Score.score.inSet(Set(1, 2, 3))
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("IN") && containsString(":v")))
+        assert(interpret(expr).map(render))(isRight(containsString("IN") && containsString(":v")))
       },
       test("inSet on a String field renders IN with value aliases") {
         val expr = Score.id.inSet(Set("alice", "bob"))
-        interpret(expr)
-          .map(render)
-          .fold(_ => assertNever("interpreter failed"), s => assert(s)(containsString("IN") && containsString(":v")))
+        assert(interpret(expr).map(render))(isRight(containsString("IN") && containsString(":v")))
       },
       test("inSet produces a PartitionKeyEquals-compatible ConditionExpression") {
         val expr = Score.id.inSet(Set("alice", "bob"))
@@ -310,12 +264,7 @@ object DdbExprSpec extends ZIOSpecDefault {
     suite("containsElement — element in a set attribute")(
       test("containsElement on a Set[String] field renders contains function") {
         val expr = Score.tags.containsElement("alice")
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("contains") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("contains") && containsString(":v")))
       },
       test("containsElement encodes element via DynamoDBCodec") {
         val expr = Score.tags.containsElement("bob")
@@ -416,6 +365,4 @@ object DdbExprSpec extends ZIOSpecDefault {
       }
     )
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

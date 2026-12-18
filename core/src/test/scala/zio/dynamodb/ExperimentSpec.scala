@@ -33,7 +33,7 @@ object ExperimentSpec extends ZIOSpecDefault {
       assertTrue(query.projections == List(ProjectionExpression.$("name"))) &&
       assertTrue(query.consistency == ConsistencyMode.Weak) &&
       assertTrue(query.capacity == ReturnConsumedCapacity.None) &&
-      assertTrue(query.retryPolicy == None)
+      assertTrue(query.retryPolicy.isEmpty)
     }
   )
 

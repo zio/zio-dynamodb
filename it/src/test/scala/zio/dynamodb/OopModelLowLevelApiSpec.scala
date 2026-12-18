@@ -24,23 +24,11 @@ import zio.dynamodb.ProjectionExpression.$
 import zio.test._
 import zio.test.TestAspect
 
-// Integration-test companion to
-// blocks-schema-ddbexpr/src/test/scala/zio/dynamodb/OopModelWithAbstractFieldsSpec.scala.
-// See docs/design/SumTypesWithAbstractFields.md for the full design discussion — in short:
-// a root-level OO model with abstract/shared fields (`.id` on every case, `.amount` shared
-// by the Billed cases) is only usable as a real top-level DynamoDB item at all — for *any*
-// API, HL or LL — under `@Modifier.discriminator` (Field-style). Under this project's
-// default Key-style, DynamoDBCodecDeriver wraps the *entire* encoded record under the leaf
-// case's own name, so even a root-shared field like `id` ends up nested one level down —
-// confirmed directly against a real table: `putItem` fails with "One of the required keys
-// was not given a value", because `id` genuinely isn't a top-level attribute in the item.
-// Field-style keeps every field flat and case-name-independent, so `id` is a valid
-// partition key and `amount` matches uniformly across cases with a single filter — no
-// per-case wrapper path, no manual Or, proven here against a real DynamoDB Local instance.
-// Queried purely through the LL API + DynamoDBCodec.toItem/fromItem — this project's HL
-// API optic sugar is deliberately never offered for abstract-declared fields (see the
-// doc's TL;DR), so there's no dependency on ZIO Blocks here at all, local or published — and
-// no Scala-3-only syntax either, hence plain (cross-compiled) source, not scala-3/.
+// The model from OopModelWithAbstractFieldsSpec, stored in a table through the Low-Level API. As a top-level item it
+// needs `@Modifier.discriminator`: by default each case is stored under its own name, so `id` isn't a top-level
+// attribute and `putItem` fails with "One of the required keys was not given a value". With a discriminator field,
+// every field stays at the top level, so `id` is the partition key and one filter on `amount` matches every `Billed`
+// case.
 @Modifier.discriminator("_type")
 sealed trait OopInvoice { def id: Int }
 object OopInvoice       {
@@ -100,7 +88,7 @@ object OopModelLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, codec.toItem(original)))
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> 1)))
-          } yield assertTrue(result.map(codec.fromItem) == Some(Right(original)))
+          } yield assertTrue(result.map(codec.fromItem).contains(Right(original)))
         }
       },
       test("every case's id round-trips as a valid partition key, including the non-Billed case") {
@@ -109,7 +97,7 @@ object OopModelLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, codec.toItem(prebilled)))
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> 3)))
-          } yield assertTrue(result.map(codec.fromItem) == Some(Right(prebilled)))
+          } yield assertTrue(result.map(codec.fromItem).contains(Right(prebilled)))
         }
       },
       test("one flat filter on amount matches across every Billed case — no per-case wrapper, no manual Or") {

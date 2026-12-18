@@ -61,21 +61,11 @@ object DdbExprOptionalSpec extends ZIOSpecDefault {
     suite("Optional via when[Case].field")(
       test("attributeExists on a variant-case Optional renders attribute_exists") {
         val expr = Drawing2.circleRadius.attributeExists
-        interpret(expr)
-          .map(renderCE)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("attribute_exists"))
-          )
+        assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_exists")))
       },
       test("attributeNotExists on a variant-case Optional renders attribute_not_exists") {
         val expr = Drawing2.circleRadius.attributeNotExists
-        interpret(expr)
-          .map(renderCE)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("attribute_not_exists"))
-          )
+        assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_not_exists")))
       },
       test("set on a variant-case Optional renders SET") {
         val rendered = renderAction(Drawing2.circleRadius.set(2.5))
@@ -90,12 +80,7 @@ object DdbExprOptionalSpec extends ZIOSpecDefault {
     suite("Optional via at(index)")(
       test("attributeExists on an indexed list element renders attribute_exists") {
         val expr = Drawing2.coordAt(0).attributeExists
-        interpret(expr)
-          .map(renderCE)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("attribute_exists"))
-          )
+        assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_exists")))
       },
       test("remove on an indexed list element renders REMOVE with list index syntax") {
         val rendered = renderAction(Drawing2.coordAt(0).remove)
@@ -118,21 +103,11 @@ object DdbExprOptionalSpec extends ZIOSpecDefault {
       suite("map key Optional")(
         test("attributeExists on a map-key Optional renders attribute_exists") {
           val expr = Registry.scoreAt("alice").attributeExists
-          interpret(expr)
-            .map(renderCE)
-            .fold(
-              _ => assertNever("interpreter failed"),
-              s => assert(s)(startsWithString("attribute_exists"))
-            )
+          assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_exists")))
         },
         test("attributeNotExists on a map-key Optional renders attribute_not_exists") {
           val expr = Registry.scoreAt("alice").attributeNotExists
-          interpret(expr)
-            .map(renderCE)
-            .fold(
-              _ => assertNever("interpreter failed"),
-              s => assert(s)(startsWithString("attribute_not_exists"))
-            )
+          assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_not_exists")))
         },
         test("set on a map-key Optional renders SET") {
           val rendered = renderAction(Registry.scoreAt("alice").set(99))
@@ -157,12 +132,7 @@ object DdbExprOptionalSpec extends ZIOSpecDefault {
       suite("Option[A] paths")(
         test("attributeExists on an Option[List] element renders attribute_exists") {
           val expr = Profile.tagAt(0).attributeExists
-          interpret(expr)
-            .map(renderCE)
-            .fold(
-              _ => assertNever("interpreter failed"),
-              s => assert(s)(startsWithString("attribute_exists"))
-            )
+          assert(interpret(expr).map(renderCE))(isRight(startsWithString("attribute_exists")))
         },
         test("remove on an Option[List] element renders REMOVE with list index syntax") {
           val rendered = renderAction(Profile.tagAt(3).remove)
@@ -175,6 +145,4 @@ object DdbExprOptionalSpec extends ZIOSpecDefault {
       )
     }
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

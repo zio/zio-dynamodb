@@ -70,13 +70,15 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       test("sealed-trait with all-no-field cases encodes as AttributeValue.String") {
         val codec  = Ticket.schema.deriving(zio.dynamodb.blocks.schema.DynamoDBCodecDeriver).derive
         val ticket = Ticket("t1", 42, Priority.High)
-        val av     = codec.encoder(ticket)
-        av match {
-          case AttributeValue.Map(m) =>
-            assertTrue(m.get(AttributeValue.String("priority")).contains(AttributeValue.String("High")))
-          case other                 =>
-            assertNever(s"expected Map, got $other")
-        }
+        assert(codec.encoder(ticket))(
+          isSubtype[AttributeValue.Map](
+            hasField[AttributeValue.Map, Option[AttributeValue]](
+              "value",
+              _.value.get(AttributeValue.String("priority")),
+              isSome(equalTo(AttributeValue.String("High")))
+            )
+          )
+        )
       }
     ),
     suite("put — encode-failure path")(
@@ -278,6 +280,4 @@ object DdbExprApiSpec extends ZIOSpecDefault {
       )
     )
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

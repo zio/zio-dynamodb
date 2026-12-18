@@ -79,9 +79,8 @@ object DocsZioExampleObject extends ZIOAppDefault {
 object DocsZioExampleSpec extends ZIOSpecDefault {
   def spec = suite("DocsZioExampleSpec")(
     test("docs/index.md ZIO example compiles") {
-      // Compilation of DocsZioExampleObject above is the actual check; this just gives
-      // the compile-check a visible place in test output.
-      assertTrue(true)
+      // Compiling DocsZioExampleObject above is the check; this gives it a place in the test output.
+      assertCompletes
     }
   )
 }
