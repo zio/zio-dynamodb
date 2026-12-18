@@ -100,7 +100,7 @@ object OopModelLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, codec.toItem(original)))
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> 1)))
-          } yield assertTrue(result.map(codec.fromItem) == Some(Right(original)))
+          } yield assertTrue(result.map(codec.fromItem).contains(Right(original)))
         }
       },
       test("every case's id round-trips as a valid partition key, including the non-Billed case") {
@@ -109,7 +109,7 @@ object OopModelLowLevelApiSpec extends DynamoDBLocalSpec {
           for {
             _      <- interpreter.run(DynamoDBQuery.putItem(table, codec.toItem(prebilled)))
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> 3)))
-          } yield assertTrue(result.map(codec.fromItem) == Some(Right(prebilled)))
+          } yield assertTrue(result.map(codec.fromItem).contains(Right(prebilled)))
         }
       },
       test("one flat filter on amount matches across every Billed case — no per-case wrapper, no manual Or") {

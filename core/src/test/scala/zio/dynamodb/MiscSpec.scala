@@ -19,7 +19,7 @@ package zio.dynamodb
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.chunk.Chunk
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, hasField, isSubtype }
+import zio.test.Assertion.{ anything, containsString, equalTo, hasField, hasSize, isSubtype }
 
 // TODO: Rename this - split ou to multiple files if that helps with naming
 object MiscSpec extends ZIOSpecDefault {
@@ -302,7 +302,9 @@ object MiscSpec extends ZIOSpecDefault {
     test("batchGetItem builds a BatchGetItem from items") {
       val people = List("id1", "id2")
       val batch  = DynamoDBQuery.batchGetItem(people)(id => DynamoDBQuery.GetItem("t", PrimaryKey("id" -> id)))
-      assertTrue(batch.asInstanceOf[DynamoDBQuery.BatchGetItem].requestItems.size == 1)
+      assert(batch)(
+        isSubtype[DynamoDBQuery.BatchGetItem](hasField("requestItems", _.requestItems, hasSize(equalTo(1))))
+      )
     },
     test("BatchGetItem.addAll adds multiple GetItems") {
       val gi1   = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "1"))
