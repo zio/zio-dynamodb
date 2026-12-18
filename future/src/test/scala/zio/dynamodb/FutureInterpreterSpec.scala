@@ -50,7 +50,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
   UpdateItemResponse
 }
 import zio.test._
-import zio.test.Assertion.{ anything, isSubtype }
+import zio.test.Assertion.{ anything, isSubtype, isUnit }
 
 import java.util.concurrent.CompletableFuture
 import scala.collection.JavaConverters._
@@ -466,8 +466,7 @@ object FutureInterpreterSpec extends ZIOSpecDefault {
   private val effectPrimitivesSuite = suite("effect primitives")(
     test("sleep completes after the given duration without blocking") {
       val interp = new FutureInterpreter(fullStub())
-      await(interp.sleep(scala.concurrent.duration.Duration.Zero))
-      assertTrue(true)
+      assert(await(interp.sleep(scala.concurrent.duration.Duration.Zero)))(isUnit)
     },
     test("attempt wraps a successful Future in Right") {
       val interp = new FutureInterpreter(fullStub())

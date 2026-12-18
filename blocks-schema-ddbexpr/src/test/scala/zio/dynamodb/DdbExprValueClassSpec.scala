@@ -172,30 +172,15 @@ object DdbExprValueClassSpec extends ZIOSpecDefault {
       },
       test("value class Int field > literal renders via Builtin path") {
         val expr: DdbExpr[Product, Boolean] = Product.weight > Weight(0)
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString(">")))
       },
       test("value class String === && value class Int > compose with &&") {
         val expr = (Product.userId === UserId("U-1")) && (Product.weight > Weight(0))
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("AND"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("AND")))
       },
       test("! of === renders NOT") {
         val expr: DdbExpr[Product, Boolean] = !(Product.userId === UserId("U-1"))
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("NOT"))
-          )
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT")))
       }
     ),
 
@@ -208,12 +193,7 @@ object DdbExprValueClassSpec extends ZIOSpecDefault {
       },
       test("value class String partitionKey renders field alias = value alias") {
         val expr = Product.userId.partitionKey === UserId("U-1")
-        interpretKey(expr)
-          .map(renderKey)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("=") && containsString(":v"))
-          )
+        assert(interpretKey(expr).map(renderKey))(isRight(containsString("=") && containsString(":v")))
       },
       test("value class String partitionKey + value class Int sortKey equality produces CompositePrimaryKeyExpr") {
         val expr = Product.userId.partitionKey === UserId("U-1") && Product.weight.sortKey === Weight(10)
@@ -229,15 +209,8 @@ object DdbExprValueClassSpec extends ZIOSpecDefault {
       },
       test("value class String partitionKey + value class Int sortKey range renders >") {
         val expr = Product.userId.partitionKey === UserId("U-1") && Product.weight.sortKey > Weight(0)
-        interpretKey(expr)
-          .map(renderKey)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">") && containsString("AND"))
-          )
+        assert(interpretKey(expr).map(renderKey))(isRight(containsString(">") && containsString("AND")))
       }
     )
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

@@ -54,12 +54,9 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
       },
       test("partitionKey renders field alias = value alias") {
         val expr = Ticket.id.partitionKey === "alice"
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("#n") && containsString("=") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(
+          isRight(startsWithString("#n") && containsString("=") && containsString(":v"))
+        )
       }
     ),
     suite("composite (partitionKey + sortKey equality)")(
@@ -69,12 +66,9 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
       },
       test("partitionKey && sortKey === renders partitionKey AND sortKey") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey === 42
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("AND") && containsString("=") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(
+          isRight(containsString("AND") && containsString("=") && containsString(":v"))
+        )
       }
     ),
     suite("key range (partitionKey + sortKey range / function)")(
@@ -84,60 +78,30 @@ object DdbKeyExprSpec extends ZIOSpecDefault {
       },
       test("partitionKey && sortKey > renders >") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey > 10
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString(">")))
       },
       test("partitionKey && sortKey >= renders >=") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey >= 10
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">="))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString(">=")))
       },
       test("partitionKey && sortKey < renders <") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey < 100
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("<"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("<")))
       },
       test("partitionKey && sortKey <= renders <=") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey <= 100
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("<="))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("<=")))
       },
       test("partitionKey && sortKey.between renders BETWEEN ... AND ...") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.score.sortKey.between(10, 100)
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("BETWEEN") && containsString("AND") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(
+          isRight(containsString("BETWEEN") && containsString("AND") && containsString(":v"))
+        )
       },
       test("partitionKey && sortKey.beginsWith renders begins_with") {
         val expr = Ticket.id.partitionKey === "alice" && Ticket.name.sortKey.beginsWith("prefix")
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("begins_with") && containsString(":v"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("begins_with") && containsString(":v")))
       }
     )
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

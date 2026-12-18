@@ -19,7 +19,7 @@ package zio.dynamodb
 import zio._
 import zio.blocks.chunk.Chunk
 import zio.test._
-import zio.test.Assertion.{ anything, equalTo, fails, hasField, isSubtype }
+import zio.test.Assertion.{ anything, containsString, equalTo, fails, hasField, isSubtype }
 import zio.test.TestClock
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
@@ -459,16 +459,7 @@ object RetrySpec extends ZIOSpecDefault {
                         )
                     )
           n      <- calls.get
-        } yield result match {
-          case Batch.WriteResult(Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
-            assertTrue(
-              n == 1 &&
-                unprocessedRetries == 0 &&
-                errorRetries == 0
-            )
-          case _                                                                                    =>
-            assertTrue(false)
-        }
+        } yield assertTrue(n == 1) && assert(result.outcome)(failedAfter(unprocessedRetries = 0, errorRetries = 0))
       },
 
       test("returns Failed with cause when effect-level retries exhausted") {
@@ -497,17 +488,14 @@ object RetrySpec extends ZIOSpecDefault {
           _      <- TestClock.adjust(100.millis)
           result <- fiber.join
           n      <- calls.get
-        } yield result match {
-          case Batch.WriteResult(Batch.BatchOutcome.Failed(cause, _, unprocessedRetries, errorRetries)) =>
-            assertTrue(
-              cause.getMessage.contains("ProvisionedThroughputExceededException") &&
-                n == 3 &&                  // 3 effect-level calls via withRetryTracked
-                unprocessedRetries == 0 && // failed on the first batch submission (no batch unprocessed retries)
-                errorRetries == 2          // 2 retries after the initial attempt
-            )
-          case _                                                                                        =>
-            assertTrue(false)
-        }
+        } yield assertTrue(n == 3) && // 3 effect-level calls via withRetryTracked
+          // failed on the first batch submission, after 2 retries of the initial attempt
+          assert(result.outcome)(
+            failedAfter(unprocessedRetries = 0, errorRetries = 2) &&
+              isSubtype[Batch.BatchOutcome.Failed[Any]](
+                hasField("cause", _.cause.getMessage, containsString("ProvisionedThroughputExceededException"))
+              )
+          )
       },
 
       test("withBatchUnprocessedRetryPolicy alone drives batch unprocessed retry even without a retryPolicy") {
@@ -592,12 +580,7 @@ object RetrySpec extends ZIOSpecDefault {
                         )
                     )
           n      <- calls.get
-        } yield result match {
-          case Batch.WriteResult(Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
-            assertTrue(n == 1 && unprocessedRetries == 0 && errorRetries == 0)
-          case _                                                                                    =>
-            assertTrue(false)
-        }
+        } yield assertTrue(n == 1) && assert(result.outcome)(failedAfter(unprocessedRetries = 0, errorRetries = 0))
       }
     ),
 
@@ -1353,16 +1336,7 @@ object RetrySpec extends ZIOSpecDefault {
                         )
                     )
           n      <- calls.get
-        } yield result match {
-          case Batch.GetResult(_, Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
-            assertTrue(
-              n == 1 &&
-                unprocessedRetries == 0 &&
-                errorRetries == 0
-            )
-          case _                                                                                     =>
-            assertTrue(false)
-        }
+        } yield assertTrue(n == 1) && assert(result.outcome)(failedAfter(unprocessedRetries = 0, errorRetries = 0))
       },
 
       test("returns Complete after retrying unprocessed keys — TestClock controls time") {
@@ -1529,12 +1503,7 @@ object RetrySpec extends ZIOSpecDefault {
                         )
                     )
           n      <- calls.get
-        } yield result match {
-          case Batch.GetResult(_, Batch.BatchOutcome.Failed(_, _, unprocessedRetries, errorRetries)) =>
-            assertTrue(n == 1 && unprocessedRetries == 0 && errorRetries == 0)
-          case _                                                                                     =>
-            assertTrue(false)
-        }
+        } yield assertTrue(n == 1) && assert(result.outcome)(failedAfter(unprocessedRetries = 0, errorRetries = 0))
       },
 
       test("withRetryPolicy alone does not resubmit unprocessed keys") {
@@ -1625,6 +1594,16 @@ object RetrySpec extends ZIOSpecDefault {
 
   private val resubmitOnce =
     RetryPolicy.ExponentialBackoff(maxRetries = 1, initialDelay = FiniteDuration(100, MILLISECONDS), jitter = false)
+
+  private def failedAfter(unprocessedRetries: Int, errorRetries: Int): Assertion[Batch.BatchOutcome[Any]] =
+    isSubtype[Batch.BatchOutcome.Failed[Any]](
+      hasField[Batch.BatchOutcome.Failed[Any], Int](
+        "unprocessedRetries",
+        _.unprocessedRetries,
+        equalTo(unprocessedRetries)
+      ) &&
+        hasField[Batch.BatchOutcome.Failed[Any], Int]("errorRetries", _.errorRetries, equalTo(errorRetries))
+    )
 
   private def countingBatchInterceptor(calls: Ref[Int]): BatchUnprocessedRetryInterceptor[Task] =
     new BatchUnprocessedRetryInterceptor[Task] {

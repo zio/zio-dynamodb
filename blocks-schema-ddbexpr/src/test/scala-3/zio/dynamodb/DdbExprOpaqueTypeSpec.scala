@@ -182,31 +182,16 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
       },
       test("opaque Int field > literal renders via Builtin path") {
         val expr: DdbExpr[Invoice, Boolean] = Invoice.amount > Amount(0)
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString(">")))
       },
       test("opaque String === && opaque Int > compose with &&") {
         val lhs: DdbExpr[Invoice, Boolean] = Invoice.id === InvoiceId("INV-001")
         val expr                           = lhs && (Invoice.amount > Amount(0))
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("AND"))
-          )
+        assert(interpret(expr).map(render))(isRight(containsString("AND")))
       },
       test("! of === renders NOT") {
         val expr: DdbExpr[Invoice, Boolean] = !(Invoice.id === InvoiceId("INV-001"))
-        interpret(expr)
-          .map(render)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(startsWithString("NOT"))
-          )
+        assert(interpret(expr).map(render))(isRight(startsWithString("NOT")))
       }
     ),
 
@@ -247,12 +232,7 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
       },
       test("opaque String partitionKey renders field alias = value alias") {
         val expr = Invoice.id.partitionKey === InvoiceId("INV-001")
-        interpretKey(expr)
-          .map(renderKey)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString("=") && containsString(":v"))
-          )
+        assert(interpretKey(expr).map(renderKey))(isRight(containsString("=") && containsString(":v")))
       },
       test("opaque String partitionKey + opaque Int sortKey equality produces CompositePrimaryKeyExpr") {
         val expr = Invoice.id.partitionKey === InvoiceId("INV-001") && Invoice.amount.sortKey === Amount(10)
@@ -268,15 +248,8 @@ object DdbExprOpaqueTypeSpec extends ZIOSpecDefault {
       },
       test("opaque String partitionKey + opaque Int sortKey range renders >") {
         val expr = Invoice.id.partitionKey === InvoiceId("INV-001") && Invoice.amount.sortKey > Amount(0)
-        interpretKey(expr)
-          .map(renderKey)
-          .fold(
-            _ => assertNever("interpreter failed"),
-            s => assert(s)(containsString(">") && containsString("AND"))
-          )
+        assert(interpretKey(expr).map(renderKey))(isRight(containsString(">") && containsString("AND")))
       }
     )
   )
-
-  private def assertNever(msg: String) = assertTrue(msg == "impossible")
 }

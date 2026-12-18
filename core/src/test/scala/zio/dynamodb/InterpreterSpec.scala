@@ -21,7 +21,7 @@ import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.UpdateExpression.Action
 import zio.dynamodb.UpdateExpression.SetOperand.ValueOperand
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, hasField, isSome, isSubtype }
+import zio.test.Assertion.{ anything, containsString, hasField, isSome, isSubtype, isUnit }
 
 object InterpreterSpec extends ZIOSpecDefault {
 
@@ -92,16 +92,15 @@ object InterpreterSpec extends ZIOSpecDefault {
 
     suite("DummyIO table management stubs")(
       test("CreateTable returns Unit") {
-        eval(
+        val created: Unit = eval(
           DynamoDBQuery.createTable("t", KeySchema("id"), AttributeDefinition.attrDefnString("id"))(
             BillingMode.PayPerRequest
           )
         )
-        assertTrue(true)
+        assert(created)(isUnit)
       },
       test("DeleteTable returns Unit") {
-        eval(DynamoDBQuery.deleteTable("t"))
-        assertTrue(true)
+        assert(eval(DynamoDBQuery.deleteTable("t")))(isUnit)
       },
       test("DescribeTable returns a stub response") {
         val resp = eval(DynamoDBQuery.describeTable("t"))
