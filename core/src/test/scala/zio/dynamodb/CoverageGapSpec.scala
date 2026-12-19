@@ -31,7 +31,6 @@ import zio.test.Assertion.{ anything, isSubtype }
  * - ProjectionExpressionParser error recovery branch
  * - ToAttributeValue binary/binarySet cases
  * - AliasMap existing-alias child path branch
- * - AttrMap.getIterableItem / getOptionalIterableItem Some branch
  * - FromAttributeValue mapFromAttributeValue and iterableFromAttributeValue
  * - ToAttributeValue schemaToAttributeValue
  * - Zippable2Left
@@ -50,7 +49,6 @@ object CoverageGapSpec extends ZIOSpecDefault {
     canFilterSuite,
     projectionExpressionParserSuite,
     keySchemaWithSortKeySuite,
-    attrMapIterableItemSuite,
     fromAttributeValueExtraSuite,
     zippable2LeftSuite
   )
@@ -207,28 +205,6 @@ object CoverageGapSpec extends ZIOSpecDefault {
     test("KeySchema with hashKey and sortKey") {
       val ks = KeySchema("pk", "sk")
       assertTrue(ks.hashKey == "pk" && ks.sortKey.contains("sk"))
-    }
-  )
-
-  private val attrMapIterableItemSuite = suite("AttrMap iterable item helpers")(
-    test("getIterableItem decodes a list of nested items") {
-      val inner  = Item("name" -> "Alice")
-      val listAv = ToAttributeValue[List[AttrMap]].toAttributeValue(List(inner))
-      val item   = Item("items" -> listAv)
-      val result = item.getIterableItem[String]("items")(_.get[String]("name"))
-      assertTrue(result == Right(List("Alice")))
-    },
-    test("getOptionalIterableItem Some branch returns Some iterable") {
-      val inner  = Item("name" -> "Bob")
-      val listAv = ToAttributeValue[List[AttrMap]].toAttributeValue(List(inner))
-      val item   = Item("items" -> listAv)
-      val result = item.getOptionalIterableItem[String]("items")(_.get[String]("name"))
-      assertTrue(result == Right(Some(List("Bob"))))
-    },
-    test("getOptionalIterableItem None branch returns None when field absent") {
-      val item   = Item("other" -> "x")
-      val result = item.getOptionalIterableItem[String]("items")(_.get[String]("name"))
-      assertTrue(result == Right(None))
     }
   )
 

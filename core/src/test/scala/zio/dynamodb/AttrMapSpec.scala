@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.dynamodb.DynamoDBError.DecodingError
 import zio.test._
 import zio.test.Assertion.{ equalTo, hasField, isSome, isSubtype }
 
@@ -23,12 +24,9 @@ object AttrMapSpec extends ZIOSpecDefault {
 
   def spec = suite("AttrMap")(
     toAttributeValueSuite,
-    getSuite,
-    getOptionSuite,
-    getItemSuite,
-    getOptionalItemSuite,
-    getIterableItemSuite,
-    getOptionalIterableItemSuite,
+    readFieldSuite,
+    fromItemSuite,
+    readWithFunctionSuite,
     addSuite,
     jMapViewSuite,
     avMapJMapViewSuite
@@ -49,69 +47,118 @@ object AttrMapSpec extends ZIOSpecDefault {
     }
   )
 
-  private val getSuite = suite("get")(
-    test("returns Right when field exists") {
-      val m = Item("id" -> "abc")
-      assertTrue(m.get[String]("id") == Right("abc"))
-    },
-    test("returns Left DecodingError when field not found") {
-      val m = Item("id" -> "abc")
-      assertTrue(m.get[String]("missing").isLeft)
-    },
-    test("returns Left when wrong type") {
-      val m = Item("id" -> "abc")
-      assertTrue(m.get[Int]("id").isLeft)
-    }
-  )
+  private val wrongType = "Expected AttributeValue.Number but found AttributeValue.String"
 
-  private val getOptionSuite = suite("getOption")(
-    test("returns Some(value) when field exists") {
-      val m = Item("flag" -> true)
-      assertTrue(m.getOption[Boolean]("flag").contains(true))
-    },
-    test("returns None when field missing") {
-      val m = Item("id" -> "abc")
-      assertTrue(m.getOption[String]("missing").isEmpty)
-    }
-  )
+  private def message[A](result: Either[DecodingError, A]): Option[String] = result.left.toOption.map(_.message)
 
-  private val getItemSuite = suite("getItem")(
-    test("decodes nested item via function") {
-      val inner = Item("name" -> "bob")
-      val outer = Item("inner" -> inner)
-      assertTrue(outer.getItem[String]("inner")(_.get[String]("name")) == Right("bob"))
+  // get, find and getOrElse differ only in what a missing (or NULL) field gives
+  private val readFieldSuite = suite("get / find / getOrElse")(
+    test("a present field decodes with all three") {
+      val m = Item("n" -> 42)
+      assertTrue(m.get[Int]("n") == Right(42), m.find[Int]("n") == Right(Some(42)), m.getOrElse("n", 7) == Right(42))
     },
-    test("returns Left when nested field missing") {
-      val inner = Item("x" -> "y")
-      val outer = Item("inner" -> inner)
-      assertTrue(outer.getItem[String]("inner")(_.get[String]("missing")).isLeft)
-    }
-  )
-
-  private val getOptionalItemSuite = suite("getOptionalItem")(
-    test("returns Right(Some(...)) when field present and decode succeeds") {
-      val inner = Item("n" -> 42)
-      val outer = Item("inner" -> inner)
-      assertTrue(outer.getOptionalItem[Int]("inner")(_.get[Int]("n")) == Right(Some(42)))
-    },
-    test("returns Right(None) when field absent") {
+    test("a missing field is a Left from get, None from find and the default from getOrElse") {
       val m = Item("id" -> "1")
-      assertTrue(m.getOptionalItem[Int]("missing")(_.get[Int]("n")) == Right(None))
+      assertTrue(
+        message(m.get[Int]("n")).contains("field 'n' not found"),
+        m.find[Int]("n") == Right(None),
+        m.getOrElse("n", 7) == Right(7)
+      )
+    },
+    test("a field stored as NULL is a Left from get, None from find and the default from getOrElse") {
+      val m = Item("n" -> (AttributeValue.Null: AttributeValue))
+      assertTrue(m.get[Int]("n").isLeft, m.find[Int]("n") == Right(None), m.getOrElse("n", 7) == Right(7))
+    },
+    test("a present field of the wrong type is a Left from all three") {
+      val m = Item("n" -> "x")
+      assertTrue(
+        message(m.get[Int]("n")).exists(_.contains(wrongType)),
+        message(m.find[Int]("n")).exists(_.contains(wrongType)),
+        message(m.getOrElse("n", 7)).exists(_.contains(wrongType))
+      )
+    },
+    test("getOrElse evaluates its default only when the field is missing") {
+      val m = Item("n" -> 42)
+      assertTrue(m.getOrElse[Int]("n", throw new IllegalStateException("default evaluated")) == Right(42))
+    },
+    test("get(...).toOption reads a field ignoring any error") {
+      val m = Item("n" -> 42, "s" -> "x")
+      assertTrue(m.get[Int]("n").toOption.contains(42), m.get[Int]("s").toOption.isEmpty)
     }
   )
 
-  private val getIterableItemSuite = suite("getIterableItem")(
-    test("returns Left when field not found") {
-      val outer  = Item("id" -> "1")
-      val result = outer.getIterableItem[Int]("missing")(_.get[Int]("n"))
-      assertTrue(result.isLeft)
+  private final case class Address(street: String, city: String)
+  private object Address {
+    def fromItem(item: AttrMap): Either[DecodingError, Address] =
+      for {
+        street <- item.get[String]("street")
+        city   <- item.get[String]("city")
+      } yield Address(street, city)
+
+    implicit val fromAttributeValue: FromAttributeValue[Address] = FromAttributeValue.fromItem(fromItem)
+  }
+
+  private val address    = Address("1 Main St", "London")
+  private val addressMap = Item("street" -> "1 Main St", "city" -> "London")
+  private val notAMap    = "Expected AttributeValue.Map but found AttributeValue.String"
+
+  private val fromItemSuite = suite("FromAttributeValue.fromItem")(
+    test("reads a nested map as a required or optional field") {
+      val m = Item("address" -> addressMap)
+      assertTrue(
+        m.get[Address]("address") == Right(address),
+        m.find[Address]("address") == Right(Some(address)),
+        m.find[Address]("missing") == Right(None)
+      )
+    },
+    test("reads nested maps in a list and in a map") {
+      val m = Item("list" -> List(addressMap, addressMap), "map" -> Map("home" -> addressMap))
+      assertTrue(
+        m.get[Iterable[Address]]("list").map(_.toList) == Right(List(address, address)),
+        m.get[Map[String, Address]]("map") == Right(Map("home" -> address))
+      )
+    },
+    test("a field that isn't a map is a Left") {
+      val m = Item("address" -> "1 Main St")
+      assertTrue(message(m.find[Address]("address")).exists(_.contains(notAMap)))
+    },
+    test("a failure inside the function comes back as that Left") {
+      val m = Item("address" -> Item("street" -> "1 Main St"))
+      assertTrue(message(m.get[Address]("address")).contains("field 'city' not found"))
+    },
+    test("a present field that isn't a map is a Left from find, not None (#1153)") {
+      val m = Item("address" -> "1 Main St")
+      assertTrue(m.find[Address]("address").isLeft)
     }
   )
 
-  private val getOptionalIterableItemSuite = suite("getOptionalIterableItem")(
-    test("returns Right(None) when field absent") {
+  private val readWithFunctionSuite = suite("get / find with a function")(
+    test("reads a nested map with a method reference") {
+      val m = Item("address" -> addressMap)
+      assertTrue(
+        m.get("address", Address.fromItem) == Right(address),
+        m.find("address", Address.fromItem) == Right(Some(address))
+      )
+    },
+    test("reads a nested map with an inline function") {
+      val m = Item("address" -> addressMap)
+      assertTrue(
+        m.get("address", item => item.get[String]("city")) == Right("London"),
+        m.find("address", item => item.get[String]("city")) == Right(Some("London"))
+      )
+    },
+    test("a missing field is a Left from get and None from find") {
       val m = Item("id" -> "1")
-      assertTrue(m.getOptionalIterableItem[Int]("missing")(_.get[Int]("n")) == Right(None))
+      assertTrue(m.get("address", Address.fromItem).isLeft, m.find("address", Address.fromItem) == Right(None))
+    },
+    test("a field that isn't a map, or a failure inside the function, is a Left from both") {
+      val notMap  = Item("address" -> "1 Main St")
+      val badCity = Item("address" -> Item("street" -> "1 Main St"))
+      assertTrue(
+        message(notMap.get("address", Address.fromItem)).exists(_.contains(notAMap)),
+        message(notMap.find("address", Address.fromItem)).exists(_.contains(notAMap)),
+        message(badCity.find("address", Address.fromItem)).contains("field 'city' not found")
+      )
     }
   )
 

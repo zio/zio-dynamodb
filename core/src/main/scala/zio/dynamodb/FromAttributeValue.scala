@@ -192,6 +192,13 @@ object FromAttributeValue {
     case av                      => Left(DecodingError(s"Error getting AttrMap value. Expected AttributeValue.Map but found ${av.showType}"))
   }
 
+  /**
+   * Reads an `A` from a nested map with `f` - for example `FromAttributeValue.fromItem(Address.fromItem)` - so it can
+   * be read with [[AttrMap.get]] or [[AttrMap.find]], and in a list or a map like any other type.
+   */
+  def fromItem[A](f: AttrMap => Either[DecodingError, A]): FromAttributeValue[A] =
+    (av: AttributeValue) => attrMapFromAttributeValue.fromAttributeValue(av).flatMap(f)
+
   implicit def iterableFromAttributeValue[A](implicit ev: FromAttributeValue[A]): FromAttributeValue[Iterable[A]] = {
     case AttributeValue.List(list) =>
       list.forEach(ev.fromAttributeValue)
