@@ -162,8 +162,8 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
             pair <- interpreter.run(q)
             (ra, rb) = pair
           } yield assertTrue(
-            ra.flatMap(_.getOption[Int]("score")).contains(10) &&
-              rb.flatMap(_.getOption[Int]("score")).contains(20)
+            ra.flatMap(_.get[Int]("score").toOption).contains(10) &&
+              rb.flatMap(_.get[Int]("score").toOption).contains(20)
           )
         }
       },
@@ -180,9 +180,9 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
             triple <- interpreter.run(q)
             (r1, r2, r3) = triple
           } yield assertTrue(
-            r1.flatMap(_.getOption[Int]("v")).contains(1) &&
-              r2.flatMap(_.getOption[Int]("v")).contains(2) &&
-              r3.flatMap(_.getOption[Int]("v")).contains(3)
+            r1.flatMap(_.get[Int]("v").toOption).contains(1) &&
+              r2.flatMap(_.get[Int]("v").toOption).contains(2) &&
+              r3.flatMap(_.get[Int]("v").toOption).contains(3)
           )
         }
       },
@@ -640,7 +640,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
             def idsWhere(ce: ConditionExpression[Any]) =
               interpreter
                 .run(DynamoDBQuery.scan(table, limit = 10).filter(ce))
-                .map(_.items.flatMap(_.getOption[String]("id")).toSet)
+                .map(_.items.flatMap(_.get[String]("id").toOption).toSet)
             for {
               _       <- interpreter.run(DynamoDBQuery.putItem(table, small))
               _       <- interpreter.run(DynamoDBQuery.putItem(table, large))
@@ -1088,7 +1088,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
                          .whereKey($("id").partitionKey === "bob")
                          .startKey(page1.lastEvaluatedKey)
                      )
-            allItems = (page1.items ++ page2.items).map(_.getOption[String]("year"))
+            allItems = (page1.items ++ page2.items).map(_.get[String]("year").toOption)
           } yield assertTrue(
             page1.items.length == 2 &&
               page2.items.length == 1 &&
@@ -1113,7 +1113,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
                     )
             seg0 <- interpreter.run(DynamoDBQuery.scan(table, limit = 100).segment(0, 2))
             seg1 <- interpreter.run(DynamoDBQuery.scan(table, limit = 100).segment(1, 2))
-            allIds = (seg0.items ++ seg1.items).flatMap(_.getOption[String]("id")).toSet
+            allIds = (seg0.items ++ seg1.items).flatMap(_.get[String]("id").toOption).toSet
           } yield assertTrue(
             allIds == ids.toSet &&
               seg0.items.length + seg1.items.length == ids.length
@@ -1146,18 +1146,18 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> "types-all")))
           } yield assertTrue(
             result.exists { r =>
-              r.getOption[Boolean]("bool").contains(true) &&
-              r.getOption[Int]("num").contains(42) &&
-              r.getOption[Set[Int]]("numSet").contains(Set(1, 2, 3)) &&
-              r.getOption[String]("str").contains("hello") &&
-              r.getOption[Set[String]]("strSet").contains(Set("x", "y", "z")) &&
+              r.get[Boolean]("bool").toOption.contains(true) &&
+              r.get[Int]("num").toOption.contains(42) &&
+              r.get[Set[Int]]("numSet").toOption.contains(Set(1, 2, 3)) &&
+              r.get[String]("str").toOption.contains("hello") &&
+              r.get[Set[String]]("strSet").toOption.contains(Set("x", "y", "z")) &&
               r.map
                 .get("list")
                 .collect { case AttributeValue.List(v) =>
                   v.collect { case AttributeValue.Number(n) => n.intValue }.toList
                 }
                 .contains(List(1, 2, 3)) &&
-              r.getOption[Map[String, Boolean]]("map").contains(Map("a" -> true, "b" -> false)) &&
+              r.get[Map[String, Boolean]]("map").toOption.contains(Map("a" -> true, "b" -> false)) &&
               r.map
                 .get("bin")
                 .collect { case AttributeValue.Binary(b) =>
@@ -1400,7 +1400,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
                       )
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> "set-a")))
           } yield {
-            val ns = result.flatMap(_.getOption[Set[Int]]("ns"))
+            val ns = result.flatMap(_.get[Set[Int]]("ns").toOption)
             assertTrue(ns.contains(Set(1, 2, 3, 4)))
           }
         }
@@ -1414,7 +1414,7 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
                       )
             result <- interpreter.run(DynamoDBQuery.getItem(table, PrimaryKey("id" -> "set-b")))
           } yield {
-            val ns = result.flatMap(_.getOption[Set[Int]]("ns"))
+            val ns = result.flatMap(_.get[Set[Int]]("ns").toOption)
             assertTrue(ns.contains(Set(1, 2)))
           }
         }
