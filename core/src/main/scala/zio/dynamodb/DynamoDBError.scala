@@ -195,6 +195,21 @@ object DynamoDBError {
     def ++(other: DecodingError): DecodingError =
       new DecodingError(underlying ++ other.underlying)
 
+    // Put a segment in front of every cause's path, as an error passes out of a field, list element or map entry.
+    // Called only when decoding has failed, so a successful decode pays nothing for paths.
+    private[dynamodb] def atName(name: String): DecodingError = prefixed(DecodingError.PathSegment.Name(name))
+    private[dynamodb] def atIndex(index: Int): DecodingError  = prefixed(DecodingError.PathSegment.Index(index))
+
+    private def prefixed(segment: DecodingError.PathSegment): DecodingError = {
+      val causes = new Array[DecodingError.Cause](underlying.length)
+      var i      = 0
+      while (i < causes.length) {
+        causes(i) = underlying(i).prefixed(segment)
+        i += 1
+      }
+      new DecodingError(causes)
+    }
+
     // Product — required because DynamoDBError extends Product
     def canEqual(other: Any): Boolean  = other.isInstanceOf[DecodingError]
     def productArity: Int              = 1
@@ -208,21 +223,73 @@ object DynamoDBError {
 
   object DecodingError {
 
-    /** One contributing cause within a composite [[DecodingError]]. */
-    sealed trait Cause { def message: String }
+    /** One step of a [[Cause]]'s path: a field or map key, or a list index. */
+    sealed trait PathSegment
+    object PathSegment {
+      final case class Name(name: String) extends PathSegment
+      final case class Index(index: Int)  extends PathSegment
 
-    /** A required field was absent from the DynamoDB item map. */
-    final case class MissingField(field: String) extends Cause {
-      def message: String = s"missing field '$field'"
+      /**
+       * Renders a path as a DynamoDB document path (`address.city`, `orders[1].total`). A name containing `.` or `[`
+       * is quoted (`tags."a.b"`), since unquoted it would read as more than one step.
+       */
+      def render(path: List[PathSegment]): String = {
+        val sb    = new java.lang.StringBuilder
+        var first = true
+        path.foreach {
+          case Name(name)   =>
+            if (!first) sb.append('.')
+            if (name.indexOf('.') >= 0 || name.indexOf('[') >= 0) sb.append('"').append(name).append('"')
+            else sb.append(name)
+            first = false
+          case Index(index) =>
+            sb.append('[').append(index).append(']')
+            first = false
+        }
+        sb.toString
+      }
     }
 
-    /** An attribute value had the wrong DynamoDB type. */
-    final case class TypeMismatch(field: String, expected: String, got: String) extends Cause {
-      def message: String = s"field '$field': expected $expected, got $got"
+    /**
+     * One contributing cause within a composite [[DecodingError]]. `path` says where in the item the problem is (empty
+     * for the value being decoded itself).
+     */
+    sealed trait Cause {
+      def path: List[PathSegment]
+      def message: String
+      private[dynamodb] def prefixed(segment: PathSegment): Cause
     }
 
-    /** General decode failure (catch-all for errors without a dedicated type). */
-    final case class Failure(message: String) extends Cause
+    /** A required field was absent; `path` ends with the field's name. */
+    final case class MissingField(path: List[PathSegment]) extends Cause {
+      def message: String                                         = s"missing field '${PathSegment.render(path)}'"
+      private[dynamodb] def prefixed(segment: PathSegment): Cause = copy(path = segment :: path)
+    }
+    object MissingField {
+      def apply(field: String): MissingField = MissingField(List(PathSegment.Name(field)))
+    }
+
+    /** A value was stored as a different DynamoDB type (`String`, `Number`, `Map`, ...) than the one expected. */
+    final case class TypeMismatch(path: List[PathSegment], expected: String, found: String) extends Cause {
+      def message: String                                         =
+        if (path.isEmpty) s"expected $expected, found $found"
+        else s"field '${PathSegment.render(path)}': expected $expected, found $found"
+      private[dynamodb] def prefixed(segment: PathSegment): Cause = copy(path = segment :: path)
+    }
+    object TypeMismatch {
+      def apply(field: String, expected: String, found: String): TypeMismatch =
+        TypeMismatch(List(PathSegment.Name(field)), expected, found)
+    }
+
+    /** Any other decode failure, described by `detail` (an unknown enum value, a value that doesn't parse, ...). */
+    final case class Failure(path: List[PathSegment], detail: String) extends Cause {
+      def message: String                                         =
+        if (path.isEmpty) detail else s"field '${PathSegment.render(path)}': $detail"
+      private[dynamodb] def prefixed(segment: PathSegment): Cause = copy(path = segment :: path)
+    }
+    object Failure {
+      def apply(detail: String): Failure = Failure(Nil, detail)
+    }
 
     // -- Factories ---------------------------------------------------------
 
@@ -246,8 +313,12 @@ object DynamoDBError {
     def typeMismatch(
       field: String,
       expected: String,
-      got: String
+      found: String
     ): DecodingError =
-      new DecodingError(Array(TypeMismatch(field, expected, got)))
+      new DecodingError(Array(TypeMismatch(field, expected, found)))
+
+    /** A value of the wrong type, before anything outside it has added where it is. */
+    def typeMismatch(expected: String, found: String): DecodingError =
+      new DecodingError(Array(TypeMismatch(Nil, expected, found)))
   }
 }
