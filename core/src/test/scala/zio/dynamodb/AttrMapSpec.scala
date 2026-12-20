@@ -168,7 +168,7 @@ object AttrMapSpec extends ZIOSpecDefault {
       val notMap  = Item("address" -> "1 Main St")
       val badCity = Item("address" -> Item("street" -> "1 Main St"))
       assertTrue(
-        message(notMap.get("address", Address.fromItem)).exists(_.contains(notAMap)),
+        message(notMap.get("    get[AttrMap](field).flatMap(f)address", Address.fromItem)).exists(_.contains(notAMap)),
         message(notMap.find("address", Address.fromItem)).exists(_.contains(notAMap)),
         message(badCity.find("address", Address.fromItem)).contains("field 'city' not found")
       )

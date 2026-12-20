@@ -54,7 +54,7 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
 
   /** Reads a required field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
   def get[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, A] =
-    get(field)(FromAttributeValue.fromItem(f))
+    get[AttrMap](field).flatMap(f)
 
   /**
    * Reads an optional field as `A`: `Right(None)` when it's missing or stored as `NULL`, `Left` when it's present but
@@ -68,7 +68,11 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
 
   /** Reads an optional field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
   def find[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[A]] =
-    find(field)(FromAttributeValue.fromItem(f))
+    find[AttrMap](field) match {
+      case Right(Some(item)) => f(item).map(Some(_))
+      case Right(None)       => Right(None)
+      case Left(error)       => Left(error)
+    }
 
   /**
    * Reads an optional field as `A`: `default` when it's missing or stored as `NULL`, `Left` when it's present but
