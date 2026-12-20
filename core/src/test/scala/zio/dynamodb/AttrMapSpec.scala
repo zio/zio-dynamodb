@@ -131,17 +131,13 @@ object AttrMapSpec extends ZIOSpecDefault {
         m.get[Map[String, Address]]("map") == Right(Map("home" -> address))
       )
     },
-    test("a field that isn't a map is a Left") {
+    test("a present field that isn't a map is a Left from find, not None (#1153)") {
       val m = Item("address" -> "1 Main St")
       assertTrue(message(m.find[Address]("address")).exists(_.contains(notAMap)))
     },
     test("a failure inside the function comes back as that Left") {
       val m = Item("address" -> Item("street" -> "1 Main St"))
       assertTrue(message(m.get[Address]("address")).contains("field 'city' not found"))
-    },
-    test("a present field that isn't a map is a Left from find, not None (#1153)") {
-      val m = Item("address" -> "1 Main St")
-      assertTrue(m.find[Address]("address").isLeft)
     }
   )
 
@@ -168,7 +164,7 @@ object AttrMapSpec extends ZIOSpecDefault {
       val notMap  = Item("address" -> "1 Main St")
       val badCity = Item("address" -> Item("street" -> "1 Main St"))
       assertTrue(
-        message(notMap.get("    get[AttrMap](field).flatMap(f)address", Address.fromItem)).exists(_.contains(notAMap)),
+        message(notMap.get("address", Address.fromItem)).exists(_.contains(notAMap)),
         message(notMap.find("address", Address.fromItem)).exists(_.contains(notAMap)),
         message(badCity.find("address", Address.fromItem)).contains("field 'city' not found")
       )
