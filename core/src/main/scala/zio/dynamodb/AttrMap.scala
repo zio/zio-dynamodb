@@ -43,13 +43,14 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
   def +(t: (String, AttributeValue)): AttrMap = AttrMap(map + t)
 
   /**
-   * Reads a required field as `A`: `Left` when it's missing or doesn't decode as `A`. For an optional field use
-   * [[find]] or [[getOrElse]]; `get(field).toOption` reads a field ignoring any error.
+   * Reads a required field as `A`: `Left` when it's missing, stored as `NULL` (whatever `A` is), or doesn't decode as
+   * `A`. For an optional field use [[find]] or [[getOrElse]]; `get(field).toOption` reads a field ignoring any error.
    */
   def get[A](field: String)(implicit ev: FromAttributeValue[A]): Either[DecodingError, A] =
     map.get(field) match {
-      case Some(av) => ev.fromAttributeValue(av)
-      case None     => Left(DecodingError(s"field '$field' not found"))
+      case Some(AttributeValue.Null) => Left(DecodingError(s"field '$field' is NULL"))
+      case Some(av)                  => ev.fromAttributeValue(av)
+      case None                      => Left(DecodingError(s"field '$field' not found"))
     }
 
   /** Reads a required field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */

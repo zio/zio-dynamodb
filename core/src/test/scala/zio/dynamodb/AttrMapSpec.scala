@@ -69,6 +69,10 @@ object AttrMapSpec extends ZIOSpecDefault {
       val m = Item("n" -> (AttributeValue.Null: AttributeValue))
       assertTrue(m.get[Int]("n").isLeft, m.find[Int]("n") == Right(None), m.getOrElse("n", 7) == Right(7))
     },
+    test("get fails on a field stored as NULL even when asked for an Option") {
+      val m = Item("n" -> (AttributeValue.Null: AttributeValue))
+      assertTrue(message(m.get[Option[Int]]("n")).contains("field 'n' is NULL"))
+    },
     test("a present field of the wrong type is a Left from all three") {
       val m = Item("n" -> "x")
       assertTrue(

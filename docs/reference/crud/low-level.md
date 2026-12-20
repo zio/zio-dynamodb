@@ -55,7 +55,7 @@ field gives; a field stored as a different type is always a `Left`:
 | `find[A](field)` | `Right(None)` | `Left` |
 | `getOrElse(field, default)` | `Right(default)` | `Left` |
 
-For an optional field use `find` or `getOrElse`, not `get[Option[A]]`: `get` fails on a missing field whatever `A` is.
+For an optional field use `find` or `getOrElse`, not `get[Option[A]]`: `get` fails on a missing or `NULL` field whatever `A` is.
 `get[A](field).toOption` reads a field ignoring any error. A nested map is read with a function, either given to
 `get` / `find` directly or turned into a `FromAttributeValue` with `FromAttributeValue.fromItem`, which then also reads
 lists and maps of that type:
