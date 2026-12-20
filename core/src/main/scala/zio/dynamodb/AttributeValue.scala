@@ -40,6 +40,21 @@ sealed trait AttributeValue extends Serializable { self =>
       case _: AttributeValue.String    => "AttributeValue.String"
       case _: AttributeValue.StringSet => "AttributeValue.StringSet"
     }
+
+  /** The DynamoDB type's short name, e.g. `"Number"` or `"StringSet"` - for decode error messages. */
+  private[dynamodb] def typeName: String =
+    self match {
+      case _: AttributeValue.Binary    => "Binary"
+      case _: AttributeValue.BinarySet => "BinarySet"
+      case _: AttributeValue.Bool      => "Boolean"
+      case _: AttributeValue.List      => "List"
+      case _: AttributeValue.Map       => "Map"
+      case _: AttributeValue.Number    => "Number"
+      case _: AttributeValue.NumberSet => "NumberSet"
+      case _: AttributeValue.Null.type => "Null"
+      case _: AttributeValue.String    => "String"
+      case _: AttributeValue.StringSet => "StringSet"
+    }
 }
 
 /** Holds every [[AttributeValue]] case. */

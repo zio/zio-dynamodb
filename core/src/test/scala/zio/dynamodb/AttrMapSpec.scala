@@ -47,7 +47,7 @@ object AttrMapSpec extends ZIOSpecDefault {
     }
   )
 
-  private val wrongType = "Expected AttributeValue.Number but found AttributeValue.String"
+  private val wrongType = "field 'n': expected Number, found String"
 
   private def message[A](result: Either[DecodingError, A]): Option[String] = result.left.toOption.map(_.message)
 
@@ -60,7 +60,7 @@ object AttrMapSpec extends ZIOSpecDefault {
     test("a missing field is a Left from get, None from find and the default from getOrElse") {
       val m = Item("id" -> "1")
       assertTrue(
-        message(m.get[Int]("n")).contains("field 'n' not found"),
+        message(m.get[Int]("n")).contains("missing field 'n'"),
         m.find[Int]("n") == Right(None),
         m.getOrElse("n", 7) == Right(7)
       )
@@ -71,14 +71,14 @@ object AttrMapSpec extends ZIOSpecDefault {
     },
     test("get fails on a field stored as NULL even when asked for an Option") {
       val m = Item("n" -> (AttributeValue.Null: AttributeValue))
-      assertTrue(message(m.get[Option[Int]]("n")).contains("field 'n' is NULL"))
+      assertTrue(message(m.get[Option[Int]]("n")).contains("field 'n': stored as NULL"))
     },
     test("a present field of the wrong type is a Left from all three") {
       val m = Item("n" -> "x")
       assertTrue(
-        message(m.get[Int]("n")).exists(_.contains(wrongType)),
-        message(m.find[Int]("n")).exists(_.contains(wrongType)),
-        message(m.getOrElse("n", 7)).exists(_.contains(wrongType))
+        message(m.get[Int]("n")).contains(wrongType),
+        message(m.find[Int]("n")).contains(wrongType),
+        message(m.getOrElse("n", 7)).contains(wrongType)
       )
     },
     test("getOrElse evaluates its default only when the field is missing") {
@@ -117,7 +117,7 @@ object AttrMapSpec extends ZIOSpecDefault {
 
   private val address    = Address("1 Main St", "London")
   private val addressMap = Item("street" -> "1 Main St", "city" -> "London")
-  private val notAMap    = "Expected AttributeValue.Map but found AttributeValue.String"
+  private val notAMap    = "field 'address': expected Map, found String"
 
   private val fromItemSuite = suite("FromAttributeValue.fromItem")(
     test("reads a nested map as a required or optional field") {
@@ -137,11 +137,22 @@ object AttrMapSpec extends ZIOSpecDefault {
     },
     test("a present field that isn't a map is a Left from find, not None (#1153)") {
       val m = Item("address" -> "1 Main St")
-      assertTrue(message(m.find[Address]("address")).exists(_.contains(notAMap)))
+      assertTrue(message(m.find[Address]("address")).contains(notAMap))
+    },
+    test("an error says where the problem is: a nested field, a map key, a field read by as") {
+      val badCity = Item("address" -> Item("street" -> "1 Main St", "city" -> 1))
+      val badTag  = Item("tags" -> Map("a" -> "x"))
+      val badAge  = Item("id" -> "1", "age" -> "x")
+      assertTrue(
+        message(badCity.find[Address]("address")).contains("field 'address.city': expected String, found Number"),
+        message(badTag.get[Map[String, Int]]("tags")).contains("field 'tags.a': expected Number, found String"),
+        message(badAge.as("id", "age")((id: String, age: Int) => (id, age)))
+          .contains("field 'age': expected Number, found String")
+      )
     },
     test("a failure inside the function comes back as that Left") {
       val m = Item("address" -> Item("street" -> "1 Main St"))
-      assertTrue(message(m.get[Address]("address")).contains("field 'city' not found"))
+      assertTrue(message(m.get[Address]("address")).contains("missing field 'address.city'"))
     }
   )
 
@@ -168,9 +179,9 @@ object AttrMapSpec extends ZIOSpecDefault {
       val notMap  = Item("address" -> "1 Main St")
       val badCity = Item("address" -> Item("street" -> "1 Main St"))
       assertTrue(
-        message(notMap.get("address", Address.fromItem)).exists(_.contains(notAMap)),
-        message(notMap.find("address", Address.fromItem)).exists(_.contains(notAMap)),
-        message(badCity.find("address", Address.fromItem)).contains("field 'city' not found")
+        message(notMap.get("address", Address.fromItem)).contains(notAMap),
+        message(notMap.find("address", Address.fromItem)).contains(notAMap),
+        message(badCity.find("address", Address.fromItem)).contains("missing field 'address.city'")
       )
     }
   )
