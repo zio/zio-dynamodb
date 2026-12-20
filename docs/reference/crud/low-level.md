@@ -44,6 +44,49 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Item]] =
     .execute
 ```
 
+## Reading fields
+
+An `Item` has no schema, so you read each field as the type it's stored as. The getter you pick says what a missing
+field gives; a field stored as a different type is always a `Left`:
+
+| Getter | Field missing (or `NULL`) | Wrong type |
+|---|---|---|
+| `get[A](field)` | `Left` | `Left` |
+| `find[A](field)` | `Right(None)` | `Left` |
+| `getOrElse(field, default)` | `Right(default)` | `Left` |
+
+For an optional field use `find` or `getOrElse`, not `get[Option[A]]`: `get` fails on a missing or `NULL` field whatever `A` is.
+`get[A](field).toOption` reads a field ignoring any error. A nested map is read with a function, either given to
+`get` / `find` directly or turned into a `FromAttributeValue` with `FromAttributeValue.fromItem`, which then also reads
+lists and maps of that type:
+
+```scala mdoc:compile-only
+import zio.dynamodb._
+import zio.dynamodb.DynamoDBError.DecodingError
+
+final case class Address(street: String, city: String)
+object Address {
+  def fromItem(item: Item): Either[DecodingError, Address] =
+    for {
+      street <- item.get[String]("street")
+      city   <- item.get[String]("city")
+    } yield Address(street, city)
+
+  implicit val fromAttributeValue: FromAttributeValue[Address] = FromAttributeValue.fromItem(fromItem)
+}
+
+final case class Customer(id: String, age: Option[Int], address: Option[Address], previous: Iterable[Address], tags: Set[String])
+
+def customer(item: Item): Either[DecodingError, Customer] =
+  for {
+    id       <- item.get[String]("id")
+    age      <- item.find[Int]("age")
+    address  <- item.find[Address]("address")             // or item.find("address", Address.fromItem)
+    previous <- item.get[Iterable[Address]]("previous")
+    tags     <- item.getOrElse("tags", Set.empty[String])
+  } yield Customer(id, age, address, previous, tags)
+```
+
 ## Put
 
 ```scala mdoc:compile-only
@@ -241,7 +284,7 @@ sub-operation (code, optional message, and the conflicting item if
 
 By default both APIs store a value in the same format, so either can find and read what the other wrote. Pass the value
 itself, not a string you format: an `Instant`, for example, is stored with nine fraction digits, which its `toString`
-often leaves out. Read a value as the type it's stored as: a set as a `Set`, such as `getOption[Set[Int]]`, and a list
+often leaves out. Read a value as the type it's stored as: a set as a `Set`, such as `get[Set[Int]]`, and a list
 as an `Iterable`.
 
 ```scala mdoc:compile-only

@@ -253,7 +253,11 @@ object ConditionExpressionSpec extends ZIOSpecDefault {
     test("compared with another size") {
       assertTrue(
         expr(tagsPE.size === namePE.size) == "(size(#n0)) = (size(#n1))",
-        expr(tagsPE.size > namePE.size) == "(size(#n0)) > (size(#n1))"
+        expr(tagsPE.size <> namePE.size) == "(size(#n0)) <> (size(#n1))",
+        expr(tagsPE.size < namePE.size) == "(size(#n0)) < (size(#n1))",
+        expr(tagsPE.size <= namePE.size) == "(size(#n0)) <= (size(#n1))",
+        expr(tagsPE.size > namePE.size) == "(size(#n0)) > (size(#n1))",
+        expr(tagsPE.size >= namePE.size) == "(size(#n0)) >= (size(#n1))"
       )
     },
     test("between") {

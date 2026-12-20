@@ -22,6 +22,7 @@ import Utils.ListUtils
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.{ HashMap => JHashMap }
+import scala.annotation.implicitNotFound
 
 /**
  * The decode-side counterpart to [[ToAttributeValue]] — converts a wire-level
@@ -30,6 +31,11 @@ import java.util.{ HashMap => JHashMap }
  * native DynamoDB set type are provided implicitly; write a custom instance for an
  * application-specific type rather than decoding to a supported type and converting after.
  */
+@implicitNotFound(
+  "No FromAttributeValue[${A}]: a field can't be read as ${A}. If ${A} comes from an untyped default such as " +
+    "None or Nil, give the default a type (Set.empty[String]) or give the getter one (getOrElse[Set[String]](...)). " +
+    "For a type of your own read from a nested map, define one with FromAttributeValue.fromItem"
+)
 trait FromAttributeValue[A] {
   def fromAttributeValue(av: AttributeValue): Either[DecodingError, A]
 }
@@ -191,6 +197,13 @@ object FromAttributeValue {
       Right(AttrMap.fromJavaMap(jm))
     case av                      => Left(DecodingError(s"Error getting AttrMap value. Expected AttributeValue.Map but found ${av.showType}"))
   }
+
+  /**
+   * Reads an `A` from a nested map with `f` - for example `FromAttributeValue.fromItem(Address.fromItem)` - so it can
+   * be read with [[AttrMap.get]] or [[AttrMap.find]], and in a list or a map like any other type.
+   */
+  def fromItem[A](f: AttrMap => Either[DecodingError, A]): FromAttributeValue[A] =
+    (av: AttributeValue) => attrMapFromAttributeValue.fromAttributeValue(av).flatMap(f)
 
   implicit def iterableFromAttributeValue[A](implicit ev: FromAttributeValue[A]): FromAttributeValue[Iterable[A]] = {
     case AttributeValue.List(list) =>

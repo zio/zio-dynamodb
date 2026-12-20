@@ -17,7 +17,6 @@
 package zio.dynamodb
 
 import zio.dynamodb.DynamoDBError.DecodingError
-import Utils.ListUtils
 
 import java.util.{ HashMap => JHashMap }
 
@@ -43,44 +42,48 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
 
   def +(t: (String, AttributeValue)): AttrMap = AttrMap(map + t)
 
-  /** `Left` when the field is missing or doesn't decode as `A`. */
+  /**
+   * Reads a required field as `A`: `Left` when it's missing, stored as `NULL` (whatever `A` is), or doesn't decode as
+   * `A`. For an optional field use [[find]] or [[getOrElse]]; `get(field).toOption` reads a field ignoring any error.
+   */
   def get[A](field: String)(implicit ev: FromAttributeValue[A]): Either[DecodingError, A] =
-    map
-      .get(field)
-      .toRight(DecodingError(s"field '$field' not found"))
-      .flatMap(ev.fromAttributeValue)
+    map.get(field) match {
+      case Some(AttributeValue.Null) => Left(DecodingError(s"field '$field' is NULL"))
+      case Some(av)                  => ev.fromAttributeValue(av)
+      case None                      => Left(DecodingError(s"field '$field' not found"))
+    }
 
-  /** `None` when the field is missing or doesn't decode as `A` - use [[get]] to tell them apart. */
-  def getOption[A](field: String)(implicit ev: FromAttributeValue[A]): Option[A] =
-    get(field).toOption
+  /** Reads a required field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
+  def get[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, A] =
+    get[AttrMap](field).flatMap(f)
 
-  /** Decodes the nested map at `field` with `f`. */
-  def getItem[A](field: String)(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, A] =
-    get[Item](field).flatMap(item => f(item))
+  /**
+   * Reads an optional field as `A`: `Right(None)` when it's missing or stored as `NULL`, `Left` when it's present but
+   * doesn't decode as `A`.
+   */
+  def find[A](field: String)(implicit ev: FromAttributeValue[A]): Either[DecodingError, Option[A]] =
+    map.get(field) match {
+      case None | Some(AttributeValue.Null) => Right(None)
+      case Some(av)                         => ev.fromAttributeValue(av).map(Some(_))
+    }
 
-  /** Like [[getItem]], but `Right(None)` when the field is missing or isn't a map. */
-  def getOptionalItem[A](
-    field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[A]] =
-    getOption[Item](field).fold[Either[DecodingError, Option[A]]](Right(None))(item => f(item).map(Some(_)))
+  /** Reads an optional field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
+  def find[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[A]] =
+    find[AttrMap](field) match {
+      case Right(Some(item)) => f(item).map(Some(_))
+      case Right(None)       => Right(None)
+      case Left(error)       => Left(error)
+    }
 
-  /** Decodes each map in the list at `field` with `f`. */
-  def getIterableItem[A](
-    field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Iterable[A]] =
-    get[Iterable[Item]](field).flatMap[DecodingError, Iterable[A]](xs => xs.forEach(f))
-
-  /** Like [[getIterableItem]], but `Right(None)` when the field is missing or isn't a list of maps. */
-  def getOptionalIterableItem[A](
-    field: String
-  )(f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[Iterable[A]]] = {
-    def maybeTransform(maybeItems: Option[Iterable[Item]]): Either[DecodingError, Option[Iterable[A]]] =
-      maybeItems match {
-        case None     => Right(None)
-        case Some(xs) => xs.forEach(f).map(Some(_))
-      }
-    maybeTransform(getOption[Iterable[Item]](field))
-  }
+  /**
+   * Reads an optional field as `A`: `default` when it's missing or stored as `NULL`, `Left` when it's present but
+   * doesn't decode as `A`.
+   */
+  def getOrElse[A](field: String, default: => A)(implicit ev: FromAttributeValue[A]): Either[DecodingError, A] =
+    map.get(field) match {
+      case None | Some(AttributeValue.Null) => Right(default)
+      case Some(av)                         => ev.fromAttributeValue(av)
+    }
 }
 
 object AttrMap extends GeneratedAttrMapApplies {

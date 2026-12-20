@@ -122,7 +122,7 @@ object InstantOrderingSpec extends DynamoDBLocalSpec {
         withEvents(name => DdbExprApi.Table[Event](name)) { (_, name, interp) =>
           interp
             .run(DynamoDBQuery.getItem(name, PrimaryKey("userId" -> "u", "createdAt" -> midnight)))
-            .map(item => assertTrue(item.flatMap(_.getOption[Instant]("updatedAt")).contains(midnight)))
+            .map(item => assertTrue(item.flatMap(_.get[Instant]("updatedAt").toOption).contains(midnight)))
         }
       },
       test("with the 2.x format a range misses part of the boundary's second, unless the bound is a nanosecond later") {

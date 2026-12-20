@@ -52,7 +52,7 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
           def ids(filter: ConditionExpression[Any]): Task[Set[String]] =
             interp
               .run(DynamoDBQuery.scan(name, 10).filter(filter))
-              .map(_.items.flatMap(_.getOption[String]("id")).toSet)
+              .map(_.items.flatMap(_.get[String]("id").toOption).toSet)
           for {
             _        <-
               ZIO.foreachDiscard(List(low, high))(r => interp.run(DdbExprApi.put(DdbExprApi.Table[Reading](name), r)))
@@ -66,8 +66,8 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
             ordered == Set("high"),
             contains == Set("low"),
             ratio == Set("low"),
-            item.flatMap(_.getOption[Byte]("level")).contains(low.level),
-            item.flatMap(_.getOption[Set[Byte]]("levels")).contains(low.levels)
+            item.flatMap(_.get[Byte]("level").toOption).contains(low.level),
+            item.flatMap(_.get[Set[Byte]]("levels").toOption).contains(low.levels)
           )
         }
       },
