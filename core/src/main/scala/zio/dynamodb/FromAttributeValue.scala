@@ -22,6 +22,7 @@ import Utils.ListUtils
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.{ HashMap => JHashMap }
+import scala.annotation.implicitNotFound
 
 /**
  * The decode-side counterpart to [[ToAttributeValue]] — converts a wire-level
@@ -30,6 +31,11 @@ import java.util.{ HashMap => JHashMap }
  * native DynamoDB set type are provided implicitly; write a custom instance for an
  * application-specific type rather than decoding to a supported type and converting after.
  */
+@implicitNotFound(
+  "No FromAttributeValue[${A}]: a field can't be read as ${A}. If ${A} comes from an untyped default such as " +
+    "None or Nil, give the default a type (Set.empty[String]) or give the getter one (getOrElse[Set[String]](...)). " +
+    "For a type of your own read from a nested map, define one with FromAttributeValue.fromItem"
+)
 trait FromAttributeValue[A] {
   def fromAttributeValue(av: AttributeValue): Either[DecodingError, A]
 }

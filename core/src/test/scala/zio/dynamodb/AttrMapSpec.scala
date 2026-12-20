@@ -81,6 +81,19 @@ object AttrMapSpec extends ZIOSpecDefault {
       val m = Item("n" -> 42)
       assertTrue(m.getOrElse[Int]("n", throw new IllegalStateException("default evaluated")) == Right(42))
     },
+    test("a type with no FromAttributeValue fails to compile with a message saying how to give it one") {
+      for {
+        untypedNone  <- typeCheck("""Item("n" -> 1).getOrElse("n", None)""")
+        untypedNil   <- typeCheck("""Item("n" -> 1).getOrElse("tags", Nil)""")
+        typedDefault <- typeCheck("""Item("n" -> 1).getOrElse("tags", Set.empty[String])""")
+        ownType      <- typeCheck("""Item("n" -> 1).find[java.util.UUID]("id")""")
+      } yield assertTrue(
+        untypedNone.left.exists(_.contains("give the default a type")),
+        untypedNil.left.exists(_.contains("give the default a type")),
+        typedDefault.isRight,
+        ownType.left.exists(_.contains("FromAttributeValue.fromItem"))
+      )
+    },
     test("get(...).toOption reads a field ignoring any error") {
       val m = Item("n" -> 42, "s" -> "x")
       assertTrue(m.get[Int]("n").toOption.contains(42), m.get[Int]("s").toOption.isEmpty)
