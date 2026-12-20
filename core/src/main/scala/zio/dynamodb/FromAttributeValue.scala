@@ -17,11 +17,11 @@
 package zio.dynamodb
 
 import zio.dynamodb.DynamoDBError.DecodingError
-import Utils.ListUtils
 
 import java.time.Instant
 import java.time.format.DateTimeParseException
 import java.util.{ HashMap => JHashMap }
+import scala.collection.Factory
 import scala.annotation.implicitNotFound
 
 /**
@@ -41,7 +41,7 @@ trait FromAttributeValue[A] {
 }
 
 /** Built-in [[FromAttributeValue]] instances for primitives, collections, and `Option`. */
-object FromAttributeValue {
+object FromAttributeValue extends FromAttributeValueLowPriority {
 
   def apply[A](implicit from: FromAttributeValue[A]): FromAttributeValue[A] = from
 
@@ -76,6 +76,24 @@ object FromAttributeValue {
     case AttributeValue.BinarySet(set) => Right(set)
     case av                            =>
       Left(DecodingError.typeMismatch("BinarySet", av.typeName))
+  }
+
+  // Any other collection of bytes, and of byte collections, is read from a Binary / BinarySet - the forms
+  // ToAttributeValue writes them as. Iterable[Byte] and Iterable[Iterable[Byte]] above return the stored value
+  // without copying.
+  implicit def binaryCollectionFromAttributeValue[Col[_]](implicit
+    factory: Factory[Byte, Col[Byte]]
+  ): FromAttributeValue[Col[Byte]] = {
+    case AttributeValue.Binary(b) => Right(factory.fromSpecific(b))
+    case av                       => Left(DecodingError.typeMismatch("Binary", av.typeName))
+  }
+
+  implicit def binarySetCollectionFromAttributeValue[Col1[_], Col2[_]](implicit
+    outer: Factory[Col2[Byte], Col1[Col2[Byte]]],
+    inner: Factory[Byte, Col2[Byte]]
+  ): FromAttributeValue[Col1[Col2[Byte]]] = {
+    case AttributeValue.BinarySet(set) => Right(outer.fromSpecific(set.iterator.map(inner.fromSpecific)))
+    case av                            => Left(DecodingError.typeMismatch("BinarySet", av.typeName))
   }
 
   implicit val booleanFromAttributeValue: FromAttributeValue[Boolean] = {
@@ -160,15 +178,26 @@ object FromAttributeValue {
   }
 
   implicit def mapFromAttributeValue[A](implicit ev: FromAttributeValue[A]): FromAttributeValue[Map[String, A]] = {
-    case AttributeValue.Map(map) =>
-      map.toList.forEach { case (avK, avV) =>
-        ev.fromAttributeValue(avV) match {
-          case Right(v)    => Right((avK.value, v))
-          case Left(error) => Left(error.atName(avK.value))
-        }
-      }
-        .map(_.toMap)
+    case AttributeValue.Map(map) => decodeMap(map, ev)
     case av                      => Left(DecodingError.typeMismatch("Map", av.typeName))
+  }
+
+  // Built in one pass; every entry that doesn't decode is reported, with its key.
+  private def decodeMap[A](
+    map: Map[AttributeValue.String, AttributeValue],
+    ev: FromAttributeValue[A]
+  ): Either[DecodingError, Map[String, A]] = {
+    val builder              = Map.newBuilder[String, A]
+    var error: DecodingError = null
+    val it                   = map.iterator
+    while (it.hasNext) {
+      val (key, av) = it.next()
+      ev.fromAttributeValue(av) match {
+        case Right(a) => if (error eq null) builder += ((key.value, a))
+        case Left(e)  => error = if (error eq null) e.atName(key.value) else error ++ e.atName(key.value)
+      }
+    }
+    if (error eq null) Right(builder.result()) else Left(error)
   }
 
   implicit def stringSetFromAttributeValue: FromAttributeValue[Set[String]] = {
@@ -204,11 +233,38 @@ object FromAttributeValue {
   def fromItem[A](f: AttrMap => Either[DecodingError, A]): FromAttributeValue[A] =
     (av: AttributeValue) => attrMapFromAttributeValue.fromAttributeValue(av).flatMap(f)
 
-  implicit def iterableFromAttributeValue[A](implicit ev: FromAttributeValue[A]): FromAttributeValue[Iterable[A]] = {
-    case AttributeValue.List(list) =>
-      list.forEach(ev.fromAttributeValue)
-    case av                        =>
-      Left(DecodingError.typeMismatch("List", av.typeName))
-  }
+}
 
+trait FromAttributeValueLowPriority {
+
+  // Any other collection (List, Vector, Seq, Iterable, Chunk, ...) is read from a List, built in one pass. Every
+  // element that doesn't decode is reported, with its index. Low priority so the set and byte instances win.
+  implicit def collectionFromAttributeValue[Col[_], A](implicit
+    element: FromAttributeValue[A],
+    factory: Factory[A, Col[A]]
+  ): FromAttributeValue[Col[A]] = {
+    case AttributeValue.List(list) => FromAttributeValueLowPriority.decodeList(list, element, factory)
+    case av                        => Left(DecodingError.typeMismatch("List", av.typeName))
+  }
+}
+
+private object FromAttributeValueLowPriority {
+  def decodeList[A, C](
+    list: Iterable[AttributeValue],
+    element: FromAttributeValue[A],
+    factory: Factory[A, C]
+  ): Either[DecodingError, C] = {
+    val builder              = factory.newBuilder
+    var error: DecodingError = null
+    val it                   = list.iterator
+    var index                = 0
+    while (it.hasNext) {
+      element.fromAttributeValue(it.next()) match {
+        case Right(a) => if (error eq null) builder += a
+        case Left(e)  => error = if (error eq null) e.atIndex(index) else error ++ e.atIndex(index)
+      }
+      index += 1
+    }
+    if (error eq null) Right(builder.result()) else Left(error)
+  }
 }
