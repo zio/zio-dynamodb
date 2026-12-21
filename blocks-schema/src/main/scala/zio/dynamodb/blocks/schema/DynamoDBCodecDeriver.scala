@@ -215,39 +215,40 @@ object DynamoDBCodecDeriver
           } else DynamicValue.bigDecimal(bd)
           Right(dv)
         case av: AttributeValue.List                  =>
-          val builder = ChunkBuilder.make[DynamicValue]()
-          val it      = av.value.iterator
-          val errors  = new ArrayBuffer[DecodingError.Cause]
+          val builder                         = ChunkBuilder.make[DynamicValue]()
+          val it                              = av.value.iterator
+          var errors: DecodingError.Collector = null
+          var index                           = 0
           while (it.hasNext) {
-            val item = it.next()
-            decoder(item) match {
-              case Right(dv) => builder.addOne(dv)
-              case Left(err) => errors.addAll(err.causes)
+            decoder(it.next()) match {
+              case Right(dv) => if (errors eq null) builder.addOne(dv)
+              case Left(err) =>
+                if (errors eq null) errors = new DecodingError.Collector
+                errors.addAtIndex(err, index)
             }
+            index += 1
           }
-          if (errors.isEmpty)
-            Right(new DynamicValue.Sequence(builder.result()))
-          else
-            Left(DecodingError(errors.toArray))
+          if (errors eq null) Right(new DynamicValue.Sequence(builder.result()))
+          else Left(errors.result())
         case av: AttributeValue.Bool                  =>
           Right(DynamicValue.boolean(av.value))
         case av: AttributeValue.Map                   =>
-          val builder = ChunkBuilder.make[(String, DynamicValue)]()
-          val it      = av.value.iterator
-          val errors  = new ArrayBuffer[DecodingError.Cause]
+          val builder                         = ChunkBuilder.make[(String, DynamicValue)]()
+          val it                              = av.value.iterator
+          var errors: DecodingError.Collector = null
           while (it.hasNext) {
             val kv = it.next()
             decoder(kv._2) match {
-              case Right(dv) => builder.addOne((kv._1.value, dv))
-              case Left(err) => errors.addAll(err.causes)
+              case Right(dv) => if (errors eq null) builder.addOne((kv._1.value, dv))
+              case Left(err) =>
+                if (errors eq null) errors = new DecodingError.Collector
+                errors.addAtName(err, kv._1.value)
             }
           }
-          if (errors.isEmpty)
-            Right(new DynamicValue.Record(builder.result()))
-          else
-            Left(DecodingError(errors.toArray))
+          if (errors eq null) Right(new DynamicValue.Record(builder.result()))
+          else Left(errors.result())
         case av                                       =>
-          Left(DecodingError(s"Unknown AttributeValue type:${av.showType}"))
+          Left(DecodingError.failure(s"a ${av.typeName} can't be read as a DynamicValue"))
       }
 
     }
@@ -281,34 +282,39 @@ object DynamoDBCodecDeriver
 
       override def decoder: Decoder[Json] = {
         case av: AttributeValue.Map    =>
-          val errors = new ArrayBuffer[DecodingError.Cause]
-          val b      = ChunkBuilder.make[(String, Json)]()
-          val it     = av.value.iterator
+          var errors: DecodingError.Collector = null
+          val b                               = ChunkBuilder.make[(String, Json)]()
+          val it                              = av.value.iterator
           while (it.hasNext) {
             val kv = it.next()
             decoder(kv._2) match {
-              case Right(j)  => b.addOne((kv._1.value, j))
-              case Left(err) => errors.addAll(err.causes)
+              case Right(j)  => if (errors eq null) b.addOne((kv._1.value, j))
+              case Left(err) =>
+                if (errors eq null) errors = new DecodingError.Collector
+                errors.addAtName(err, kv._1.value)
             }
           }
-          if (errors.isEmpty) Right(new Json.Object(b.result()))
-          else Left(DecodingError(errors.toArray))
+          if (errors eq null) Right(new Json.Object(b.result())) else Left(errors.result())
         case av: AttributeValue.List   =>
-          val errors = new ArrayBuffer[DecodingError.Cause]
-          val b      = ChunkBuilder.make[Json]()
-          val it     = av.value.iterator
-          while (it.hasNext)
+          var errors: DecodingError.Collector = null
+          val b                               = ChunkBuilder.make[Json]()
+          val it                              = av.value.iterator
+          var index                           = 0
+          while (it.hasNext) {
             decoder(it.next()) match {
-              case Right(j)  => b.addOne(j)
-              case Left(err) => errors.addAll(err.causes)
+              case Right(j)  => if (errors eq null) b.addOne(j)
+              case Left(err) =>
+                if (errors eq null) errors = new DecodingError.Collector
+                errors.addAtIndex(err, index)
             }
-          if (errors.isEmpty) Right(new Json.Array(b.result()))
-          else Left(DecodingError(errors.toArray))
+            index += 1
+          }
+          if (errors eq null) Right(new Json.Array(b.result())) else Left(errors.result())
         case av: AttributeValue.String => Right(new Json.String(av.value))
         case av: AttributeValue.Number => Right(Json.Number(av.value))
         case av: AttributeValue.Bool   => Right(Json.Boolean(av.value))
         case AttributeValue.Null       => Right(Json.Null)
-        case av                        => Left(DecodingError(s"Cannot decode ${av.showType} as Json"))
+        case av                        => Left(DecodingError.failure(s"a ${av.typeName} can't be read as Json"))
       }
     }
 }
@@ -598,66 +604,74 @@ class DynamoDBCodecDeriver private (
           }
 
           override def decoder: Decoder[A] = { (av: AttributeValue) =>
-            val regs                 = Registers(usedRegisters)
-            var error: DecodingError = null
+            val regs                            = Registers(usedRegisters)
+            var errors: DecodingError.Collector = null
 
-            def accumulate(e: DecodingError): Unit =
-              error = if (error == null) e else error ++ e
+            def accumulate(e: DecodingError): Unit = {
+              if (errors eq null) errors = new DecodingError.Collector
+              errors.add(e)
+            }
 
-            def setValue(field: FieldInfo, value: AttributeValue): Unit =
+            // `index` is the element's position in the stored List, or -1 in the legacy format, which has none.
+            def elementError(e: DecodingError, index: Int): Unit = {
+              if (errors eq null) errors = new DecodingError.Collector
+              if (index < 0) errors.add(e) else errors.addAtIndex(e, index)
+            }
+
+            def setValue(field: FieldInfo, value: AttributeValue, index: Int): Unit =
               field.getValueType match {
                 case DynamoDBCodec.intType     =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Int]].decoder(value) match {
                     case Right(v)  => regs.setInt(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.longType    =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Long]].decoder(value) match {
                     case Right(v)  => regs.setLong(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.booleanType =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Boolean]].decoder(value) match {
                     case Right(v)  => regs.setBoolean(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.byteType    =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Byte]].decoder(value) match {
                     case Right(v)  => regs.setByte(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.charType    =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Char]].decoder(value) match {
                     case Right(v)  => regs.setChar(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.shortType   =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Short]].decoder(value) match {
                     case Right(v)  => regs.setShort(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.floatType   =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Float]].decoder(value) match {
                     case Right(v)  => regs.setFloat(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.doubleType  =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[Double]].decoder(value) match {
                     case Right(v)  => regs.setDouble(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
                 case DynamoDBCodec.unitType    =>
                   // Unit fields occupy no register. The default codec accepts any value, as before; an
                   // override's decoder still runs so it can reject the attribute.
                   if (field.getCodec ne unitCodec)
                     field.getCodec.asInstanceOf[DynamoDBCodec[Unit]].decoder(value) match {
-                      case Left(err) => accumulate(err)
+                      case Left(err) => elementError(err, index)
                       case _         => ()
                     }
                 case DynamoDBCodec.objectType  =>
                   field.getCodec.asInstanceOf[DynamoDBCodec[AnyRef]].decoder(value) match {
                     case Right(v)  => regs.setObject(field.offset, v)
-                    case Left(err) => accumulate(err)
+                    case Left(err) => elementError(err, index)
                   }
               }
 
@@ -672,25 +686,28 @@ class DynamoDBCodecDeriver private (
                 avList match {
                   case Chunk(avRest, avLastElement) =>
                     val field          = fieldInfos(count)
-                    setValue(field, avLastElement)
+                    setValue(field, avLastElement, -1)
                     val isNotFinalPair = count > 1
                     avRest match {
                       case l: AttributeValue.List if isNotFinalPair =>
                         setRegisterValueForLastElement(Chunk.fromIterable(l.value), count - 1)
                       case avFirst                                  =>
                         val field = fieldInfos(count - 1) // skip to first element in list
-                        setValue(field, avFirst)
+                        setValue(field, avFirst, -1)
                     }
-                  case _                            => accumulate(DecodingError.failure(s"Expected list size of 2 but found $len"))
+                  case _                            =>
+                    accumulate(
+                      DecodingError.failure(s"a tuple stored in the 2.x format is a List of 2, found $len elements")
+                    )
                 }
               }
 
               setRegisterValueForLastElement(Chunk.fromIterable(av.value), len - 1)
 
-              if (error == null) {
+              if (errors eq null) {
                 val a = constructor.construct(regs, RegisterOffset.Zero)
                 Right(a)
-              } else Left(error)
+              } else Left(errors.result())
 
             }
 
@@ -702,19 +719,19 @@ class DynamoDBCodecDeriver private (
                   val field = fieldInfos(idx)
                   val value = it.next()
 
-                  setValue(field, value)
+                  setValue(field, value, idx)
                   idx += 1
                 } // end while
-                if (error == null) {
+                if (errors eq null) {
                   val a = constructor.construct(regs, RegisterOffset.Zero)
                   Right(a)
                 } else if (schema1TupleCompat != Schema1Compat.ReadNewWriteNew) {
-                  error = null
+                  errors = null
                   decodeLegacy(avList)
                 } else
-                  Left(error)
+                  Left(errors.result())
               case av: AttributeValue          =>
-                Left(DecodingError(s"Expected List attribute value but got: ${av.showType}"))
+                Left(DecodingError.typeMismatch("List", av.typeName))
             }
           }
         }
@@ -895,12 +912,19 @@ class DynamoDBCodecDeriver private (
               val len = fields.length
 
               (av: AttributeValue) => {
-                var idx                  = 0
-                val regs                 = Registers(usedRegisters)
-                var error: DecodingError = null
+                var idx                             = 0
+                val regs                            = Registers(usedRegisters)
+                var errors: DecodingError.Collector = null
 
-                def accumulate(e: DecodingError): Unit =
-                  error = if (error == null) e else error ++ e
+                def accumulate(e: DecodingError): Unit = {
+                  if (errors eq null) errors = new DecodingError.Collector
+                  errors.add(e)
+                }
+
+                def fieldError(e: DecodingError, name: String): Unit = {
+                  if (errors eq null) errors = new DecodingError.Collector
+                  errors.addAtName(e, name)
+                }
 
                 av match {
                   case avMap: AttributeValue.Map =>
@@ -913,7 +937,7 @@ class DynamoDBCodecDeriver private (
                           !knownFields.containsKey(keyStr) &&
                           ((discriminatorField eq null) || discriminatorField.name != keyStr)
                         )
-                          accumulate(DecodingError.failure(s"Unknown field '$keyStr'"))
+                          fieldError(DecodingError.failure("unknown field"), keyStr)
                       }
                     }
                     while (idx < len) {
@@ -930,66 +954,66 @@ class DynamoDBCodecDeriver private (
                             case DynamoDBCodec.intType     =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Int]].decoder(av) match {
                                 case Right(value) => regs.setInt(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.longType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Long]].decoder(av) match {
                                 case Right(value) => regs.setLong(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.booleanType =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Boolean]].decoder(av) match {
                                 case Right(value) => regs.setBoolean(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.byteType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Byte]].decoder(av) match {
                                 case Right(value) => regs.setByte(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.charType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Char]].decoder(av) match {
                                 case Right(value) => regs.setChar(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.shortType   =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Short]].decoder(av) match {
                                 case Right(value) => regs.setShort(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.floatType   =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Float]].decoder(av) match {
                                 case Right(value) => regs.setFloat(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.doubleType  =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Double]].decoder(av) match {
                                 case Right(value) => regs.setDouble(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                             case DynamoDBCodec.unitType    =>
                               // As for tuples: no register, but an override's decoder can reject the value.
                               if (field.getCodec ne unitCodec)
                                 field.getCodec.asInstanceOf[DynamoDBCodec[Unit]].decoder(av) match {
-                                  case Left(err) => accumulate(err)
+                                  case Left(err) => fieldError(err, name)
                                   case _         => ()
                                 }
                             case DynamoDBCodec.objectType  =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[AnyRef]].decoder(av) match {
                                 case Right(value) => regs.setObject(offset, value)
-                                case Left(err)    => accumulate(err)
+                                case Left(err)    => fieldError(err, name)
                               }
                           }
                       } // if nonTransient
                       idx += 1
                     } // end while
-                    if (error == null) {
+                    if (errors eq null) {
                       val a = constructor.construct(regs, RegisterOffset.Zero)
                       Right(a)
-                    } else Left(error)
+                    } else Left(errors.result())
 
                   case av: AttributeValue =>
-                    Left(DecodingError(s"Expected Map attribute value but got: ${av.showType}"))
+                    Left(DecodingError.typeMismatch("Map", av.typeName))
                 }
               }
             }
@@ -1156,7 +1180,7 @@ class DynamoDBCodecDeriver private (
                   Right(a)
                 }
               case av                          =>
-                Left(DecodingError(s"expected String for enum, got ${av.showType}"))
+                Left(DecodingError.typeMismatch("String", av.typeName))
             }
           }
         }
@@ -1223,19 +1247,15 @@ class DynamoDBCodecDeriver private (
                             if (caseInfo ne null)
                               caseInfo.codec.decoder(av)
                             else
-                              Left(DecodingError(s"Discriminator case for $discriminatorValue not found"))
+                              Left(DecodingError.failure(s"unknown case '$discriminatorValue'").atName(fieldName))
                           case Some(other)                                     =>
-                            Left(
-                              DecodingError(
-                                s"Expected discriminator field '$fieldName' to be an AttributeValue.String but found ${other.showType}"
-                              )
-                            )
+                            Left(DecodingError.typeMismatch("String", other.typeName).atName(fieldName))
                           case None                                            =>
-                            Left(DecodingError(s"Missing discriminator field '$fieldName'"))
+                            Left(DecodingError.missingField(fieldName))
                         }
 
                       case av =>
-                        Left(DecodingError(s"Expected an AttributeValue.Map but found ${av.showType}"))
+                        Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
 
                   }.asInstanceOf[Decoder[A]]
@@ -1294,7 +1314,7 @@ class DynamoDBCodecDeriver private (
                       }
 
                       if (rtrn eq null)
-                        Left(DecodingError("All sub type decoders failed for AttributeValue.Map"))
+                        Left(DecodingError.failure("matches none of the cases"))
                       else
                         rtrn
                     }
@@ -1361,11 +1381,15 @@ class DynamoDBCodecDeriver private (
                           val (key, avInner) = it.next()
                           val caseLeafInfo   = caseMap.get(key.value)
                           if (caseLeafInfo ne null)
-                            caseLeafInfo.codec.decoder(avInner)
-                          else Left(DecodingError(s"Case ${key.value} not found for Variant"))
-                        } else Left(DecodingError(s"Can't decode an empty AttributeValue.Map"))
+                            caseLeafInfo.codec.decoder(avInner) match {
+                              case Left(e) => Left(e.atName(key.value))
+                              case right   => right
+                            }
+                          else Left(DecodingError.failure(s"unknown case '${key.value}'"))
+                        } else
+                          Left(DecodingError.failure("a variant is stored as a Map with one entry, found an empty Map"))
                       case av                    =>
-                        Left(DecodingError(s"Unexpected AttributeValue ${av.showType}"))
+                        Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
                   }.asInstanceOf[Decoder[A]]
                 }
@@ -1425,18 +1449,19 @@ class DynamoDBCodecDeriver private (
 
             override def decoder: Decoder[Col[Elem]] = {
               case AttributeValue.StringSet(strings) =>
-                val builder = constructor.newBuilder[Elem](strings.size)(elemClassTag)
-                val errors  = new ArrayBuffer[DecodingError.Cause]
-                strings.foreach { s =>
-                  codec.decoder(AttributeValue.String(s)) match {
-                    case Right(v)  => constructor.add(builder, v.asInstanceOf[Elem])
-                    case Left(err) => errors.addAll(err.causes)
+                val builder                         = constructor.newBuilder[Elem](strings.size)(elemClassTag)
+                var errors: DecodingError.Collector = null
+                val it                              = strings.iterator
+                while (it.hasNext)
+                  codec.decoder(AttributeValue.String(it.next())) match {
+                    case Right(v)  => if (errors eq null) constructor.add(builder, v.asInstanceOf[Elem])
+                    case Left(err) =>
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.add(err) // a set element has no position to name
                   }
-                }
-                if (errors.isEmpty) Right(constructor.result[Elem](builder))
-                else Left(DecodingError(errors.toArray))
+                if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
               case av                                =>
-                Left(DecodingError(s"Expected StringSet but found ${av.showType}"))
+                Left(DecodingError.typeMismatch("StringSet", av.typeName))
             }
           }
         } else if (
@@ -1480,28 +1505,33 @@ class DynamoDBCodecDeriver private (
               }
             }
 
+            // `indexed`: the values come from a List, whose positions an error can name; a set's elements have none.
             private def decodeAll(
               avs: Iterator[AttributeValue],
-              size: Int
+              size: Int,
+              indexed: Boolean
             ): Either[DecodingError, Col[Elem]] = {
-              val builder = constructor.newBuilder[Elem](size)(elemClassTag)
-              val errors  = new ArrayBuffer[DecodingError.Cause]
-              avs.foreach { av =>
-                codec.decoder(av) match {
-                  case Right(v)  => constructor.add(builder, v)
-                  case Left(err) => errors.addAll(err.causes)
+              val builder                         = constructor.newBuilder[Elem](size)(elemClassTag)
+              var errors: DecodingError.Collector = null
+              var index                           = 0
+              while (avs.hasNext) {
+                codec.decoder(avs.next()) match {
+                  case Right(v)  => if (errors eq null) constructor.add(builder, v)
+                  case Left(err) =>
+                    if (errors eq null) errors = new DecodingError.Collector
+                    if (indexed) errors.addAtIndex(err, index) else errors.add(err)
                 }
+                index += 1
               }
-              if (errors.isEmpty) Right(constructor.result[Elem](builder))
-              else Left(DecodingError(errors.toArray))
+              if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
             }
 
             override def decoder: Decoder[Col[Elem]] = {
               case AttributeValue.NumberSet(numbers) =>
-                decodeAll(numbers.iterator.map(AttributeValue.Number(_)), numbers.size)
-              case AttributeValue.List(items)        => decodeAll(items.iterator, items.size)
+                decodeAll(numbers.iterator.map(AttributeValue.Number(_)), numbers.size, indexed = false)
+              case AttributeValue.List(items)        => decodeAll(items.iterator, items.size, indexed = true)
               case av                                =>
-                Left(DecodingError(s"Expected NumberSet or List but found ${av.showType}"))
+                Left(DecodingError.typeMismatch("NumberSet or List", av.typeName))
             }
           }
         } else if (
@@ -1543,18 +1573,19 @@ class DynamoDBCodecDeriver private (
 
             override def decoder: Decoder[Col[Elem]] = {
               case AttributeValue.NumberSet(numbers) =>
-                val builder = constructor.newBuilder[Elem](numbers.size)(elemClassTag)
-                val errors  = new ArrayBuffer[DecodingError.Cause]
-                numbers.foreach { bd =>
-                  codec.decoder(AttributeValue.Number(bd)) match {
-                    case Right(v)  => constructor.add(builder, v.asInstanceOf[Elem])
-                    case Left(err) => errors.addAll(err.causes)
+                val builder                         = constructor.newBuilder[Elem](numbers.size)(elemClassTag)
+                var errors: DecodingError.Collector = null
+                val it                              = numbers.iterator
+                while (it.hasNext)
+                  codec.decoder(AttributeValue.Number(it.next())) match {
+                    case Right(v)  => if (errors eq null) constructor.add(builder, v.asInstanceOf[Elem])
+                    case Left(err) =>
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.add(err) // a set element has no position to name
                   }
-                }
-                if (errors.isEmpty) Right(constructor.result[Elem](builder))
-                else Left(DecodingError(errors.toArray))
+                if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
               case av                                =>
-                Left(DecodingError(s"Expected NumberSet but found ${av.showType}"))
+                Left(DecodingError.typeMismatch("NumberSet", av.typeName))
             }
           }
         } else if (
@@ -1602,18 +1633,19 @@ class DynamoDBCodecDeriver private (
 
             override def decoder: Decoder[Col[Elem]] = {
               case AttributeValue.BinarySet(binaryItems) =>
-                val builder = constructor.newBuilder[Elem](8)(elemClassTag)
-                val errors  = new ArrayBuffer[DecodingError.Cause]
-                binaryItems.foreach { bytes =>
-                  codec.decoder(AttributeValue.Binary(bytes)) match {
-                    case Right(v)  => constructor.add(builder, v.asInstanceOf[Elem])
-                    case Left(err) => errors.addAll(err.causes)
+                val builder                         = constructor.newBuilder[Elem](8)(elemClassTag)
+                var errors: DecodingError.Collector = null
+                val it                              = binaryItems.iterator
+                while (it.hasNext)
+                  codec.decoder(AttributeValue.Binary(it.next())) match {
+                    case Right(v)  => if (errors eq null) constructor.add(builder, v.asInstanceOf[Elem])
+                    case Left(err) =>
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.add(err) // a set element has no position to name
                   }
-                }
-                if (errors.isEmpty) Right(constructor.result[Elem](builder))
-                else Left(DecodingError(errors.toArray))
+                if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
               case av                                    =>
-                Left(DecodingError(s"Expected BinarySet but found ${av.showType}"))
+                Left(DecodingError.typeMismatch("BinarySet", av.typeName))
             }
           }
         } else if (elementCodec.valueType == DynamoDBCodec.byteType) {
@@ -1651,16 +1683,21 @@ class DynamoDBCodecDeriver private (
             }
 
           def decodeList(items: Iterable[AttributeValue]): Either[DecodingError, Col[Elem]] = {
-            val builder = constructor.newBuilder[Elem](8)(elemClassTag.asInstanceOf[ClassTag[Elem]])
-            val errors  = new ArrayBuffer[DecodingError.Cause]
-            items.foreach {
-              case AttributeValue.Number(bd) =>
-                constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bd.byteValue)
-              case av                        =>
-                errors.addOne(DecodingError.Failure(s"expected Number, got ${av.showType}"))
+            val builder                         = constructor.newBuilder[Elem](8)(elemClassTag.asInstanceOf[ClassTag[Elem]])
+            var errors: DecodingError.Collector = null
+            val it                              = items.iterator
+            var index                           = 0
+            while (it.hasNext) {
+              it.next() match {
+                case AttributeValue.Number(bd) =>
+                  if (errors eq null) constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bd.byteValue)
+                case av                        =>
+                  if (errors eq null) errors = new DecodingError.Collector
+                  errors.addAtIndex(DecodingError.typeMismatch("Number", av.typeName), index)
+              }
+              index += 1
             }
-            if (errors.isEmpty) Right(constructor.result[Elem](builder))
-            else Left(DecodingError(errors.toArray))
+            if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
           }
 
           schema1ByteSequenceCompat match {
@@ -1669,7 +1706,7 @@ class DynamoDBCodecDeriver private (
                 override def encoder: Encoder[Col[Elem]] = encodeBinary(_)
                 override def decoder: Decoder[Col[Elem]] = {
                   case AttributeValue.Binary(bytes) => decodeBinary(bytes)
-                  case av                           => Left(DecodingError(s"unable to decode ${av.showType} as Binary"))
+                  case av                           => Left(DecodingError.typeMismatch("Binary", av.typeName))
                 }
               }
             case Schema1Compat.ReadBothWriteNew =>
@@ -1678,7 +1715,7 @@ class DynamoDBCodecDeriver private (
                 override def decoder: Decoder[Col[Elem]] = {
                   case AttributeValue.Binary(bytes) => decodeBinary(bytes)
                   case AttributeValue.List(items)   => decodeList(items)
-                  case av                           => Left(DecodingError(s"unable to decode ${av.showType} as Binary or List"))
+                  case av                           => Left(DecodingError.typeMismatch("Binary or List", av.typeName))
                 }
               }
             case Schema1Compat.ReadBothWriteOld =>
@@ -1710,7 +1747,7 @@ class DynamoDBCodecDeriver private (
                 override def decoder: Decoder[Col[Elem]] = {
                   case AttributeValue.List(items)   => decodeList(items)
                   case AttributeValue.Binary(bytes) => decodeBinary(bytes)
-                  case av                           => Left(DecodingError(s"unable to decode ${av.showType} as List or Binary"))
+                  case av                           => Left(DecodingError.typeMismatch("List or Binary", av.typeName))
                 }
               }
           }
@@ -1745,24 +1782,27 @@ class DynamoDBCodecDeriver private (
             private[this] val elemClassTag = element.typeId.classTag.asInstanceOf[ClassTag[Elem]]
 
             override def decoder: Decoder[Col[Elem]] = { (av: AttributeValue) =>
-              val errors = new ArrayBuffer[DecodingError.Cause]
               av match {
                 case AttributeValue.List(items) =>
-                  val builder = constructor.newBuilder[Elem](8)(elemClassTag)
-
-                  items.foreach { item =>
-                    elementCodec.decoder(item) match {
-                      case Right(a)  => constructor.add(builder, a.asInstanceOf[Elem])
-                      case Left(err) => errors.addAll(err.causes)
+                  val builder                         = constructor.newBuilder[Elem](8)(elemClassTag)
+                  var errors: DecodingError.Collector = null
+                  val it                              = items.iterator
+                  var index                           = 0
+                  while (it.hasNext) {
+                    elementCodec.decoder(it.next()) match {
+                      case Right(a)  => if (errors eq null) constructor.add(builder, a.asInstanceOf[Elem])
+                      case Left(err) =>
+                        if (errors eq null) errors = new DecodingError.Collector
+                        errors.addAtIndex(err, index)
                     }
+                    index += 1
                   }
-                  if (errors.isEmpty) {
+                  if (errors eq null) {
                     val xs: Col[Elem] = constructor.result[Elem](builder)
                     Right(xs)
-                  } else
-                    Left(DecodingError(errors.toArray))
+                  } else Left(errors.result())
                 case _                          =>
-                  Left(DecodingError(s"unable to decode ${av.showType} as a list"))
+                  Left(DecodingError.typeMismatch("List", av.typeName))
               }
             }
           }
@@ -1838,32 +1878,28 @@ class DynamoDBCodecDeriver private (
             override def decoder: Decoder[Map[Key, Value]] =
               (av: AttributeValue) =>
                 if (!av.isInstanceOf[AttributeValue.Map])
-                  Left(
-                    DecodingError(
-                      s"Expected AttributeValue.Map, found ${if (av == null) "null" else av.showType}"
-                    )
-                  )
+                  Left(DecodingError.typeMismatch("Map", if (av == null) "null" else av.typeName))
                 else {
-                  val errors  = new ArrayBuffer[DecodingError.Cause]
-                  val map     = av.asInstanceOf[AttributeValue.Map]
-                  val builder = constructor.newObjectBuilder[Key, Value](8)
-                  val it      = map.value.iterator
+                  var errors: DecodingError.Collector = null
+                  val map                             = av.asInstanceOf[AttributeValue.Map]
+                  val builder                         = constructor.newObjectBuilder[Key, Value](8)
+                  val it                              = map.value.iterator
                   while (it.hasNext) {
-                    val (k, v) = it.next()
-                    (keyDecoder(k), valueDecoder(v)) match {
-                      case (Right(key), Right(value)) =>
-                        constructor.addObject(builder, key, value)
-                      case (Left(errL), Left(errR))   =>
-                        errors.addAll(errL.causes)
-                        errors.addAll(errR.causes)
-                      case (_, Left(err))             => errors.addAll(err.causes)
-                      case (Left(err), _)             => errors.addAll(err.causes)
+                    val entry = it.next()
+                    val key   = keyDecoder(entry._1)
+                    val value = valueDecoder(entry._2)
+                    (key, value) match {
+                      case (Right(k), Right(v)) => if (errors eq null) constructor.addObject(builder, k, v)
+                      case _                    =>
+                        if (errors eq null) errors = new DecodingError.Collector
+                        key match { case Left(e) => errors.addAtName(e, entry._1.value); case _ => () }
+                        value match { case Left(e) => errors.addAtName(e, entry._1.value); case _ => () }
                     }
                   }
-                  if (errors.isEmpty) {
+                  if (errors eq null) {
                     val m = constructor.resultObject[Key, Value](builder)
                     Right(m)
-                  } else Left(DecodingError(errors.toArray))
+                  } else Left(errors.result())
                 }
           }
         else // non native Map encoding - Sequence of tuple2
@@ -1889,41 +1925,42 @@ class DynamoDBCodecDeriver private (
 
             def decoder: Decoder[Map[Key, Value]] = {
               case AttributeValue.List(value) =>
-                val it      = value.iterator
-                val errors  = new ArrayBuffer[DecodingError.Cause]
-                val builder = constructor.newObjectBuilder[Key, Value](8)
+                val it                              = value.iterator
+                var errors: DecodingError.Collector = null
+                val builder                         = constructor.newObjectBuilder[Key, Value](8)
+                var index                           = 0
 
+                // Each entry is stored as a List of [key, value], so a bad key is at [index][0] and a bad value
+                // at [index][1].
                 while (it.hasNext) {
-                  val next = it.next()
-                  next match {
+                  it.next() match {
                     case AttributeValue.List(kvItems) if kvItems.size == 2 =>
-                      val it      = kvItems.iterator
-                      val keyAv   = it.next()
-                      val valueAv = it.next()
-                      (keyDecoder(keyAv), valueDecoder(valueAv)) match {
-                        case (Right(key), Right(value)) =>
-                          constructor.addObject(builder, key, value)
-                        case (Left(errL), Left(errR))   =>
-                          errors.addAll(errL.causes)
-                          errors.addAll(errR.causes)
-                        case (_, Left(err))             => errors.addAll(err.causes)
-                        case (Left(err), _)             => errors.addAll(err.causes)
+                      val kvIt  = kvItems.iterator
+                      val key   = keyDecoder(kvIt.next())
+                      val value = valueDecoder(kvIt.next())
+                      (key, value) match {
+                        case (Right(k), Right(v)) => if (errors eq null) constructor.addObject(builder, k, v)
+                        case _                    =>
+                          if (errors eq null) errors = new DecodingError.Collector
+                          key match { case Left(e) => errors.addAtIndex(e.atIndex(0), index); case _ => () }
+                          value match { case Left(e) => errors.addAtIndex(e.atIndex(1), index); case _ => () }
                       }
                     case other                                             =>
-                      errors.addOne(
-                        DecodingError.Failure(
-                          s"Expected AttributeValue.List of size 2 for Map entry, found: ${other.showType}"
-                        )
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.addAtIndex(
+                        DecodingError.failure(s"a Map entry is stored as a List of 2, found ${other.typeName}"),
+                        index
                       )
                   }
+                  index += 1
                 }
 
-                if (errors.isEmpty) {
+                if (errors eq null) {
                   val m = constructor.resultObject[Key, Value](builder)
                   Right(m)
-                } else Left(DecodingError(errors.toArray))
+                } else Left(errors.result())
 
-              case av => Left(DecodingError(s"Expected AttributeValue.List, found ${av.showType}"))
+              case av => Left(DecodingError.typeMismatch("List", av.typeName))
 
             }
 

@@ -840,7 +840,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
       val result = codec.decoder(AttributeValue.Number(BigDecimal(1)))
       assertTrue(
         result.isLeft &&
-          result.left.toOption.exists(_.message.contains("expected String for enum"))
+          result.left.toOption.exists(_.message == "expected String, found Number")
       )
     },
     test("round-trips all enum cases") {

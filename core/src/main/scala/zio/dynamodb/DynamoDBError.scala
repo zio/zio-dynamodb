@@ -231,6 +231,9 @@ object DynamoDBError {
       def addAtName(error: DecodingError, name: String): Unit = add(error, PathSegment.Name(name))
       def addAtIndex(error: DecodingError, index: Int): Unit  = add(error, PathSegment.Index(index))
 
+      // For an error whose causes already say where they are, such as a missing field.
+      def add(error: DecodingError): Unit = causes ++= error.underlying
+
       private def add(error: DecodingError, segment: PathSegment): Unit = {
         var i = 0
         while (i < error.underlying.length) {
