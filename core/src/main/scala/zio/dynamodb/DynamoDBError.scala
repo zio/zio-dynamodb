@@ -230,8 +230,9 @@ object DynamoDBError {
       final case class Index(index: Int)  extends PathSegment
 
       /**
-       * Renders a path as a DynamoDB document path (`address.city`, `orders[1].total`). A name containing `.` or `[`
-       * is quoted (`tags."a.b"`), since unquoted it would read as more than one step.
+       * Renders a path as a DynamoDB document path (`address.city`, `orders[1].total`). A name that is empty or
+       * contains `.`, `[` or `"` is quoted (`tags."a.b"`), with `"` and `\` escaped inside the quotes, so every path
+       * reads back as the steps it was built from.
        */
       def render(path: List[PathSegment]): String = {
         val sb    = new java.lang.StringBuilder
@@ -239,14 +240,28 @@ object DynamoDBError {
         path.foreach {
           case Name(name)   =>
             if (!first) sb.append('.')
-            if (name.indexOf('.') >= 0 || name.indexOf('[') >= 0) sb.append('"').append(name).append('"')
-            else sb.append(name)
+            if (needsQuotes(name)) appendQuoted(sb, name) else sb.append(name)
             first = false
           case Index(index) =>
             sb.append('[').append(index).append(']')
             first = false
         }
         sb.toString
+      }
+
+      private def needsQuotes(name: String): Boolean =
+        name.isEmpty || name.indexOf('.') >= 0 || name.indexOf('[') >= 0 || name.indexOf('"') >= 0
+
+      private def appendQuoted(sb: java.lang.StringBuilder, name: String): Unit = {
+        sb.append('"')
+        var i = 0
+        while (i < name.length) {
+          val c = name.charAt(i)
+          if (c == '"' || c == '\\') sb.append('\\')
+          sb.append(c)
+          i += 1
+        }
+        sb.append('"')
       }
     }
 

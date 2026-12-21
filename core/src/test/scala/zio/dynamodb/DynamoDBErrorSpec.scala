@@ -105,6 +105,15 @@ object DynamoDBErrorSpec extends ZIOSpecDefault {
               "field '\"x[0]\"': expected Number, found String"
           )
         },
+        test("an empty name, or one containing a quote, is quoted too, with quote and backslash escaped") {
+          def at(name: String) = DecodingError.missingField(name).atName("tags").message
+          assertTrue(
+            at("") == "missing field 'tags.\"\"'",
+            at("say \"hi\"") == "missing field 'tags.\"say \\\"hi\\\"\"'",
+            at("a\\b.c") == "missing field 'tags.\"a\\\\b.c\"'",
+            at("a\\b") == "missing field 'tags.a\\b'"
+          )
+        },
         test("the old constructors still build a one-step path") {
           assertTrue(
             DecodingError.MissingField("id") == DecodingError.MissingField(List(DecodingError.PathSegment.Name("id"))),
