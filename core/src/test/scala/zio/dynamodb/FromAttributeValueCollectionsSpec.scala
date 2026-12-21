@@ -26,9 +26,9 @@ import scala.collection.immutable.ArraySeq
 object FromAttributeValueCollectionsSpec extends ZIOSpecDefault {
 
   // Writes a value with ToAttributeValue, then reads it back with FromAttributeValue.
-  private def roundTrip[A](value: A)(implicit to: ToAttributeValue[A], from: FromAttributeValue[A]) = {
-    val stored = to.toAttributeValue(value)
-    (stored, from.fromAttributeValue(stored))
+  private def roundTrip[A: ToAttributeValue: FromAttributeValue](value: A) = {
+    val stored = ToAttributeValue[A].toAttributeValue(value)
+    (stored, FromAttributeValue[A].fromAttributeValue(stored))
   }
 
   private def message[A](result: Either[DecodingError, A]): Option[String] = result.left.toOption.map(_.message)
