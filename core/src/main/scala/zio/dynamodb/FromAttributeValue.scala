@@ -27,8 +27,8 @@ import scala.annotation.implicitNotFound
 /**
  * The decode-side counterpart to [[ToAttributeValue]] — converts a wire-level
  * [[AttributeValue]] back into a Scala value, used by the Low-Level API's item-reading
- * accessors. Instances for every primitive, `Option`, `Iterable`, `Map[String, _]`, and
- * native DynamoDB set type are provided implicitly; write a custom instance for an
+ * accessors. Instances for every primitive, `Option`, any collection (`List`, `Vector`, `Chunk`, ...),
+ * `Map[String, _]`, and native DynamoDB set type are provided implicitly; write a custom instance for an
  * application-specific type rather than decoding to a supported type and converting after.
  */
 @implicitNotFound(
