@@ -27,7 +27,7 @@ import scala.util.Try
 sealed trait AttributeValue extends Serializable { self =>
 
   /** The case's name, e.g. `"AttributeValue.Number"` - for decode error messages. */
-  final val showType: String =
+  final def showType: String =
     self match {
       case _: AttributeValue.Binary    => "AttributeValue.Binary"
       case _: AttributeValue.BinarySet => "AttributeValue.BinarySet"
