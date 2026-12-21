@@ -21,7 +21,7 @@ import zio.dynamodb.DynamoDBError.DecodingError
 
 import java.util.concurrent.TimeUnit
 
-/** Reading collection fields from a Low-Level `Item` with `get`. */
+/** Reading scalar and collection fields from a Low-Level `Item`. */
 @State(Scope.Thread)
 @BenchmarkMode(Array(Mode.Throughput))
 @OutputTimeUnit(TimeUnit.SECONDS)
@@ -29,8 +29,19 @@ class LowLevelReadBench {
   private val item = Item(
     "ids"    -> (1 to 20).toList,
     "scores" -> (1 to 20).map(i => s"k$i" -> i).toMap,
-    "bytes"  -> zio.blocks.chunk.Chunk.fromArray(Array.tabulate[Byte](64)(_.toByte))
+    "bytes"  -> zio.blocks.chunk.Chunk.fromArray(Array.tabulate[Byte](64)(_.toByte)),
+    "name"   -> "alice",
+    "age"    -> 42
   )
+
+  @Benchmark def stringField: Either[DecodingError, String] =
+    item.get[String]("name")
+
+  @Benchmark def intField: Either[DecodingError, Int] =
+    item.get[Int]("age")
+
+  @Benchmark def findIntField: Either[DecodingError, Option[Int]] =
+    item.find[Int]("age")
 
   @Benchmark def iterableOfInts: Either[DecodingError, Iterable[Int]] =
     item.get[Iterable[Int]]("ids")
