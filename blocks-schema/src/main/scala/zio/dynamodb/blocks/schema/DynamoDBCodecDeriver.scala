@@ -25,7 +25,7 @@ import zio.blocks.schema.derive.{ BindingInstance, Deriver, InstanceOverride, In
 import zio.blocks.schema.NameMapper
 import zio.blocks.schema.json.{ DiscriminatorKind, Json }
 import zio.blocks.typeid.{ Owner, TypeId }
-import zio.dynamodb.{ AttributeValue, Decoder, Encoder, JMapView, SortableInstant }
+import zio.dynamodb.{ AttributeValue, Decoder, Encoder, JMapView, SortableInstant, ValueDecoding }
 import zio.dynamodb.DynamoDBError.DecodingError
 import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver.{ dynamicValueCodec, jsonAVCodec }
 
@@ -1997,10 +1997,7 @@ class DynamoDBCodecDeriver private (
       override def encoder: Encoder[String] =
         a => AttributeValue.String(a.toString)
 
-      override def decoder: Decoder[String] = {
-        case AttributeValue.String(s) => Right(s)
-        case other                    => Left(DecodingError(s"Expected String attribute value but got: $other"))
-      }
+      override def decoder: Decoder[String] = ValueDecoding.string(_)
     }
 
   private[this] val intCodec: DynamoDBCodec[Int] = new DerivedCodec[Int] {
@@ -2008,11 +2005,7 @@ class DynamoDBCodecDeriver private (
     override def encoder: Encoder[Int]            =
       (a: Int) => AttributeValue.Number(BigDecimal.valueOf(a.toLong))
 
-    override def decoder: Decoder[Int] = {
-      case AttributeValue.Number(bd) => Right(bd.intValue)
-      case av                        =>
-        Left(DecodingError(s"Error getting int value. Expected AttributeValue.Number but found ${av.showType}"))
-    }
+    override def decoder: Decoder[Int] = ValueDecoding.int(_)
   }
 
   private[this] val longCodec: DynamoDBCodec[Long] = new DerivedCodec[Long] {
@@ -2021,11 +2014,7 @@ class DynamoDBCodecDeriver private (
       AttributeValue.Number(BigDecimal.valueOf(a))
     }
 
-    override def decoder: Decoder[Long] = {
-      case AttributeValue.Number(bd) => Right(bd.longValue)
-      case av                        =>
-        Left(DecodingError(s"Error getting long value. Expected AttributeValue.Number but found ${av.showType}"))
-    }
+    override def decoder: Decoder[Long] = ValueDecoding.long(_)
   }
 
   private[this] val unitCodec: DynamoDBCodec[Unit] =
@@ -2034,7 +2023,9 @@ class DynamoDBCodecDeriver private (
       override def encoder: Encoder[Unit]           = _ => AttributeValue.Map.empty
       override def decoder: Decoder[Unit]           = {
         case m: AttributeValue.Map if m.value.isEmpty => Right(())
-        case av                                       => Left(DecodingError(s"Expected empty Map for Unit but got: ${av.showType}"))
+        case m: AttributeValue.Map                    =>
+          Left(DecodingError.failure("a Unit is stored as an empty Map, found a Map with entries"))
+        case av                                       => Left(DecodingError.typeMismatch("Map", av.typeName))
       }
     }
 
@@ -2042,10 +2033,7 @@ class DynamoDBCodecDeriver private (
     new DerivedCodec[Boolean] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.booleanType
       override def encoder: Encoder[Boolean]        = b => AttributeValue.Bool(b)
-      override def decoder: Decoder[Boolean]        = {
-        case AttributeValue.Bool(b) => Right(b)
-        case av                     => Left(DecodingError(s"Expected Bool attribute value but got: ${av.showType}"))
-      }
+      override def decoder: Decoder[Boolean]        = ValueDecoding.boolean(_)
     }
 
   private[this] val byteCodec: DynamoDBCodec[Byte] =
@@ -2057,8 +2045,7 @@ class DynamoDBCodecDeriver private (
           override def encoder: Encoder[Byte]           = b => AttributeValue.Number(BigDecimal.valueOf(b.toLong))
           override def decoder: Decoder[Byte]           = {
             case AttributeValue.Number(bd) => Right(bd.byteValue)
-            case av                        =>
-              Left(DecodingError(s"Error getting byte value. Expected AttributeValue.Number but found ${av.showType}"))
+            case av                        => Left(DecodingError.typeMismatch("Number", av.typeName))
           }
         }
       case _                             =>
@@ -2075,13 +2062,9 @@ class DynamoDBCodecDeriver private (
             case AttributeValue.Number(bd)    => Right(bd.byteValue)
             case AttributeValue.Binary(bytes) =>
               if (bytes.length == 1) Right(bytes(0))
-              else Left(DecodingError(s"Expected a single-byte Binary for Byte but found ${bytes.length} bytes"))
-            case av                           =>
-              Left(
-                DecodingError(
-                  s"Error getting byte value. Expected AttributeValue.Number or Binary but found ${av.showType}"
-                )
-              )
+              else
+                Left(DecodingError.failure(s"a Byte stored as a Binary needs exactly one byte, found ${bytes.length}"))
+            case av                           => Left(DecodingError.typeMismatch("Number or Binary", av.typeName))
           }
         }
     }
@@ -2090,33 +2073,21 @@ class DynamoDBCodecDeriver private (
     new DerivedCodec[Short] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.shortType
       override def encoder: Encoder[Short]          = s => AttributeValue.Number(BigDecimal.valueOf(s.toLong))
-      override def decoder: Decoder[Short]          = {
-        case AttributeValue.Number(bd) => Right(bd.shortValue)
-        case av                        =>
-          Left(DecodingError(s"Error getting short value. Expected AttributeValue.Number but found ${av.showType}"))
-      }
+      override def decoder: Decoder[Short]          = ValueDecoding.short(_)
     }
 
   private[this] val floatCodec: DynamoDBCodec[Float] =
     new DerivedCodec[Float] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.floatType
       override def encoder: Encoder[Float]          = f => AttributeValue.Number(DynamoDBCodecDeriver.finiteFloat(f))
-      override def decoder: Decoder[Float]          = {
-        case AttributeValue.Number(bd) => Right(bd.floatValue)
-        case av                        =>
-          Left(DecodingError(s"Error getting float value. Expected AttributeValue.Number but found ${av.showType}"))
-      }
+      override def decoder: Decoder[Float]          = ValueDecoding.float(_)
     }
 
   private[this] val doubleCodec: DynamoDBCodec[Double] =
     new DerivedCodec[Double] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.doubleType
       override def encoder: Encoder[Double]         = d => AttributeValue.Number(DynamoDBCodecDeriver.finiteDouble(d))
-      override def decoder: Decoder[Double]         = {
-        case AttributeValue.Number(bd) => Right(bd.doubleValue)
-        case av                        =>
-          Left(DecodingError(s"Error getting double value. Expected AttributeValue.Number but found ${av.showType}"))
-      }
+      override def decoder: Decoder[Double]         = ValueDecoding.double(_)
     }
 
   private[this] val charCodec: DynamoDBCodec[Char] =
@@ -2126,79 +2097,69 @@ class DynamoDBCodecDeriver private (
       override def decoder: Decoder[Char]           = {
         case AttributeValue.String(s) if s.length == 1 => Right(s.charAt(0))
         case AttributeValue.String(s)                  =>
-          Left(DecodingError(s"Expected single-character String but got length ${s.length}"))
-        case av                                        => Left(DecodingError(s"Expected String attribute value but got: ${av.showType}"))
+          Left(DecodingError.failure(s"a Char is stored as a String of one character, found ${s.length}"))
+        case av                                        => Left(DecodingError.typeMismatch("String", av.typeName))
       }
     }
 
   private[this] val bigIntCodec: DynamoDBCodec[BigInt] =
     new DerivedCodec[BigInt] {
       override def encoder: Encoder[BigInt] = bi => AttributeValue.Number(BigDecimal(bi))
-      override def decoder: Decoder[BigInt] = {
-        case AttributeValue.Number(bd) => Right(bd.toBigInt)
-        case av                        =>
-          Left(DecodingError(s"Error getting BigInt value. Expected AttributeValue.Number but found ${av.showType}"))
-      }
+      override def decoder: Decoder[BigInt] = ValueDecoding.bigInt(_)
     }
 
   private[this] val bigDecimalCodec: DynamoDBCodec[BigDecimal] =
     new DerivedCodec[BigDecimal] {
       override def encoder: Encoder[BigDecimal] = bd => AttributeValue.Number(bd)
-      override def decoder: Decoder[BigDecimal] = {
-        case AttributeValue.Number(bd) => Right(bd)
-        case av                        =>
-          Left(
-            DecodingError(s"Error getting BigDecimal value. Expected AttributeValue.Number but found ${av.showType}")
-          )
-      }
+      override def decoder: Decoder[BigDecimal] = ValueDecoding.bigDecimal(_)
     }
 
-  private[this] def temporalStringCodec[A](encode: A => String, decode: String => A): DynamoDBCodec[A] =
+  private[this] def temporalStringCodec[A](
+    typeName: String,
+    encode: A => String,
+    decode: String => A
+  ): DynamoDBCodec[A] =
     new DerivedCodec[A] {
       override def encoder: Encoder[A] = a => AttributeValue.String(encode(a))
-      override def decoder: Decoder[A] = {
-        case AttributeValue.String(s) =>
-          try Right(decode(s))
-          catch { case e: Exception => Left(DecodingError(e.getMessage)) }
-        case av                       => Left(DecodingError(s"Expected String attribute value but got: ${av.showType}"))
-      }
+      override def decoder: Decoder[A] = ValueDecoding.parsed(_, typeName, decode)
     }
 
   private[this] val dayOfWeekCodec: DynamoDBCodec[DayOfWeek] =
-    temporalStringCodec(_.name, DayOfWeek.valueOf)
+    temporalStringCodec("DayOfWeek", _.name, DayOfWeek.valueOf)
 
   private[this] val durationCodec: DynamoDBCodec[Duration] =
-    temporalStringCodec(_.toString, Duration.parse)
+    temporalStringCodec("Duration", _.toString, Duration.parse)
 
   private[this] val instantCodec: DynamoDBCodec[Instant] =
     temporalStringCodec(
+      "Instant",
       if (schema1InstantCompat == Schema1Compat.ReadBothWriteOld) _.toString else SortableInstant.format,
       Instant.parse
     )
 
   private[this] val localDateCodec: DynamoDBCodec[LocalDate] =
-    temporalStringCodec(_.toString, LocalDate.parse)
+    temporalStringCodec("LocalDate", _.toString, LocalDate.parse)
 
   private[this] val localDateTimeCodec: DynamoDBCodec[LocalDateTime] =
-    temporalStringCodec(_.toString, LocalDateTime.parse)
+    temporalStringCodec("LocalDateTime", _.toString, LocalDateTime.parse)
 
   private[this] val localTimeCodec: DynamoDBCodec[LocalTime] =
-    temporalStringCodec(_.toString, LocalTime.parse)
+    temporalStringCodec("LocalTime", _.toString, LocalTime.parse)
 
   private[this] val monthCodec: DynamoDBCodec[Month] =
-    temporalStringCodec(_.name, Month.valueOf)
+    temporalStringCodec("Month", _.name, Month.valueOf)
 
   private[this] val monthDayCodec: DynamoDBCodec[MonthDay] =
-    temporalStringCodec(_.toString, MonthDay.parse)
+    temporalStringCodec("MonthDay", _.toString, MonthDay.parse)
 
   private[this] val offsetDateTimeCodec: DynamoDBCodec[OffsetDateTime] =
-    temporalStringCodec(_.toString, OffsetDateTime.parse)
+    temporalStringCodec("OffsetDateTime", _.toString, OffsetDateTime.parse)
 
   private[this] val offsetTimeCodec: DynamoDBCodec[OffsetTime] =
-    temporalStringCodec(_.toString, OffsetTime.parse)
+    temporalStringCodec("OffsetTime", _.toString, OffsetTime.parse)
 
   private[this] val periodCodec: DynamoDBCodec[Period] =
-    temporalStringCodec(_.toString, Period.parse)
+    temporalStringCodec("Period", _.toString, Period.parse)
 
   private[this] val yearCodec: DynamoDBCodec[Year] =
     schema1YearCompat match {
@@ -2209,7 +2170,7 @@ class DynamoDBCodecDeriver private (
           override def decoder: Decoder[Year] = {
             case AttributeValue.Number(bd) => Right(Year.of(bd.intValue))
             case av                        =>
-              Left(DecodingError(s"Expected Number for Year but found ${av.showType}"))
+              Left(DecodingError.typeMismatch("Number", av.typeName))
           }
         }
       case _                             =>
@@ -2227,30 +2188,29 @@ class DynamoDBCodecDeriver private (
             case AttributeValue.Number(bd) => Right(Year.of(bd.intValue))
             case AttributeValue.String(s)  =>
               try Right(Year.parse(s, fmt))
-              catch { case e: Exception => Left(DecodingError(e.getMessage)) }
-            case av                        =>
-              Left(DecodingError(s"Expected Number or String for Year but found ${av.showType}"))
+              catch { case _: Exception => Left(DecodingError.failure(s"'$s' isn't a valid Year")) }
+            case av                        => Left(DecodingError.typeMismatch("Number or String", av.typeName))
           }
         }
     }
 
   private[this] val yearMonthCodec: DynamoDBCodec[YearMonth] =
-    temporalStringCodec(_.toString, YearMonth.parse)
+    temporalStringCodec("YearMonth", _.toString, YearMonth.parse)
 
   private[this] val zoneIdCodec: DynamoDBCodec[ZoneId] =
-    temporalStringCodec(_.getId, ZoneId.of)
+    temporalStringCodec("ZoneId", _.getId, ZoneId.of)
 
   private[this] val zoneOffsetCodec: DynamoDBCodec[ZoneOffset] =
-    temporalStringCodec(_.getId, ZoneOffset.of)
+    temporalStringCodec("ZoneOffset", _.getId, ZoneOffset.of)
 
   private[this] val zonedDateTimeCodec: DynamoDBCodec[ZonedDateTime] =
-    temporalStringCodec(_.toString, ZonedDateTime.parse)
+    temporalStringCodec("ZonedDateTime", _.toString, ZonedDateTime.parse)
 
   private[this] val currencyCodec: DynamoDBCodec[Currency] =
-    temporalStringCodec(_.getCurrencyCode, Currency.getInstance)
+    temporalStringCodec("Currency", _.getCurrencyCode, Currency.getInstance)
 
   private[this] val uuidCodec: DynamoDBCodec[UUID] =
-    temporalStringCodec(_.toString, UUID.fromString)
+    temporalStringCodec("UUID", _.toString, UUID.fromString)
 
   private[this] val recursiveRecordCache = new ThreadLocal[java.util.HashMap[TypeId[?], Array[FieldInfo]]] {
     override def initialValue: java.util.HashMap[TypeId[?], Array[FieldInfo]] = new java.util.HashMap
