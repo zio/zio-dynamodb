@@ -223,6 +223,25 @@ object DynamoDBError {
 
   object DecodingError {
 
+    // Gathers the errors of a collection's elements into one error, each under its key or index. Every cause is copied
+    // once; combining with ++ element by element would copy all the earlier causes again each time.
+    private[dynamodb] final class Collector {
+      private val causes = Array.newBuilder[Cause]
+
+      def addAtName(error: DecodingError, name: String): Unit = add(error, PathSegment.Name(name))
+      def addAtIndex(error: DecodingError, index: Int): Unit  = add(error, PathSegment.Index(index))
+
+      private def add(error: DecodingError, segment: PathSegment): Unit = {
+        var i = 0
+        while (i < error.underlying.length) {
+          causes += error.underlying(i).prefixed(segment)
+          i += 1
+        }
+      }
+
+      def result(): DecodingError = new DecodingError(causes.result())
+    }
+
     /** One step of a [[Cause]]'s path: a field or map key, or a list index. */
     sealed trait PathSegment
     object PathSegment {

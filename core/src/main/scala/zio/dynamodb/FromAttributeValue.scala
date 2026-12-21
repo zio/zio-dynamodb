@@ -187,17 +187,19 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
     map: Map[AttributeValue.String, AttributeValue],
     ev: FromAttributeValue[A]
   ): Either[DecodingError, Map[String, A]] = {
-    val builder              = Map.newBuilder[String, A]
-    var error: DecodingError = null
-    val it                   = map.iterator
+    val builder                         = Map.newBuilder[String, A]
+    var errors: DecodingError.Collector = null
+    val it                              = map.iterator
     while (it.hasNext) {
       val (key, av) = it.next()
       ev.fromAttributeValue(av) match {
-        case Right(a) => if (error eq null) builder += ((key.value, a))
-        case Left(e)  => error = if (error eq null) e.atName(key.value) else error ++ e.atName(key.value)
+        case Right(a) => if (errors eq null) builder += ((key.value, a))
+        case Left(e)  =>
+          if (errors eq null) errors = new DecodingError.Collector
+          errors.addAtName(e, key.value)
       }
     }
-    if (error eq null) Right(builder.result()) else Left(error)
+    if (errors eq null) Right(builder.result()) else Left(errors.result())
   }
 
   implicit def stringSetFromAttributeValue: FromAttributeValue[Set[String]] = {
@@ -254,17 +256,19 @@ private object FromAttributeValueLowPriority {
     element: FromAttributeValue[A],
     factory: Factory[A, C]
   ): Either[DecodingError, C] = {
-    val builder              = factory.newBuilder
-    var error: DecodingError = null
-    val it                   = list.iterator
-    var index                = 0
+    val builder                         = factory.newBuilder
+    var errors: DecodingError.Collector = null
+    val it                              = list.iterator
+    var index                           = 0
     while (it.hasNext) {
       element.fromAttributeValue(it.next()) match {
-        case Right(a) => if (error eq null) builder += a
-        case Left(e)  => error = if (error eq null) e.atIndex(index) else error ++ e.atIndex(index)
+        case Right(a) => if (errors eq null) builder += a
+        case Left(e)  =>
+          if (errors eq null) errors = new DecodingError.Collector
+          errors.addAtIndex(e, index)
       }
       index += 1
     }
-    if (error eq null) Right(builder.result()) else Left(error)
+    if (errors eq null) Right(builder.result()) else Left(errors.result())
   }
 }
