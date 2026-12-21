@@ -48,14 +48,17 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
    */
   def get[A](field: String)(implicit ev: FromAttributeValue[A]): Either[DecodingError, A] =
     map.get(field) match {
-      case Some(AttributeValue.Null) => Left(DecodingError(s"field '$field' is NULL"))
-      case Some(av)                  => ev.fromAttributeValue(av)
-      case None                      => Left(DecodingError(s"field '$field' not found"))
+      case Some(AttributeValue.Null) => Left(DecodingError.failure("stored as NULL").atName(field))
+      case Some(av)                  => inField(field, ev.fromAttributeValue(av))
+      case None                      => Left(DecodingError.missingField(field))
     }
 
   /** Reads a required field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
   def get[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, A] =
-    get[AttrMap](field).flatMap(f)
+    get[AttrMap](field) match {
+      case Right(item) => inField(field, f(item))
+      case Left(error) => Left(error)
+    }
 
   /**
    * Reads an optional field as `A`: `Right(None)` when it's missing or stored as `NULL`, `Left` when it's present but
@@ -64,13 +67,13 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
   def find[A](field: String)(implicit ev: FromAttributeValue[A]): Either[DecodingError, Option[A]] =
     map.get(field) match {
       case None | Some(AttributeValue.Null) => Right(None)
-      case Some(av)                         => ev.fromAttributeValue(av).map(Some(_))
+      case Some(av)                         => inField(field, ev.fromAttributeValue(av)).map(Some(_))
     }
 
   /** Reads an optional field holding a map with `f`, without a [[FromAttributeValue]] instance for `A`. */
   def find[A](field: String, f: AttrMap => Either[DecodingError, A]): Either[DecodingError, Option[A]] =
     find[AttrMap](field) match {
-      case Right(Some(item)) => f(item).map(Some(_))
+      case Right(Some(item)) => inField(field, f(item)).map(Some(_))
       case Right(None)       => Right(None)
       case Left(error)       => Left(error)
     }
@@ -82,7 +85,14 @@ final case class AttrMap(map: Map[String, AttributeValue]) extends GeneratedFrom
   def getOrElse[A](field: String, default: => A)(implicit ev: FromAttributeValue[A]): Either[DecodingError, A] =
     map.get(field) match {
       case None | Some(AttributeValue.Null) => Right(default)
-      case Some(av)                         => ev.fromAttributeValue(av)
+      case Some(av)                         => inField(field, ev.fromAttributeValue(av))
+    }
+
+  // Names the field in a failed result's path; a successful result passes through untouched.
+  private def inField[A](field: String, result: Either[DecodingError, A]): Either[DecodingError, A] =
+    result match {
+      case Left(error) => Left(error.atName(field))
+      case right       => right
     }
 }
 

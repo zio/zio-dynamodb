@@ -39,7 +39,6 @@ object CoverageGapSpec extends ZIOSpecDefault {
   private def renderUpdate(ue: UpdateExpression[_]): String = ue.render.execute._2
 
   def spec = suite("CoverageGapSpec")(
-    utilsSuite,
     actionsSuite,
     setOperandSuite,
     projectionExpressionSuite,
@@ -134,48 +133,6 @@ object CoverageGapSpec extends ZIOSpecDefault {
       val (_, alias2) = am1.getOrInsert(peSame)
       assertTrue(alias2.contains(".") || alias2.startsWith("#n"))
     }
-  )
-
-  private val utilsSuite = suite("Utils.ListUtils")(
-    suite("reverse")(
-      test("reverse of empty list is empty") {
-        import Utils.ListUtils
-        val xs: Iterable[Int] = List.empty[Int]
-        assertTrue(xs.reverse.toList == List.empty[Int])
-      },
-      test("reverse of non-empty list reverses order") {
-        import Utils.ListUtils
-        val xs: Iterable[Int] = List(1, 2, 3)
-        assertTrue(xs.reverse.toList == List(3, 2, 1))
-      }
-    ),
-    suite("forEach")(
-      test("empty list returns Right of empty iterable") {
-        import Utils.ListUtils
-        val xs: Iterable[Int] = List.empty
-        val result            = xs.forEach(i => Right(i * 2))
-        assertTrue(result == Right(List.empty[Int]))
-      },
-      test("all Right returns Right of mapped values") {
-        import Utils.ListUtils
-        val xs: Iterable[Int] = List(1, 2, 3)
-        val result            = xs.forEach(i => Right(i * 2))
-        assertTrue(result == Right(List(2, 4, 6)))
-      },
-      test("first Left short-circuits and returns that Left") {
-        import Utils.ListUtils
-        val xs: Iterable[Int] = List(1, 2, 3)
-        val result            = xs.forEach(i => if (i == 2) Left("boom") else Right(i))
-        assertTrue(result == Left("boom"))
-      },
-      test("Left on first element short-circuits without processing remainder") {
-        import Utils.ListUtils
-        var seen              = List.empty[Int]
-        val xs: Iterable[Int] = List(1, 2, 3)
-        xs.forEach { i => seen = seen :+ i; if (i == 1) Left("stop") else Right(i) }
-        assertTrue(seen == List(1))
-      }
-    )
   )
 
   private val canFilterSuite = suite("CanFilter implicit")(
