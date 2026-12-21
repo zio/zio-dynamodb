@@ -150,6 +150,14 @@ object AttrMapSpec extends ZIOSpecDefault {
           .contains("field 'age': expected Number, found String")
       )
     },
+    test("as reports every bad field, not just the first") {
+      val m = Item("id" -> "1", "age" -> "x")
+      assertTrue(
+        message(m.as("id", "age", "name")((id: String, age: Int, name: String) => (id, age, name))).contains(
+          "field 'age': expected Number, found String; missing field 'name'"
+        )
+      )
+    },
     test("a failure inside the function comes back as that Left") {
       val m = Item("address" -> Item("street" -> "1 Main St"))
       assertTrue(message(m.get[Address]("address")).contains("missing field 'address.city'"))

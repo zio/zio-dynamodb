@@ -43,6 +43,9 @@ class LowLevelReadBench {
   @Benchmark def findIntField: Either[DecodingError, Option[Int]] =
     item.find[Int]("age")
 
+  @Benchmark def asTwoFields: Either[DecodingError, (String, Int)] =
+    item.as("name", "age")((name: String, age: Int) => (name, age))
+
   @Benchmark def iterableOfInts: Either[DecodingError, Iterable[Int]] =
     item.get[Iterable[Int]]("ids")
 
