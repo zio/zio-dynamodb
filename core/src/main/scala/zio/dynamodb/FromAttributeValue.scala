@@ -62,7 +62,9 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
     case AttributeValue.Number(bd) =>
       if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) Right(bd.byteValue)
       else Left(ValueDecoding.doesNotFit(bd, "Byte"))
-    case AttributeValue.Binary(b)  => b.headOption.toRight(DecodingError.failure("an empty Binary has no byte to read"))
+    case AttributeValue.Binary(b)  =>
+      if (b.size == 1) Right(b.head)
+      else Left(DecodingError.failure(s"a Byte stored as a Binary needs exactly one byte, found ${b.size}"))
     case av                        =>
       Left(DecodingError.typeMismatch("Number or Binary", av.typeName))
   }

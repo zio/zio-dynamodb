@@ -102,7 +102,7 @@ private[dynamodb] object ValueDecoding {
 
   def bigInt(av: AttributeValue): Either[DecodingError, BigInt] =
     av match {
-      case AttributeValue.Number(bd) => Right(bd.toBigInt)
+      case AttributeValue.Number(bd) => if (bd.isWhole) Right(bd.toBigInt) else Left(doesNotFit(bd, "BigInt"))
       case _                         => Left(notANumber(av))
     }
 

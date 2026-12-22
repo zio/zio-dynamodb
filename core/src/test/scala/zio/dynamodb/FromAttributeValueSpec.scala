@@ -169,11 +169,16 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
       test("decodes AttributeValue.Number") {
         assertTrue(from[Byte](AttributeValue.Number(BigDecimal(-42))) == Right((-42).toByte))
       },
-      test("decodes first byte from AttributeValue.Binary") {
+      test("decodes a Binary of one byte") {
         assertTrue(from[Byte](AttributeValue.Binary(List(42.toByte))) == Right(42.toByte))
       },
-      test("error on empty binary") {
-        assertTrue(from[Byte](AttributeValue.Binary(List.empty)).isLeft)
+      test("a Binary of any other length is a Left, not its first byte") {
+        assertTrue(
+          from[Byte](AttributeValue.Binary(List.empty)).left.map(_.message) ==
+            Left("a Byte stored as a Binary needs exactly one byte, found 0"),
+          from[Byte](AttributeValue.Binary(List[Byte](1, 2))).left.map(_.message) ==
+            Left("a Byte stored as a Binary needs exactly one byte, found 2")
+        )
       },
       test("error on wrong type") {
         assertTrue(from[Byte](AttributeValue.String("x")).isLeft)

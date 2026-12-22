@@ -224,7 +224,11 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
     ),
     suite("values only the High-Level API reads")(
       test("BigInt") {
-        assertTrue(message[BigInt](AttributeValue.String("1")).contains("expected Number, found String"))
+        assertTrue(
+          message[BigInt](AttributeValue.String("1")).contains("expected Number, found String"),
+          message[BigInt](num("1.5")).contains("1.5 isn't a whole number, so can't be read as BigInt"),
+          Schema[BigInt].deriving(DynamoDBCodecDeriver).derive.decoder(num("1E+20")).contains(BigInt(10).pow(20))
+        )
       },
       test("Char") {
         assertTrue(
