@@ -18,10 +18,11 @@ package zio.dynamodb
 
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio.{ Task, URLayer, ZIO, ZLayer }
-import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
+import zio.blocks.schema.{ CompanionOptics, Lens, Modifier, Schema }
 import zio.dynamodb.ProjectionExpression.$
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr._
+import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.test._
 import zio.test.TestAspect
 
@@ -34,6 +35,12 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
     val level: Lens[Reading, Byte]       = $(_.level)
     val levels: Lens[Reading, Set[Byte]] = $(_.levels)
     val ratio: Lens[Reading, Float]      = $(_.ratio)
+  }
+
+  final case class Sensor(id: String, @Modifier.alias("lvl") level: Int)
+  object Sensor extends CompanionOptics[Sensor] {
+    implicit val schema: Schema[Sensor] = Schema.derived
+    val id: Lens[Sensor, String]        = $(_.id)
   }
 
   private val low  = Reading("low", -1, Set(-1, 1), 0.1f)
@@ -85,6 +92,15 @@ object LowLevelHighLevelInteropSpec extends DynamoDBLocalSpec {
             contains <- found(Reading.levels.containsElement(1.toByte))
             ratio    <- found(DdbExpr.Builtin(Reading.ratio === 0.1f))
           } yield assertTrue(equal == Set(low), ordered == Set(high), contains == Set(low), ratio == Set(low))
+        }
+      },
+      test("the High-Level API reads a field the Low-Level API stored under one of its @alias names") {
+        withSingleIdKeyTable { (name, interp) =>
+          val table = DdbExprApi.Table[Sensor](name)
+          for {
+            _      <- interp.run(DynamoDBQuery.putItem(name, Item("id" -> "s1", "lvl" -> 7)))
+            sensor <- interp.run(DdbExprApi.get(table)(Sensor.id.partitionKey === "s1"))
+          } yield assertTrue(sensor.contains(Right(Sensor("s1", 7))))
         }
       }
     ).provideSome[DynamoDbAsyncClient](envLayer) @@ TestAspect.sequential

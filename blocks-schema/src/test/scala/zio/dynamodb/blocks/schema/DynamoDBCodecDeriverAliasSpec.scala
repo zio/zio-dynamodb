@@ -16,7 +16,7 @@
 
 package zio.dynamodb.blocks.schema
 
-import zio.blocks.schema.{ Modifier, Schema }
+import zio.blocks.schema.{ Modifier, NameMapper, Schema }
 import zio.dynamodb.AttributeValue
 import zio.test._
 
@@ -31,6 +31,21 @@ object DynamoDBCodecDeriverAliasSpec extends ZIOSpecDefault {
   final case class Pair(@Modifier.alias("l") left: Int, @Modifier.alias("r") right: Int)
   object Pair { implicit val schema: Schema[Pair] = Schema.derived }
 
+  final case class Redundant(@Modifier.alias("name") @Modifier.alias("nm") @Modifier.alias("nm") name: String)
+  object Redundant { implicit val schema: Schema[Redundant] = Schema.derived }
+
+  final case class Mapped(@Modifier.alias("user_name") userName: String)
+  object Mapped { implicit val schema: Schema[Mapped] = Schema.derived }
+
+  final case class AliasClash(@Modifier.alias("b") a: Int, b: Int)
+  object AliasClash { implicit val schema: Schema[AliasClash] = Schema.derived }
+
+  final case class RenameClash(@Modifier.rename("x") a: Int, @Modifier.rename("x") b: Int)
+  object RenameClash { implicit val schema: Schema[RenameClash] = Schema.derived }
+
+  final case class Tree(@Modifier.alias("value") v: Int, children: List[Tree])
+  object Tree { implicit val schema: Schema[Tree] = Schema.derived }
+
   private def codec[A: Schema](deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver) =
     Schema[A].deriving(deriver).derive
 
@@ -42,6 +57,9 @@ object DynamoDBCodecDeriverAliasSpec extends ZIOSpecDefault {
 
   private def causes[A: Schema](stored: AttributeValue) =
     codec[A]().decoder(stored).left.toOption.map(_.causes.map(_.message).toSet)
+
+  private def derivationError[A: Schema]: Option[String] =
+    scala.util.Try(codec[A]()).failed.toOption.map(_.getMessage)
 
   def spec = suite("a field's @alias names")(
     test("are read when the field is stored under one of them") {
@@ -56,6 +74,39 @@ object DynamoDBCodecDeriverAliasSpec extends ZIOSpecDefault {
         codec[Renamed]().decoder(map("full_name" -> str("Ann"))) == Right(Renamed("Ann")),
         codec[Renamed]().decoder(map("nm" -> str("Ann"))) == Right(Renamed("Ann"))
       )
+    },
+    test("are fetched by a High-Level get: the field's projected names include them") {
+      assertTrue(codec[Person]().recordFieldNames.toSet == Set("name", "nm", "n", "age"))
+    },
+    test("that repeat each other or the stored name are ignored") {
+      assertTrue(
+        codec[Redundant]().decoder(map("name" -> str("Ann"))) == Right(Redundant("Ann")),
+        codec[Redundant]().decoder(map("nm" -> str("Ann"))) == Right(Redundant("Ann")),
+        codec[Mapped](DynamoDBCodecDeriver.withFieldNameMapper(NameMapper.SnakeCase))
+          .decoder(map("user_name" -> str("Ann"))) == Right(Mapped("Ann"))
+      )
+    },
+    test("that another field also uses fail derivation, as two fields renamed to one name do") {
+      assertTrue(
+        derivationError[AliasClash].contains(
+          "Cannot derive a DynamoDB codec for AliasClash: fields 'a' and 'b' are both stored under 'b' " +
+            "(check @rename, @alias and the field name mapper)"
+        ),
+        derivationError[RenameClash].exists(_.contains("fields 'a' and 'b' are both stored under 'x'"))
+      )
+    },
+    test("name a bad value read through an alias by that alias") {
+      assertTrue(
+        causes[Person](map("nm" -> num(5), "age" -> num(30))).contains(Set("field 'nm': expected String, found Number"))
+      )
+    },
+    test("are known fields of every occurrence of a recursive record when extra fields are rejected") {
+      val strict = DynamoDBCodecDeriver.withRejectExtraFields(true)
+      val stored = map(
+        "v"        -> num(1),
+        "children" -> AttributeValue.List(List(map("value" -> num(2), "children" -> AttributeValue.List(Nil))))
+      )
+      assertTrue(codec[Tree](strict).decoder(stored) == Right(Tree(1, List(Tree(2, Nil)))))
     },
     test("are never written: encoding uses the field's stored name") {
       assertTrue(codec[Person]().encoder(Person("Ann", 30)) == map("name" -> str("Ann"), "age" -> num(30)))
