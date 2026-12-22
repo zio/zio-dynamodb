@@ -256,16 +256,16 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
    */
   def filter[B](filterExpression: FilterExpression[B])(implicit ev: CanFilter[B, Out]): DynamoDBQuery[In, Out] = {
     val _ = ev
+    withFilter(filterExpression)
+  }
+
+  // `filter` without the CanFilter check, for builders that already checked the filter against their model.
+  private[dynamodb] def withFilter(filterExpression: FilterExpression[_]): DynamoDBQuery[In, Out] =
     self match {
-      case zp @ ZipPar(left, right, zippable)     =>
-        ZipPar(
-          left.filter(filterExpression.asInstanceOf[FilterExpression[zp.Left]]),
-          right.filter(filterExpression.asInstanceOf[FilterExpression[zp.Right]]),
-          zippable
-        )
-      case b: BuilderNode[_, _]                   => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].filter(filterExpression)(ev)
-      case map @ DynamoDBQuery.Map(query, mapper) =>
-        DynamoDBQuery.Map(query.filter(filterExpression.asInstanceOf[FilterExpression[map.Old]]), mapper)
+      case ZipPar(left, right, zippable)    =>
+        ZipPar(left.withFilter(filterExpression), right.withFilter(filterExpression), zippable)
+      case b: BuilderNode[_, _]             => b.asQuery.asInstanceOf[DynamoDBQuery[In, Out]].withFilter(filterExpression)
+      case DynamoDBQuery.Map(query, mapper) => DynamoDBQuery.Map(query.withFilter(filterExpression), mapper)
 
       case s: DynamoDBQuery.Scan  =>
         s.copy(filterExpression = Some(filterExpression)).asInstanceOf[DynamoDBQuery[In, Out]]
@@ -277,7 +277,6 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
             s"supported on scan/query — did you mean '.where'?"
         )
     }
-  }
 
   def indexName(indexName: String): DynamoDBQuery[In, Out] =
     self match {

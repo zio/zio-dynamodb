@@ -19,7 +19,7 @@ package zio.dynamodb
 import zio.dynamodb.QueryBuilderErrorAssertions._
 import zio.blocks.chunk.Chunk
 import zio.test._
-import zio.test.Assertion.{ anything, containsString, equalTo, hasField, hasSize, isSubtype }
+import zio.test.Assertion.{ anything, containsString, equalTo, hasField, hasSize, isSome, isSubtype }
 
 // TODO: Rename this - split ou to multiple files if that helps with naming
 object MiscSpec extends ZIOSpecDefault {
@@ -243,13 +243,42 @@ object MiscSpec extends ZIOSpecDefault {
         )
       )
     },
-    test("filter on ZipPar propagates filter to both branches") {
-      val q1                          = DynamoDBQuery.Query("t1", 10)
-      val q2                          = DynamoDBQuery.Query("t2", 10)
+    test("filter on ZipPar sets the filter on both branches") {
       val filt: FilterExpression[Any] = ProjectionExpression.$("name") === "alice"
-      val zipped                      = q1.zipPar(q2)
-      val withFilter                  = zipped.filter(filt)
-      assertTrue(withFilter != null)
+      val filtered                    = DynamoDBQuery.Query("t1", 10).zipPar(DynamoDBQuery.Scan("t2", 10)).filter(filt)
+      assert(filtered)(
+        isSubtype[DynamoDBQuery.ZipPar[_, _, _]](
+          hasField[DynamoDBQuery.ZipPar[_, _, _], Any](
+            "left",
+            _.left,
+            isSubtype[DynamoDBQuery.Query](
+              hasField[DynamoDBQuery.Query, Option[Any]]("filterExpression", _.filterExpression, isSome(equalTo(filt)))
+            )
+          ) &&
+            hasField[DynamoDBQuery.ZipPar[_, _, _], Any](
+              "right",
+              _.right,
+              isSubtype[DynamoDBQuery.Scan](
+                hasField[DynamoDBQuery.Scan, Option[Any]]("filterExpression", _.filterExpression, isSome(equalTo(filt)))
+              )
+            )
+        )
+      )
+    },
+    test("filter on a mapped query sets the filter on the query inside") {
+      val filt: FilterExpression[Any] = ProjectionExpression.$("name") === "alice"
+      val filtered                    = DynamoDBQuery.Scan("t", 10).map(_.items.size).filter(filt)
+      assert(filtered)(
+        isSubtype[DynamoDBQuery.Map[_, _]](
+          hasField[DynamoDBQuery.Map[_, _], Any](
+            "query",
+            _.query,
+            isSubtype[DynamoDBQuery.Scan](
+              hasField[DynamoDBQuery.Scan, Option[Any]]("filterExpression", _.filterExpression, isSome(equalTo(filt)))
+            )
+          )
+        )
+      )
     },
     test("filter on non-matching query fails with QueryBuilderError") {
       val q                           = DynamoDBQuery.GetItem("t", PrimaryKey("id" -> "1"))
