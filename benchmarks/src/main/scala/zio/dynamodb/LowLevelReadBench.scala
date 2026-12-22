@@ -19,13 +19,8 @@ package zio.dynamodb
 import org.openjdk.jmh.annotations._
 import zio.dynamodb.DynamoDBError.DecodingError
 
-import java.util.concurrent.TimeUnit
-
 /** Reading scalar and collection fields from a Low-Level `Item`. */
-@State(Scope.Thread)
-@BenchmarkMode(Array(Mode.Throughput))
-@OutputTimeUnit(TimeUnit.SECONDS)
-class LowLevelReadBench {
+class LowLevelReadBench extends BaseBenchmark {
   private val item = Item(
     "ids"    -> (1 to 20).toList,
     "scores" -> (1 to 20).map(i => s"k$i" -> i).toMap,

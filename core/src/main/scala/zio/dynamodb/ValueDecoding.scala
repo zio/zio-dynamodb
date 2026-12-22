@@ -36,21 +36,57 @@ private[dynamodb] object ValueDecoding {
 
   def short(av: AttributeValue): Either[DecodingError, Short] =
     av match {
-      case AttributeValue.Number(bd) => Right(bd.shortValue)
+      case AttributeValue.Number(bd) =>
+        if (fitsIn(bd, Short.MinValue, Short.MaxValue)) Right(bd.shortValue) else Left(doesNotFit(bd, "Short"))
       case _                         => Left(notANumber(av))
     }
 
   def int(av: AttributeValue): Either[DecodingError, Int] =
     av match {
-      case AttributeValue.Number(bd) => Right(bd.intValue)
+      case AttributeValue.Number(bd) =>
+        if (fitsIn(bd, Int.MinValue, Int.MaxValue)) Right(bd.intValue) else Left(doesNotFit(bd, "Int"))
       case _                         => Left(notANumber(av))
     }
 
   def long(av: AttributeValue): Either[DecodingError, Long] =
     av match {
-      case AttributeValue.Number(bd) => Right(bd.longValue)
+      case AttributeValue.Number(bd) =>
+        if (fitsIn(bd, Long.MinValue, Long.MaxValue)) Right(bd.longValue) else Left(doesNotFit(bd, "Long"))
       case _                         => Left(notANumber(av))
     }
+
+  // Integer types read a Number only when it's a whole number in range: Scala's own conversions would silently drop
+  // the fraction or wrap around. The usual Number, a whole number of at most 18 digits, is checked with a Long
+  // comparison; anything else takes the much slower exact BigDecimal comparison.
+  def fitsIn(bd: BigDecimal, min: Long, max: Long): Boolean = {
+    val j = bd.bigDecimal
+    if (j.scale == 0 && j.precision <= 18) {
+      val l = j.longValue
+      l >= min && l <= max
+    } else bd.isWhole && bd >= BigDecimal(min) && bd <= BigDecimal(max)
+  }
+
+  def doesNotFit(bd: BigDecimal, scalaType: String): DecodingError =
+    if (bd.isWhole) DecodingError.failure(s"$bd doesn't fit in $scalaType")
+    else DecodingError.failure(s"$bd isn't a whole number, so can't be read as $scalaType")
+
+  // Every element is checked, and every one that doesn't fit is reported; a set element has no position to name.
+  def integerSet[A](numbers: Set[BigDecimal], scalaType: String, min: Long, max: Long)(
+    convert: BigDecimal => A
+  ): Either[DecodingError, Set[A]] = {
+    val builder                         = Set.newBuilder[A]
+    var errors: DecodingError.Collector = null
+    val it                              = numbers.iterator
+    while (it.hasNext) {
+      val bd = it.next()
+      if (fitsIn(bd, min, max)) { if (errors eq null) builder += convert(bd) }
+      else {
+        if (errors eq null) errors = new DecodingError.Collector
+        errors.add(doesNotFit(bd, scalaType))
+      }
+    }
+    if (errors eq null) Right(builder.result()) else Left(errors.result())
+  }
 
   def float(av: AttributeValue): Either[DecodingError, Float] =
     av match {

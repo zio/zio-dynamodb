@@ -98,6 +98,10 @@ class AwsCodecsBench extends BaseBenchmark {
   @Benchmark def decodingGetItem: List[Option[Item]] =
     getItemResponses.map(AwsCodecs.fromGetItemResponse)
 
+  // The integer check measured alongside the parse of the number it reads.
+  @Benchmark def decodingGetItemReadingScore: List[Option[Either[DynamoDBError.DecodingError, Int]]] =
+    getItemResponses.map(AwsCodecs.fromGetItemResponse(_).map(_.get[Int]("score")))
+
   // GetItem decode of an item holding lists
   @Benchmark def decodingListItem: List[Option[Item]] =
     listItemResponses.map(AwsCodecs.fromGetItemResponse)

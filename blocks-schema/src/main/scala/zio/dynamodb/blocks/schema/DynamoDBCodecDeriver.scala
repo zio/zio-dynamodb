@@ -1698,7 +1698,13 @@ class DynamoDBCodecDeriver private (
             while (it.hasNext) {
               it.next() match {
                 case AttributeValue.Number(bd) =>
-                  if (errors eq null) constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bd.byteValue)
+                  if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) {
+                    if (errors eq null)
+                      constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bd.byteValue)
+                  } else {
+                    if (errors eq null) errors = new DecodingError.Collector
+                    errors.addAtIndex(ValueDecoding.doesNotFit(bd, "Byte"), index)
+                  }
                 case av                        =>
                   if (errors eq null) errors = new DecodingError.Collector
                   errors.addAtIndex(DecodingError.typeMismatch("Number", av.typeName), index)
@@ -2089,7 +2095,7 @@ class DynamoDBCodecDeriver private (
           override private[dynamodb] val valueType: Int = DynamoDBCodec.byteType
           override def encoder: Encoder[Byte]           = b => AttributeValue.Number(BigDecimal.valueOf(b.toLong))
           override def decoder: Decoder[Byte]           = {
-            case AttributeValue.Number(bd) => Right(bd.byteValue)
+            case AttributeValue.Number(bd) => numberAsByte(bd)
             case av                        => Left(DecodingError.typeMismatch("Number", av.typeName))
           }
         }
@@ -2104,7 +2110,7 @@ class DynamoDBCodecDeriver private (
             if (writeLegacy) b => AttributeValue.Binary(Array(b))
             else b => AttributeValue.Number(BigDecimal.valueOf(b.toLong))
           override def decoder: Decoder[Byte]                          = {
-            case AttributeValue.Number(bd)    => Right(bd.byteValue)
+            case AttributeValue.Number(bd)    => numberAsByte(bd)
             case AttributeValue.Binary(bytes) =>
               if (bytes.length == 1) Right(bytes(0))
               else
@@ -2206,6 +2212,14 @@ class DynamoDBCodecDeriver private (
   private[this] val periodCodec: DynamoDBCodec[Period] =
     temporalStringCodec("Period", _.toString, Period.parse)
 
+  private[this] def numberAsByte(bd: BigDecimal): Either[DecodingError, Byte] =
+    if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) Right(bd.byteValue)
+    else Left(ValueDecoding.doesNotFit(bd, "Byte"))
+
+  private[this] def numberAsYear(bd: BigDecimal): Either[DecodingError, Year] =
+    if (ValueDecoding.fitsIn(bd, Year.MIN_VALUE.toLong, Year.MAX_VALUE.toLong)) Right(Year.of(bd.intValue))
+    else Left(ValueDecoding.doesNotFit(bd, "Year"))
+
   private[this] val yearCodec: DynamoDBCodec[Year] =
     schema1YearCompat match {
       case Schema1Compat.ReadNewWriteNew =>
@@ -2213,7 +2227,7 @@ class DynamoDBCodecDeriver private (
         new DerivedCodec[Year] {
           override def encoder: Encoder[Year] = y => AttributeValue.Number(BigDecimal.valueOf(y.getValue.toLong))
           override def decoder: Decoder[Year] = {
-            case AttributeValue.Number(bd) => Right(Year.of(bd.intValue))
+            case AttributeValue.Number(bd) => numberAsYear(bd)
             case av                        =>
               Left(DecodingError.typeMismatch("Number", av.typeName))
           }
@@ -2230,7 +2244,7 @@ class DynamoDBCodecDeriver private (
             if (writeLegacy) y => AttributeValue.String(fmt.format(y))
             else y => AttributeValue.Number(BigDecimal.valueOf(y.getValue.toLong))
           override def decoder: Decoder[Year] = {
-            case AttributeValue.Number(bd) => Right(Year.of(bd.intValue))
+            case AttributeValue.Number(bd) => numberAsYear(bd)
             case AttributeValue.String(s)  =>
               try Right(Year.parse(s, fmt))
               catch { case _: Exception => Left(DecodingError.failure(s"'$s' isn't a valid Year")) }

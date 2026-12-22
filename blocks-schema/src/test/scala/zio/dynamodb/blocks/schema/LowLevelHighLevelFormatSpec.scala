@@ -103,6 +103,17 @@ object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
     sameError[Double]("Double")(AttributeValue.String("1"), notANumber),
     sameError[BigDecimal]("BigDecimal")(AttributeValue.String("1"), notANumber),
     sameError[Instant]("Instant stored as another type")(AttributeValue.Number(1), "expected String, found Number"),
-    sameError[Instant]("Instant that doesn't parse")(AttributeValue.String("noon"), "'noon' isn't a valid Instant")
+    sameError[Instant]("Instant that doesn't parse")(AttributeValue.String("noon"), "'noon' isn't a valid Instant"),
+    sameError[Byte]("Byte out of range")(number("300"), "300 doesn't fit in Byte"),
+    sameError[Short]("Short out of range")(number("40000"), "40000 doesn't fit in Short"),
+    sameError[Int]("Int out of range")(number("5000000000"), "5000000000 doesn't fit in Int"),
+    sameError[Long]("Long out of range")(number("9223372036854775808"), "9223372036854775808 doesn't fit in Long"),
+    sameError[Int]("Int with a fraction")(number("3.7"), "3.7 isn't a whole number, so can't be read as Int"),
+    sameError[Set[Int]]("every element of an integer set that doesn't fit")(
+      AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal("5000000000"), BigDecimal("2.5"))),
+      "5000000000 doesn't fit in Int; 2.5 isn't a whole number, so can't be read as Int"
+    )
   )
+
+  private def number(n: String): AttributeValue = AttributeValue.Number(BigDecimal(n))
 }

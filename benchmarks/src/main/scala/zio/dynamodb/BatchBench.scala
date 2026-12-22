@@ -18,16 +18,11 @@ package zio.dynamodb
 
 import org.openjdk.jmh.annotations._
 
-import java.util.concurrent.TimeUnit
-
 /**
  * Low-Level batch queries at AWS's per-call limits (25 writes, 100 gets): construction only, and a
  * run through `DummyIOInterpreter`, whose stubbed responses leave only the library's own overhead.
  */
-@State(Scope.Thread)
-@BenchmarkMode(Array(Mode.Throughput))
-@OutputTimeUnit(TimeUnit.SECONDS)
-class BatchBench {
+class BatchBench extends BaseBenchmark {
   private val table = "t"
   private val items = (1 to 25).map(i => Item("id" -> i.toString, "name" -> "b")).toList
   private val ids   = (1 to 100).map(_.toString).toList
