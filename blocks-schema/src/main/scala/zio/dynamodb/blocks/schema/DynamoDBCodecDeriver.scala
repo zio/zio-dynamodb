@@ -795,18 +795,19 @@ class DynamoDBCodecDeriver private (
             }
 
             if (isRecursive) recursiveRecordCache.get.put(typeId, fieldInfos)
-            discriminatorFields.set(null :: discriminatorFields.get)
           }
           val aliasMap                             = storedNames(fieldInfos, typeId)
-          var idx                                  = 0
-          while (idx < len) {
-            val field = fields(idx)
-            if (deriveCodecs) {
-              fieldInfos(idx).setCodec(D.instance(field.value.metadata).force)
-            }
-            idx += 1
+          discriminatorFields.get.headOption.foreach(d => if (d ne null) notStoredUnder(d.name, aliasMap, typeId))
+          if (deriveCodecs) {
+            discriminatorFields.set(null :: discriminatorFields.get)
+            try {
+              var idx = 0
+              while (idx < len) {
+                fieldInfos(idx).setCodec(D.instance(fields(idx).value.metadata).force)
+                idx += 1
+              }
+            } finally discriminatorFields.set(discriminatorFields.get.tail)
           }
-          if (deriveCodecs) discriminatorFields.set(discriminatorFields.get.tail)
           val rejectExtra                          = rejectExtraFields || modifiers.exists(_.isInstanceOf[Modifier.noExtraFields])
 
           new DerivedCodec[A] {
@@ -1236,8 +1237,8 @@ class DynamoDBCodecDeriver private (
                       if (name eq null) name = resolvedCaseNameMapper(case_.name)
                       map.put(name, caseLeafInfo)
                       discriminatorFields.set(new DiscriminatorFieldInfo(fieldName, name) :: discriminatorFields.get)
-                      caseLeafInfo.codec = D.instance(caseReflect.metadata).force
-                      discriminatorFields.set(discriminatorFields.get.tail)
+                      try caseLeafInfo.codec = D.instance(caseReflect.metadata).force
+                      finally discriminatorFields.set(discriminatorFields.get.tail)
                       caseLeafInfo
                     }
                     idx += 1
@@ -2253,6 +2254,21 @@ class DynamoDBCodecDeriver private (
       }
     }
     names
+  }
+
+  // A case record of a variant with a discriminator field shares its map with that field, so a field stored or aliased
+  // under the same name would write over the case name, or read it as its own value.
+  private[this] def notStoredUnder(
+    discriminatorName: String,
+    names: java.util.HashMap[String, FieldInfo],
+    typeId: TypeId[?]
+  ): Unit = {
+    val fi = names.get(discriminatorName)
+    if ((fi ne null) && fi.nonTransient)
+      throw new IllegalArgumentException(
+        s"Cannot derive a DynamoDB codec for ${typeId.name}: field '${fi.span.name}' is stored under " +
+          s"'$discriminatorName', the discriminator field (check @rename, @alias and the field name mapper)"
+      )
   }
 
   private[this] def numberAsByte(bd: BigDecimal): Either[DecodingError, Byte] =

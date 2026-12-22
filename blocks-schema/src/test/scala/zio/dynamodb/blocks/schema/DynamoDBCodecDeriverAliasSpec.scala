@@ -46,6 +46,30 @@ object DynamoDBCodecDeriverAliasSpec extends ZIOSpecDefault {
   final case class Tree(@Modifier.alias("value") v: Int, children: List[Tree])
   object Tree { implicit val schema: Schema[Tree] = Schema.derived }
 
+  @Modifier.discriminator("type")
+  sealed trait AliasesDiscriminator
+  object AliasesDiscriminator {
+    final case class Case(@Modifier.alias("type") value: String) extends AliasesDiscriminator
+    implicit val schema: Schema[AliasesDiscriminator] = Schema.derived
+  }
+
+  @Modifier.discriminator("type")
+  sealed trait NamedAsDiscriminator
+  object NamedAsDiscriminator {
+    final case class Case(@Modifier.rename("type") value: String) extends NamedAsDiscriminator
+    implicit val schema: Schema[NamedAsDiscriminator] = Schema.derived
+  }
+
+  final case class Inner(@Modifier.alias("type") kind: String)
+  object Inner { implicit val schema: Schema[Inner] = Schema.derived }
+
+  @Modifier.discriminator("type")
+  sealed trait NestedNamedAsDiscriminator
+  object NestedNamedAsDiscriminator {
+    final case class Case(inner: Inner) extends NestedNamedAsDiscriminator
+    implicit val schema: Schema[NestedNamedAsDiscriminator] = Schema.derived
+  }
+
   private def codec[A: Schema](deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver) =
     Schema[A].deriving(deriver).derive
 
@@ -94,6 +118,24 @@ object DynamoDBCodecDeriverAliasSpec extends ZIOSpecDefault {
         ),
         derivationError[RenameClash].exists(_.contains("fields 'a' and 'b' are both stored under 'x'"))
       )
+    },
+    test("that are a variant's discriminator field fail derivation, as a field stored under it does") {
+      assertTrue(
+        derivationError[AliasesDiscriminator].contains(
+          "Cannot derive a DynamoDB codec for Case: field 'value' is stored under 'type', the discriminator field " +
+            "(check @rename, @alias and the field name mapper)"
+        ),
+        derivationError[NamedAsDiscriminator].exists(_.contains("field 'value' is stored under 'type'"))
+      )
+    },
+    test("may be the discriminator field's name in a record nested inside a case, which has its own map") {
+      val c: NestedNamedAsDiscriminator = NestedNamedAsDiscriminator.Case(Inner("k"))
+      val stored                        = map("type" -> str("Case"), "inner" -> map("type" -> str("k")))
+      assertTrue(codec[NestedNamedAsDiscriminator]().decoder(stored) == Right(c))
+    },
+    test("that fail derivation leave later derivations on the same thread unaffected") {
+      val failed = derivationError[AliasesDiscriminator].isDefined
+      assertTrue(failed, codec[Person]().encoder(Person("Ann", 30)) == map("name" -> str("Ann"), "age" -> num(30)))
     },
     test("name a bad value read through an alias by that alias") {
       assertTrue(
