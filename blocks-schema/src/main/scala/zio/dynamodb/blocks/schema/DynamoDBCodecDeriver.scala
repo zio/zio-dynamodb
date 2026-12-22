@@ -753,7 +753,6 @@ class DynamoDBCodecDeriver private (
             else null
           val deriveCodecs                         = fieldInfos eq null
           val len                                  = fields.length
-          val aliasMap                             = new java.util.HashMap[String, FieldInfo](len)
           // @Modifier.fieldNaming overrides the deriver-level fieldNameMapper for this type.
           var effectiveFieldNameMapper: NameMapper = null
           modifiers.foreach {
@@ -781,7 +780,7 @@ class DynamoDBCodecDeriver private (
               var name: String = null
               field.modifiers.foreach {
                 case m: Modifier.rename          => if (name eq null) name = m.name
-                case m: Modifier.alias           => aliasMap.put(m.name, fieldInfo)
+                case m: Modifier.alias           => fieldInfo.addAlias(m.name)
                 case _: Modifier.transient       =>
                   fieldInfo.nonTransient = false
                   fieldInfo.nonEncodeTransient = false
@@ -789,7 +788,6 @@ class DynamoDBCodecDeriver private (
                 case _                           =>
               }
               if (name eq null) name = effectiveFieldNameMapper(field.name)
-              aliasMap.put(name, fieldInfo)
               fieldInfo.setName(name)
 
               offset = RegisterOffset.add(registerOffset(fieldReflect), offset)
@@ -797,22 +795,24 @@ class DynamoDBCodecDeriver private (
             }
 
             if (isRecursive) recursiveRecordCache.get.put(typeId, fieldInfos)
+          }
+          val aliasMap                             = storedNames(fieldInfos, typeId)
+          discriminatorFields.get.headOption.foreach(d => if (d ne null) notStoredUnder(d.name, aliasMap, typeId))
+          if (deriveCodecs) {
             discriminatorFields.set(null :: discriminatorFields.get)
+            try {
+              var idx = 0
+              while (idx < len) {
+                fieldInfos(idx).setCodec(D.instance(fields(idx).value.metadata).force)
+                idx += 1
+              }
+            } finally discriminatorFields.set(discriminatorFields.get.tail)
           }
-          var idx                                  = 0
-          while (idx < len) {
-            val field = fields(idx)
-            if (deriveCodecs) {
-              fieldInfos(idx).setCodec(D.instance(field.value.metadata).force)
-            }
-            idx += 1
-          }
-          if (deriveCodecs) discriminatorFields.set(discriminatorFields.get.tail)
           val rejectExtra                          = rejectExtraFields || modifiers.exists(_.isInstanceOf[Modifier.noExtraFields])
 
           new DerivedCodec[A] {
             override val recordFieldNames: Chunk[String]                                    =
-              Chunk.fromArray(fieldInfos.filter(_.nonTransient).map(_.getName))
+              Chunk.fromArray(fieldInfos.filter(_.nonTransient).flatMap(fi => fi.getName +: fi.aliasNames))
             override val recordFieldNameMap: scala.collection.immutable.Map[String, String] =
               fieldInfos.iterator.map(fi => fi.span.name -> fi.getName).toMap
             private[this] val constructor                                                   = recordBinding.constructor
@@ -833,6 +833,8 @@ class DynamoDBCodecDeriver private (
               if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.name)
             private[this] val discriminatorValue                                =
               if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.value)
+            // Fixed per codec, so a record without aliases never pays for the alias checks below.
+            private[this] val anyAliases                                        = fields.exists(_.hasAliases)
             // null when extra-field rejection is off — avoids capturing aliasMap in the default case
             private[this] val knownFields: java.util.HashMap[String, FieldInfo] =
               if (rejectExtra) aliasMap else null
@@ -934,6 +936,16 @@ class DynamoDBCodecDeriver private (
                   errors.addAtName(e, name)
                 }
 
+                // A value read through an alias is reported at that alias, the name it is stored under.
+                def valueError(
+                  e: DecodingError,
+                  field: FieldInfo,
+                  values: AttributeValue.Map,
+                  stored: AttributeValue,
+                  av: AttributeValue
+                ): Unit =
+                  fieldError(e, if (av eq stored) field.getName else field.nameHolding(values.value, av))
+
                 av match {
                   case avMap: AttributeValue.Map =>
                     if (knownFields ne null) {
@@ -953,63 +965,67 @@ class DynamoDBCodecDeriver private (
                       if (field.nonTransient) {
                         val offset = field.offset
                         val name   = field.getName
-                        val av     = avMap.value.getOrElse(field.getNameKey, null)
+                        val stored = avMap.value.getOrElse(field.getNameKey, null)
+                        val av     =
+                          if (anyAliases && field.hasAliases) field.underAnyName(avMap.value, stored) else stored
 
                         if (av eq null)
                           field.setMissingValueOrDefault(regs, accumulate)
+                        else if (anyAliases && (av eq FieldInfo.UnderSeveralNames))
+                          fieldError(DecodingError.failure(field.severalNamesMessage(avMap.value)), name)
                         else
                           field.getValueType match {
                             case DynamoDBCodec.intType     =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Int]].decoder(av) match {
                                 case Right(value) => regs.setInt(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.longType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Long]].decoder(av) match {
                                 case Right(value) => regs.setLong(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.booleanType =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Boolean]].decoder(av) match {
                                 case Right(value) => regs.setBoolean(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.byteType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Byte]].decoder(av) match {
                                 case Right(value) => regs.setByte(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.charType    =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Char]].decoder(av) match {
                                 case Right(value) => regs.setChar(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.shortType   =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Short]].decoder(av) match {
                                 case Right(value) => regs.setShort(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.floatType   =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Float]].decoder(av) match {
                                 case Right(value) => regs.setFloat(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.doubleType  =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[Double]].decoder(av) match {
                                 case Right(value) => regs.setDouble(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                             case DynamoDBCodec.unitType    =>
                               // As for tuples: no register, but an override's decoder can reject the value.
                               if (field.getCodec ne unitCodec)
                                 field.getCodec.asInstanceOf[DynamoDBCodec[Unit]].decoder(av) match {
-                                  case Left(err) => fieldError(err, name)
+                                  case Left(err) => valueError(err, field, avMap, stored, av)
                                   case _         => ()
                                 }
                             case DynamoDBCodec.objectType  =>
                               field.getCodec.asInstanceOf[DynamoDBCodec[AnyRef]].decoder(av) match {
                                 case Right(value) => regs.setObject(offset, value)
-                                case Left(err)    => fieldError(err, name)
+                                case Left(err)    => valueError(err, field, avMap, stored, av)
                               }
                           }
                       } // if nonTransient
@@ -1221,8 +1237,8 @@ class DynamoDBCodecDeriver private (
                       if (name eq null) name = resolvedCaseNameMapper(case_.name)
                       map.put(name, caseLeafInfo)
                       discriminatorFields.set(new DiscriminatorFieldInfo(fieldName, name) :: discriminatorFields.get)
-                      caseLeafInfo.codec = D.instance(caseReflect.metadata).force
-                      discriminatorFields.set(discriminatorFields.get.tail)
+                      try caseLeafInfo.codec = D.instance(caseReflect.metadata).force
+                      finally discriminatorFields.set(discriminatorFields.get.tail)
                       caseLeafInfo
                     }
                     idx += 1
@@ -1384,9 +1400,8 @@ class DynamoDBCodecDeriver private (
                   override def decoder: Decoder[A] = { (avKeyMap: AttributeValue) =>
                     avKeyMap match {
                       case AttributeValue.Map(m) =>
-                        val it = m.iterator
-                        if (it.hasNext) {
-                          val (key, avInner) = it.next()
+                        if (m.size == 1) {
+                          val (key, avInner) = m.head
                           val caseLeafInfo   = caseMap.get(key.value)
                           if (caseLeafInfo ne null)
                             caseLeafInfo.codec.decoder(avInner) match {
@@ -1394,8 +1409,14 @@ class DynamoDBCodecDeriver private (
                               case right   => right
                             }
                           else Left(DecodingError.failure(s"unknown case '${key.value}'"))
-                        } else
+                        } else if (m.isEmpty)
                           Left(DecodingError.failure("a variant is stored as a Map with one entry, found an empty Map"))
+                        else
+                          Left(
+                            DecodingError.failure(
+                              s"a variant is stored as a Map with one entry, found ${m.size} entries"
+                            )
+                          )
                       case av                    =>
                         Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
@@ -2212,6 +2233,44 @@ class DynamoDBCodecDeriver private (
   private[this] val periodCodec: DynamoDBCodec[Period] =
     temporalStringCodec("Period", _.toString, Period.parse)
 
+  // Each stored name and alias, for the unknown-field check. Two stored fields with the same name would read and write
+  // each other's values, so that fails derivation: it is a mistake in the schema, not in any item.
+  private[this] def storedNames(
+    fieldInfos: Array[FieldInfo],
+    typeId: TypeId[?]
+  ): java.util.HashMap[String, FieldInfo] = {
+    val names = new java.util.HashMap[String, FieldInfo](fieldInfos.length)
+    fieldInfos.foreach { fi =>
+      (fi.getName +: fi.aliasNames).foreach { name =>
+        val other = names.put(name, fi)
+        if ((other ne null) && (other ne fi)) {
+          if (other.nonTransient && fi.nonTransient)
+            throw new IllegalArgumentException(
+              s"Cannot derive a DynamoDB codec for ${typeId.name}: fields '${other.span.name}' and " +
+                s"'${fi.span.name}' are both stored under '$name' (check @rename, @alias and the field name mapper)"
+            )
+          if (other.nonTransient) names.put(name, other)
+        }
+      }
+    }
+    names
+  }
+
+  // A case record of a variant with a discriminator field shares its map with that field, so a field stored or aliased
+  // under the same name would write over the case name, or read it as its own value.
+  private[this] def notStoredUnder(
+    discriminatorName: String,
+    names: java.util.HashMap[String, FieldInfo],
+    typeId: TypeId[?]
+  ): Unit = {
+    val fi = names.get(discriminatorName)
+    if ((fi ne null) && fi.nonTransient)
+      throw new IllegalArgumentException(
+        s"Cannot derive a DynamoDB codec for ${typeId.name}: field '${fi.span.name}' is stored under " +
+          s"'$discriminatorName', the discriminator field (check @rename, @alias and the field name mapper)"
+      )
+  }
+
   private[this] def numberAsByte(bd: BigDecimal): Either[DecodingError, Byte] =
     if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) Right(bd.byteValue)
     else Left(ValueDecoding.doesNotFit(bd, "Byte"))
@@ -2403,6 +2462,11 @@ class DynamoDBCodecDeriver private (
 
 } // end class DynamoDBCodecDeriver
 
+private object FieldInfo {
+  // A marker compared by reference, never decoded: nothing else holds this instance.
+  val UnderSeveralNames: AttributeValue = AttributeValue.String("")
+}
+
 private final class FieldInfo(
   val span: DynamicOptic.Node.Field,            // original field name — used in decode error paths
   private val defaultValue: Option[?],          // schema-derived default; None if requireDefaultValueFields
@@ -2422,11 +2486,58 @@ private final class FieldInfo(
   def setName(name: String): Unit = {
     this.name = name
     this.nameKey = AttributeValue.String(name)
+    // An alias equal to the stored name adds nothing, and would otherwise look like a second name in use.
+    if (aliasKeys ne null) {
+      val kept = aliasKeys.filterNot(_ == nameKey)
+      aliasKeys = if (kept.isEmpty) null else kept
+    }
   }
 
   def getName: String = name
 
   def getNameKey: AttributeValue.String = nameKey
+
+  // `@alias` names decoding also accepts; null when the field has none, so other fields do no extra lookups.
+  private[this] var aliasKeys: Array[AttributeValue.String] = null
+
+  def addAlias(alias: String): Unit = {
+    val key = AttributeValue.String(alias)
+    if (aliasKeys eq null) aliasKeys = Array(key)
+    else if (!aliasKeys.contains(key)) aliasKeys = aliasKeys :+ key
+  }
+
+  def hasAliases: Boolean = aliasKeys ne null
+
+  def aliasNames: Seq[String] = if (aliasKeys eq null) Nil else aliasKeys.toSeq.map(_.value)
+
+  def nameHolding(values: Map[AttributeValue.String, AttributeValue], av: AttributeValue): String =
+    if (aliasKeys eq null) name
+    else aliasKeys.find(key => values.getOrElse(key, null) eq av).fold(name)(_.value)
+
+  // The value under whichever of the field's names is used, null if none, or FieldInfo.UnderSeveralNames.
+  def underAnyName(
+    values: Map[AttributeValue.String, AttributeValue],
+    stored: AttributeValue
+  ): AttributeValue = {
+    var found   = stored
+    var several = false
+    var i       = 0
+    while (i < aliasKeys.length) {
+      val av = values.getOrElse(aliasKeys(i), null)
+      if (av ne null) {
+        if (found ne null) several = true
+        found = av
+      }
+      i += 1
+    }
+    if (several) FieldInfo.UnderSeveralNames else found
+  }
+
+  def severalNamesMessage(values: Map[AttributeValue.String, AttributeValue]): String =
+    (nameKey +: aliasKeys.toSeq)
+      .filter(values.contains)
+      .map(_.value)
+      .mkString("stored under more than one of its names: '", "', '", "'")
 
   def setCodec(codec: DynamoDBCodec[?]): Unit = this.codec = codec
 
