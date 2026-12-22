@@ -175,12 +175,8 @@ object DynamoDBError {
   final case class ConditionFailed(message: String, item: Option[Item]) extends DynamoDBError
 
   /**
-   * Composite decoding failure: one or more [[DecodingError.Cause]] entries.
-   *
-   *  Backed by `Array[Cause]` so the codec deriver can convert an
-   *  `ArrayBuffer[Cause]` to a `DecodingError` with a single `toArray` call
-   *  and no cons-cell allocation.  Use `++` to merge two errors; use the
-   *  companion factory methods to construct single-failure instances.
+   * Composite decoding failure: one or more [[DecodingError.Cause]] entries. Use `++` to merge two errors and the
+   * companion factory methods for a single failure.
    */
   final class DecodingError private ( // TODO: should this be public????
     private[dynamodb] val underlying: Array[DecodingError.Cause]
@@ -230,6 +226,9 @@ object DynamoDBError {
 
       def addAtName(error: DecodingError, name: String): Unit = add(error, PathSegment.Name(name))
       def addAtIndex(error: DecodingError, index: Int): Unit  = add(error, PathSegment.Index(index))
+
+      // For an error whose causes already say where they are, such as a missing field.
+      def add(error: DecodingError): Unit = causes ++= error.underlying
 
       private def add(error: DecodingError, segment: PathSegment): Unit = {
         var i = 0

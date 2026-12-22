@@ -19,7 +19,6 @@ package zio.dynamodb
 import zio.dynamodb.DynamoDBError.DecodingError
 
 import java.time.Instant
-import java.time.format.DateTimeParseException
 import java.util.{ HashMap => JHashMap }
 import scala.collection.Factory
 import scala.annotation.implicitNotFound
@@ -96,79 +95,44 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
     case av                            => Left(DecodingError.typeMismatch("BinarySet", av.typeName))
   }
 
-  implicit val booleanFromAttributeValue: FromAttributeValue[Boolean] = {
-    case AttributeValue.Bool(b) => Right(b)
-    case av                     =>
-      Left(DecodingError.typeMismatch("Boolean", av.typeName))
-  }
+  implicit val booleanFromAttributeValue: FromAttributeValue[Boolean] = ValueDecoding.boolean(_)
 
-  implicit val stringFromAttributeValue: FromAttributeValue[String] = {
-    case AttributeValue.String(s) => Right(s)
-    case av                       =>
-      Left(DecodingError.typeMismatch("String", av.typeName))
-  }
+  implicit val stringFromAttributeValue: FromAttributeValue[String] = ValueDecoding.string(_)
 
-  implicit val instantFromAttributeValue: FromAttributeValue[Instant] = {
-    case AttributeValue.String(s) =>
-      try Right(Instant.parse(s))
-      catch { case _: DateTimeParseException => Left(DecodingError.failure(s"'$s' isn't a valid Instant")) }
-    case av                       =>
-      Left(DecodingError.typeMismatch("String", av.typeName))
-  }
+  implicit val instantFromAttributeValue: FromAttributeValue[Instant] =
+    ValueDecoding.parsed(_, "Instant", Instant.parse)
 
-  implicit val shortFromAttributeValue: FromAttributeValue[Short]                   = {
-    case AttributeValue.Number(bd) => Right(bd.shortValue)
-    case av                        =>
-      Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val shortFromAttributeValue: FromAttributeValue[Short]                   = ValueDecoding.short(_)
   implicit val shortSetFromAttributeValue: FromAttributeValue[Set[Short]]           = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.shortValue))
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
-  implicit val intFromAttributeValue: FromAttributeValue[Int]                       = {
-    case AttributeValue.Number(bd) => Right(bd.intValue)
-    case av                        => Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val intFromAttributeValue: FromAttributeValue[Int]                       = ValueDecoding.int(_)
   implicit val intSetFromAttributeValue: FromAttributeValue[Set[Int]]               = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.intValue))
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
-  implicit val longFromAttributeValue: FromAttributeValue[Long]                     = {
-    case AttributeValue.Number(bd) => Right(bd.longValue)
-    case av                        => Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val longFromAttributeValue: FromAttributeValue[Long]                     = ValueDecoding.long(_)
   implicit val longSetFromAttributeValue: FromAttributeValue[Set[Long]]             = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.longValue))
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
-  implicit val floatFromAttributeValue: FromAttributeValue[Float]                   = {
-    case AttributeValue.Number(bd) => Right(bd.floatValue)
-    case av                        =>
-      Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val floatFromAttributeValue: FromAttributeValue[Float]                   = ValueDecoding.float(_)
   implicit val floatSetFromAttributeValue: FromAttributeValue[Set[Float]]           = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.floatValue))
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
-  implicit val doubleFromAttributeValue: FromAttributeValue[Double]                 = {
-    case AttributeValue.Number(bd) => Right(bd.doubleValue)
-    case av                        =>
-      Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val doubleFromAttributeValue: FromAttributeValue[Double]                 = ValueDecoding.double(_)
   implicit val doubleSetFromAttributeValue: FromAttributeValue[Set[Double]]         = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.doubleValue))
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
-  implicit val bigDecimalFromAttributeValue: FromAttributeValue[BigDecimal]         = {
-    case AttributeValue.Number(bd) => Right(bd)
-    case av                        =>
-      Left(DecodingError.typeMismatch("Number", av.typeName))
-  }
+  implicit val bigDecimalFromAttributeValue: FromAttributeValue[BigDecimal]         = ValueDecoding.bigDecimal(_)
   implicit val bigDecimalSetFromAttributeValue: FromAttributeValue[Set[BigDecimal]] = {
     case AttributeValue.NumberSet(bdSet) => Right(bdSet)
     case av                              =>

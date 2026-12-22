@@ -24,7 +24,8 @@ import zio.test._
 import java.time.Instant
 
 // The Low-Level API must write each type it supports as a default codec does, and each must read what the other
-// wrote. Otherwise a key or a comparison written with one API doesn't match an item stored with the other.
+// wrote. Otherwise a key or a comparison written with one API doesn't match an item stored with the other. The two
+// also report a value they can't read with the same error.
 object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
 
   private def sameFormat[A: ToAttributeValue: FromAttributeValue: Schema](label: String)(values: A*) =
@@ -48,7 +49,20 @@ object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
       )
     }
 
-  def spec = suite("the Low-Level API and a default codec write the same format and read each other's")(
+  private def sameError[A: FromAttributeValue: Schema](label: String)(stored: AttributeValue, message: String) =
+    test(label) {
+      val codec = Schema[A].deriving(DynamoDBCodecDeriver).derive
+      assertTrue(
+        FromAttributeValue[A].fromAttributeValue(stored).left.map(_.message) == Left(message),
+        codec.decoder(stored).left.map(_.message) == Left(message)
+      )
+    }
+
+  private val notANumber = "expected Number, found String"
+
+  def spec = suite("the Low-Level API and a default codec")(formatSuite, errorSuite)
+
+  private val formatSuite = suite("write the same format and read each other's")(
     sameFormat[String]("String")("a", ""),
     sameFormat[Boolean]("Boolean")(true, false),
     sameFormat[Byte]("Byte")(Byte.MinValue, -1, 0, Byte.MaxValue),
@@ -77,5 +91,18 @@ object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
     sameFormatReadAs[List[Int], Iterable[Int]]("List[Int]")(List(1, 2))(identity),
     sameFormat[Map[String, Int]]("Map[String, Int]")(Map("a" -> 1)),
     sameFormat[Option[Int]]("Option[Int]")(Some(1), None)
+  )
+
+  private val errorSuite = suite("report a value they can't read with the same error")(
+    sameError[String]("String")(AttributeValue.Number(1), "expected String, found Number"),
+    sameError[Boolean]("Boolean")(AttributeValue.String("yes"), "expected Boolean, found String"),
+    sameError[Short]("Short")(AttributeValue.String("1"), notANumber),
+    sameError[Int]("Int")(AttributeValue.String("1"), notANumber),
+    sameError[Long]("Long")(AttributeValue.String("1"), notANumber),
+    sameError[Float]("Float")(AttributeValue.String("1"), notANumber),
+    sameError[Double]("Double")(AttributeValue.String("1"), notANumber),
+    sameError[BigDecimal]("BigDecimal")(AttributeValue.String("1"), notANumber),
+    sameError[Instant]("Instant stored as another type")(AttributeValue.Number(1), "expected String, found Number"),
+    sameError[Instant]("Instant that doesn't parse")(AttributeValue.String("noon"), "'noon' isn't a valid Instant")
   )
 }

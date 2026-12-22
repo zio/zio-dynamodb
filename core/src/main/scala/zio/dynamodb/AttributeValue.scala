@@ -26,8 +26,8 @@ import scala.util.Try
  */
 sealed trait AttributeValue extends Serializable { self =>
 
-  /** The case's name, e.g. `"AttributeValue.Number"` - for decode error messages. */
-  final val showType: String =
+  /** The case's name, e.g. `"AttributeValue.Number"`. Decoding errors use the short DynamoDB type name instead. */
+  final def showType: String =
     self match {
       case _: AttributeValue.Binary    => "AttributeValue.Binary"
       case _: AttributeValue.BinarySet => "AttributeValue.BinarySet"
