@@ -56,6 +56,9 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
   final case class Pair(pair: (Int, String))
   object Pair { implicit val schema: Schema[Pair] = Schema.derived }
 
+  final case class Triple(triple: (Int, String, Boolean))
+  object Triple { implicit val schema: Schema[Triple] = Schema.derived }
+
   private def message[A: Schema](stored: AttributeValue, deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver) =
     Schema[A].deriving(deriver).derive.decoder(stored).left.toOption.map(_.message)
 
@@ -68,6 +71,10 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
   private def list(items: AttributeValue*): AttributeValue = AttributeValue.List(items.toList)
   private def str(s: String): AttributeValue               = AttributeValue.String(s)
   private def num(n: Int): AttributeValue                  = AttributeValue.Number(BigDecimal(n))
+  private def bool(b: Boolean): AttributeValue             = AttributeValue.Bool(b)
+  private val binary: AttributeValue                       = AttributeValue.Binary(Array[Byte](1))
+
+  private val tupleCompatible = DynamoDBCodecDeriver.withSchema1TupleCompatibility(Schema1Compat.ReadBothWriteNew)
 
   def spec = suite("High-Level decoding errors")(
     suite("say where in the stored item each problem is")(
@@ -114,10 +121,72 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
             .contains("field 'payment.type': expected String, found Number")
         )
       },
+      test("every bad element of a list, entry of a map, and both halves of a stored pair") {
+        val stored = map(
+          "id"      -> str("c1"),
+          "name"    -> str("Ann"),
+          "age"     -> num(30),
+          "address" -> map("street" -> str("1 Main St"), "city" -> str("London")),
+          "tags"    -> list(str("x"), num(2), str("y")),
+          "scores"  -> map("a" -> str("x"), "b" -> num(1), "c" -> str("y")),
+          "payment" -> map("Cash" -> map("amount" -> num(5))),
+          "pairs"   -> list(list(str("k"), num(1)))
+        )
+        assertTrue(
+          causes[Customer](stored)
+            .map(_.toSet)
+            .contains(
+              Set(
+                "field 'tags[0]': expected Number, found String",
+                "field 'tags[2]': expected Number, found String",
+                "field 'scores.a': expected Number, found String",
+                "field 'scores.c': expected Number, found String",
+                "field 'pairs[0][0]': expected Number, found String",
+                "field 'pairs[0][1]': expected String, found Number"
+              )
+            )
+        )
+      },
       test("a tuple's element is named by its index") {
         assertTrue(
-          message[Pair](map("pair" -> list(str("x"), str("a"))))
-            .contains("field 'pair[0]': expected Number, found String")
+          causes[Pair](map("pair" -> list(str("x"), num(1)))).contains(
+            List("field 'pair[0]': expected Number, found String", "field 'pair[1]': expected String, found Number")
+          )
+        )
+      },
+      test("a tuple stored with the wrong number of elements") {
+        assertTrue(
+          message[Pair](map("pair" -> list(num(1)))).contains("field 'pair': expected a List of 2 elements, found 1"),
+          causes[Pair](map("pair" -> list(str("x"), str("a"), str("b")))).contains(
+            List(
+              "field 'pair[0]': expected Number, found String",
+              "field 'pair': expected a List of 2 elements, found 3"
+            )
+          )
+        )
+      },
+      test("Json and DynamicValue name the path of every value they can't read") {
+        val stored = map("a" -> list(num(1), binary), "b" -> binary)
+        assertTrue(
+          DynamoDBCodecDeriver.jsonAVCodec
+            .decoder(stored)
+            .left
+            .toOption
+            .map(_.causes.map(_.message).toSet)
+            .contains(
+              Set("field 'a[1]': a Binary can't be read as Json", "field 'b': a Binary can't be read as Json")
+            ),
+          DynamoDBCodecDeriver.dynamicValueCodec
+            .decoder(stored)
+            .left
+            .toOption
+            .map(_.causes.map(_.message).toSet)
+            .contains(
+              Set(
+                "field 'a[1]': a Binary can't be read as a DynamicValue",
+                "field 'b': a Binary can't be read as a DynamicValue"
+              )
+            )
         )
       },
       test("a stored value of the wrong shape says what was expected") {
@@ -159,6 +228,31 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
           message[Byte](AttributeValue.String("1"), compatible).contains("expected Number or Binary, found String"),
           message[Byte](AttributeValue.Binary(Array[Byte](1, 2)), compatible)
             .contains("a Byte stored as a Binary needs exactly one byte, found 2")
+        )
+      },
+      test("a tuple in the current format keeps its element indexes") {
+        assertTrue(
+          causes[Pair](map("pair" -> list(str("x"), num(1))), tupleCompatible).contains(
+            List("field 'pair[0]': expected Number, found String", "field 'pair[1]': expected String, found Number")
+          ),
+          causes[Triple](map("triple" -> list(str("x"), str("a"), str("y"))), tupleCompatible).contains(
+            List(
+              "field 'triple[0]': expected Number, found String",
+              "field 'triple[2]': expected Boolean, found String"
+            )
+          )
+        )
+      },
+      test("a tuple in the 2.x nested-pair format is still read, and its errors have no index") {
+        assertTrue(
+          Schema[Triple]
+            .deriving(tupleCompatible)
+            .derive
+            .decoder(map("triple" -> list(list(num(1), str("a")), bool(true))))
+            .contains(Triple((1, "a", true))),
+          causes[Triple](map("triple" -> list(list(str("x"), str("a")), str("y"))), tupleCompatible).contains(
+            List("field 'triple': expected Boolean, found String", "field 'triple': expected Number, found String")
+          )
         )
       },
       test("Year") {

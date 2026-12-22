@@ -713,23 +713,31 @@ class DynamoDBCodecDeriver private (
 
             av match {
               case avList: AttributeValue.List =>
-                val it  = avList.value.iterator
-                var idx = 0
-                while (it.hasNext && idx < len) {
-                  val field = fieldInfos(idx)
-                  val value = it.next()
-
-                  setValue(field, value, idx)
-                  idx += 1
-                } // end while
-                if (errors eq null) {
-                  val a = constructor.construct(regs, RegisterOffset.Zero)
-                  Right(a)
-                } else if (schema1TupleCompat != Schema1Compat.ReadNewWriteNew) {
-                  errors = null
+                val size = avList.value.size
+                // A 2.x tuple of three or more is a List of 2 whose first element is a List. A pair looks the same
+                // in both formats, so it is read as the current one, whose errors carry element indexes.
+                if (
+                  schema1TupleCompat != Schema1Compat.ReadNewWriteNew && len > 2 && size == 2 &&
+                  avList.value.head.isInstanceOf[AttributeValue.List]
+                )
                   decodeLegacy(avList)
-                } else
-                  Left(errors.result())
+                else {
+                  val it  = avList.value.iterator
+                  var idx = 0
+                  while (it.hasNext && idx < len) {
+                    val field = fieldInfos(idx)
+                    val value = it.next()
+
+                    setValue(field, value, idx)
+                    idx += 1
+                  } // end while
+                  if (size != len) accumulate(DecodingError.failure(s"expected a List of $len elements, found $size"))
+                  if (errors eq null) {
+                    val a = constructor.construct(regs, RegisterOffset.Zero)
+                    Right(a)
+                  } else
+                    Left(errors.result())
+                }
               case av: AttributeValue          =>
                 Left(DecodingError.typeMismatch("List", av.typeName))
             }
