@@ -19,13 +19,8 @@ package zio.dynamodb
 import org.openjdk.jmh.annotations._
 import zio.dynamodb.ProjectionExpression.$
 
-import java.util.concurrent.TimeUnit
-
 /** Construction-only cost of Low-Level writes, as passed to an interpreter (`DynamoDBQuery`). */
-@State(Scope.Thread)
-@BenchmarkMode(Array(Mode.Throughput))
-@OutputTimeUnit(TimeUnit.SECONDS)
-class LowLevelWriteBench {
+class LowLevelWriteBench extends BaseBenchmark {
   private val table = "t"
   private val item  = Item("id" -> "a", "name" -> "b")
   private val key   = PrimaryKey("id" -> "a")

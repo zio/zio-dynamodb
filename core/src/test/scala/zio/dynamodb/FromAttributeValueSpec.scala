@@ -25,7 +25,54 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
   private def from[A: FromAttributeValue](av: AttributeValue): Either[DynamoDBError.DecodingError, A] =
     FromAttributeValue[A].fromAttributeValue(av)
 
+  private def number(n: String): AttributeValue = AttributeValue.Number(BigDecimal(n))
+
+  private def causes[A](result: Either[DynamoDBError.DecodingError, A]): Option[Set[String]] =
+    result.left.toOption.map(_.causes.map(_.message).toSet)
+
   def spec = suite("FromAttributeValue")(
+    suite("integer types read only a whole number in range")(
+      test("a number out of range is a Left, not a wrapped-around value") {
+        assertTrue(
+          from[Byte](number("300")).left.map(_.message) == Left("300 doesn't fit in Byte"),
+          from[Short](number("-40000")).left.map(_.message) == Left("-40000 doesn't fit in Short"),
+          from[Int](number("5000000000")).left.map(_.message) == Left("5000000000 doesn't fit in Int"),
+          from[Long](number("9223372036854775808")).left.map(_.message) ==
+            Left("9223372036854775808 doesn't fit in Long")
+        )
+      },
+      test("a number with a fraction is a Left, not a truncated value") {
+        assertTrue(
+          from[Int](number("3.7")).left.map(_.message) == Left("3.7 isn't a whole number, so can't be read as Int"),
+          from[Long](number("1E-2")).left.map(_.message) == Left("0.01 isn't a whole number, so can't be read as Long")
+        )
+      },
+      test("whole numbers at the limits, or written with a zero fraction or an exponent, still decode") {
+        assertTrue(
+          from[Int](number(Int.MinValue.toString)) == Right(Int.MinValue),
+          from[Int](number(Int.MaxValue.toString)) == Right(Int.MaxValue),
+          from[Long](number(Long.MinValue.toString)) == Right(Long.MinValue),
+          from[Long](number(Long.MaxValue.toString)) == Right(Long.MaxValue),
+          from[Byte](number(Byte.MinValue.toString)) == Right(Byte.MinValue),
+          from[Short](number(Short.MaxValue.toString)) == Right(Short.MaxValue),
+          from[Int](number("42.0")) == Right(42),
+          from[Int](number("1E+3")) == Right(1000)
+        )
+      },
+      test("a set reports every value that doesn't fit") {
+        val stored = AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(300), BigDecimal("1.5")))
+        assertTrue(
+          causes(from[Set[Byte]](stored))
+            .contains(Set("300 doesn't fit in Byte", "1.5 isn't a whole number, so can't be read as Byte")),
+          causes(from[Set[Short]](AttributeValue.NumberSet(Set(BigDecimal(40000), BigDecimal(-40000)))))
+            .contains(Set("40000 doesn't fit in Short", "-40000 doesn't fit in Short")),
+          causes(from[Set[Long]](AttributeValue.NumberSet(Set(BigDecimal("1E+19"), BigDecimal("0.5"))))).contains(
+            Set("1E+19 doesn't fit in Long", "0.5 isn't a whole number, so can't be read as Long")
+          ),
+          from[Set[Int]](AttributeValue.NumberSet(Set(BigDecimal(1), BigDecimal(300)))) == Right(Set(1, 300))
+        )
+      }
+    ),
     suite("String")(
       test("decodes AttributeValue.String") {
         assertTrue(from[String](AttributeValue.String("hello")) == Right("hello"))
@@ -122,11 +169,16 @@ object FromAttributeValueSpec extends ZIOSpecDefault {
       test("decodes AttributeValue.Number") {
         assertTrue(from[Byte](AttributeValue.Number(BigDecimal(-42))) == Right((-42).toByte))
       },
-      test("decodes first byte from AttributeValue.Binary") {
+      test("decodes a Binary of one byte") {
         assertTrue(from[Byte](AttributeValue.Binary(List(42.toByte))) == Right(42.toByte))
       },
-      test("error on empty binary") {
-        assertTrue(from[Byte](AttributeValue.Binary(List.empty)).isLeft)
+      test("a Binary of any other length is a Left, not its first byte") {
+        assertTrue(
+          from[Byte](AttributeValue.Binary(List.empty)).left.map(_.message) ==
+            Left("a Byte stored as a Binary needs exactly one byte, found 0"),
+          from[Byte](AttributeValue.Binary(List[Byte](1, 2))).left.map(_.message) ==
+            Left("a Byte stored as a Binary needs exactly one byte, found 2")
+        )
       },
       test("error on wrong type") {
         assertTrue(from[Byte](AttributeValue.String("x")).isLeft)

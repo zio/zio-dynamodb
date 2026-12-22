@@ -59,14 +59,19 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
 
   // A Number is what both APIs write; 2.x wrote a Binary of one byte.
   implicit val byteFromAttributeValue: FromAttributeValue[Byte] = {
-    case AttributeValue.Number(bd) => Right(bd.byteValue)
-    case AttributeValue.Binary(b)  => b.headOption.toRight(DecodingError.failure("an empty Binary has no byte to read"))
+    case AttributeValue.Number(bd) =>
+      if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) Right(bd.byteValue)
+      else Left(ValueDecoding.doesNotFit(bd, "Byte"))
+    case AttributeValue.Binary(b)  =>
+      if (b.size == 1) Right(b.head)
+      else Left(DecodingError.failure(s"a Byte stored as a Binary needs exactly one byte, found ${b.size}"))
     case av                        =>
       Left(DecodingError.typeMismatch("Number or Binary", av.typeName))
   }
 
   implicit val byteSetFromAttributeValue: FromAttributeValue[Set[Byte]] = {
-    case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.byteValue))
+    case AttributeValue.NumberSet(bdSet) =>
+      ValueDecoding.integerSet(bdSet, "Byte", Byte.MinValue, Byte.MaxValue)(_.byteValue)
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
@@ -104,19 +109,22 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
 
   implicit val shortFromAttributeValue: FromAttributeValue[Short]                   = ValueDecoding.short(_)
   implicit val shortSetFromAttributeValue: FromAttributeValue[Set[Short]]           = {
-    case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.shortValue))
+    case AttributeValue.NumberSet(bdSet) =>
+      ValueDecoding.integerSet(bdSet, "Short", Short.MinValue, Short.MaxValue)(_.shortValue)
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
   implicit val intFromAttributeValue: FromAttributeValue[Int]                       = ValueDecoding.int(_)
   implicit val intSetFromAttributeValue: FromAttributeValue[Set[Int]]               = {
-    case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.intValue))
+    case AttributeValue.NumberSet(bdSet) =>
+      ValueDecoding.integerSet(bdSet, "Int", Int.MinValue, Int.MaxValue)(_.intValue)
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
   implicit val longFromAttributeValue: FromAttributeValue[Long]                     = ValueDecoding.long(_)
   implicit val longSetFromAttributeValue: FromAttributeValue[Set[Long]]             = {
-    case AttributeValue.NumberSet(bdSet) => Right(bdSet.map(_.longValue))
+    case AttributeValue.NumberSet(bdSet) =>
+      ValueDecoding.integerSet(bdSet, "Long", Long.MinValue, Long.MaxValue)(_.longValue)
     case av                              =>
       Left(DecodingError.typeMismatch("NumberSet", av.typeName))
   }
