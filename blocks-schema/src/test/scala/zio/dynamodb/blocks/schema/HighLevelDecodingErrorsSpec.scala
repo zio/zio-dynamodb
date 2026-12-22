@@ -117,6 +117,16 @@ object HighLevelDecodingErrorsSpec extends ZIOSpecDefault {
             .contains("field 'address.x': unknown field")
         )
       },
+      test("a variant stored as a Map needs exactly one entry") {
+        assertTrue(
+          message[Paid](
+            map("payment" -> map("Card" -> map("number" -> str("4111")), "Cash" -> map("amount" -> num(5))))
+          )
+            .contains("field 'payment': a variant is stored as a Map with one entry, found 2 entries"),
+          message[Paid](map("payment" -> map()))
+            .contains("field 'payment': a variant is stored as a Map with one entry, found an empty Map")
+        )
+      },
       test("a variant with a discriminator field reports it at that field's path") {
         val deriver = DynamoDBCodecDeriver.withDiscriminatorKind(DiscriminatorKind.Field("type"))
         assertTrue(
