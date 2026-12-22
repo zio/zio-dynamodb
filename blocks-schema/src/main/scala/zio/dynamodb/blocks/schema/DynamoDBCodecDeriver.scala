@@ -821,6 +821,10 @@ class DynamoDBCodecDeriver private (
             private[this] val skipEmptyCollection                               = transientEmptyCollection
             private[this] val skipDefaultValue                                  = transientDefaultValue
             private[this] val discriminatorField                                = discriminatorFields.get.headOption.orNull
+            private[this] val discriminatorKey                                  =
+              if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.name)
+            private[this] val discriminatorValue                                =
+              if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.value)
             // null when extra-field rejection is off — avoids capturing aliasMap in the default case
             private[this] val knownFields: java.util.HashMap[String, FieldInfo] =
               if (rejectExtra) aliasMap else null
@@ -831,16 +835,12 @@ class DynamoDBCodecDeriver private (
               val mapBuilder = JMapView.hash.builder[AttributeValue.String, AttributeValue]
               deconstructor.deconstruct(regs, 0, value)
               val len        = fields.length
-              if (discriminatorField ne null) {
-                val name  = discriminatorField.name
-                val value = discriminatorField.value
-                mapBuilder.addOne(AttributeValue.String(name), AttributeValue.String(value))
-              }
+              if (discriminatorField ne null) mapBuilder.addOne(discriminatorKey, discriminatorValue)
 
               while (idx < len) {
                 val field = fields(idx)
                 if (field.nonTransient && field.nonEncodeTransient) {
-                  val avName = AttributeValue.String(field.getName)
+                  val avName = field.getNameKey
                   val offset = field.offset
                   val codec  = field.getCodec
                   val isOpt  = field.isOptional
@@ -945,7 +945,7 @@ class DynamoDBCodecDeriver private (
                       if (field.nonTransient) {
                         val offset = field.offset
                         val name   = field.getName
-                        val av     = avMap.value.getOrElse(AttributeValue.String(name), null)
+                        val av     = avMap.value.getOrElse(field.getNameKey, null)
 
                         if (av eq null)
                           field.setMissingValueOrDefault(regs, accumulate)
@@ -1370,7 +1370,7 @@ class DynamoDBCodecDeriver private (
                     (a: A) => {
                       val caseInfo = root.discriminate(a)
                       val av       = caseInfo.codec.asInstanceOf[DynamoDBCodec[A]].encoder(a)
-                      AttributeValue.Map(JMapView.hash.single(AttributeValue.String(caseInfo.getName), av))
+                      AttributeValue.Map(JMapView.hash.single(caseInfo.getNameKey, av))
                     }
 
                   override def decoder: Decoder[A] = { (avKeyMap: AttributeValue) =>
@@ -2390,14 +2390,21 @@ private final class FieldInfo(
   val isOptional: Boolean,
   val usesNullSentinel: Boolean = false
 ) {
-  var nonTransient: Boolean                 = true
-  var nonEncodeTransient: Boolean           = true
-  private[this] var name: String            = null
-  private[this] var codec: DynamoDBCodec[?] = null
+  var nonTransient: Boolean                        = true
+  var nonEncodeTransient: Boolean                  = true
+  private[this] var name: String                   = null
+  private[this] var nameKey: AttributeValue.String = null
+  private[this] var codec: DynamoDBCodec[?]        = null
 
-  def setName(name: String): Unit = this.name = name
+  // The key is built once here rather than on every encode and decode.
+  def setName(name: String): Unit = {
+    this.name = name
+    this.nameKey = AttributeValue.String(name)
+  }
 
   def getName: String = name
+
+  def getNameKey: AttributeValue.String = nameKey
 
   def setCodec(codec: DynamoDBCodec[?]): Unit = this.codec = codec
 
@@ -2528,12 +2535,17 @@ private class CaseLeafInfo(
   var codec: DynamoDBCodec[?],
   val spans: List[DynamicOptic.Node.Case]
 ) extends CaseInfo {
-  private[this] var name: String = null
+  private[this] var name: String                   = null
+  private[this] var nameKey: AttributeValue.String = null
 
-  def setName(name: String): Unit =
+  def setName(name: String): Unit = {
     this.name = name
+    this.nameKey = AttributeValue.String(name)
+  }
 
   def getName = this.name
+
+  def getNameKey: AttributeValue.String = nameKey
 }
 
 private class CaseNodeInfo[A](
