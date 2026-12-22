@@ -93,11 +93,6 @@ private[ddbexpr] object BuilderSupport {
   def decodePage[From](table: Table[From]): Page[Item] => Page[Either[DynamoDBError.DecodingError, From]] =
     page => Page(page.items.map(decode(table, _)), page.lastEvaluatedKey, page.count, page.scannedCount)
 
-  // A read builder filters its raw page of items. The filter's type parameter is only a compile-time check, already
-  // made against the model by the builder's own `filter`, so the condition attaches as an item filter.
-  def filterPage[In](read: DynamoDBQuery[In, Page[Item]], filter: FilterExpression[_]): DynamoDBQuery[In, Page[Item]] =
-    read.filter[Item](filter.asInstanceOf[FilterExpression[Item]])
-
   // A key that can't be built fails the whole query, so the rest of the operation's problems are added to its
   // error; one run then reports them all.
   def keyFailed(
@@ -127,10 +122,10 @@ final class ScanBuilder[From] private[ddbexpr] (
   def filter(se: SchemaExpr[From, Boolean]): ScanBuilder[From] = filter(DdbExpr.Builtin(se))
   // A Low-Level condition such as `$("name") === "x"`: more specific than the inherited `filter[B]`, so it's chosen
   // without searching for `CanFilter`, which can't pin `B` for a condition on `Any`.
-  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = next(BuilderSupport.filterPage(read, ce))
+  def filter(ce: ConditionExpression[From]): ScanBuilder[From] = next(read.withFilter(ce))
   override def filter[B](filterExpression: FilterExpression[B])(implicit
     ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
-  ): ScanBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
+  ): ScanBuilder[From]                                         = next(read.withFilter(filterExpression))
 
   override def startKey(exclusiveStartKey: LastEvaluatedKey): ScanBuilder[From] = next(read.startKey(exclusiveStartKey))
   override def capacity(capacity: ReturnConsumedCapacity): ScanBuilder[From]    = next(read.capacity(capacity))
@@ -166,10 +161,10 @@ final class QueryBuilder[From] private[ddbexpr] (
   def filter(expr: DdbExpr[From, Boolean]): QueryBuilder[From]  = filter(BuilderSupport.condition(expr, table))
   def filter(se: SchemaExpr[From, Boolean]): QueryBuilder[From] = filter(DdbExpr.Builtin(se))
   // A Low-Level condition: more specific than the inherited `filter[B]`; see ScanBuilder.
-  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = next(BuilderSupport.filterPage(read, ce))
+  def filter(ce: ConditionExpression[From]): QueryBuilder[From] = next(read.withFilter(ce))
   override def filter[B](filterExpression: FilterExpression[B])(implicit
     ev: CanFilter[B, Page[Either[DynamoDBError.DecodingError, From]]]
-  ): QueryBuilder[From]                                         = next(BuilderSupport.filterPage(read, filterExpression))
+  ): QueryBuilder[From]                                         = next(read.withFilter(filterExpression))
 
   override def startKey(exclusiveStartKey: LastEvaluatedKey): QueryBuilder[From]            = next(
     read.startKey(exclusiveStartKey)
