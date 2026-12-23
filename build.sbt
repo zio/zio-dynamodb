@@ -212,7 +212,7 @@ lazy val ceInterpreter = (project in file("ce"))
   )
 
 lazy val it = (project in file("it"))
-  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, blocksSchema, blocksSchemaDdbExpr)
+  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, directInterpreter, blocksSchema, blocksSchemaDdbExpr)
   .settings(
     name                     := "zio-dynamodb-it",
     publish / skip           := true,

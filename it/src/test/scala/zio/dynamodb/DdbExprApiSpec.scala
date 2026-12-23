@@ -1211,21 +1211,40 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
 
   def spec =
     suite("DdbExprApi IT")(
-      putGetTests,
-      batchWriteTests,
-      compoundKeyTests,
-      conditionExprTests,
-      enumFilterTests,
-      queryTests,
-      scanTests,
-      updateTests,
-      deleteTests,
-      nativeSetTests,
-      configuredTableTests,
-      opticOverrideTests,
-      conditionalWriteTests,
-      returningTests
-    )
-      .provideSome[DynamoDbAsyncClient](envLayer) @@
+      suite("ZIO interpreter")(
+        putGetTests,
+        batchWriteTests,
+        compoundKeyTests,
+        conditionExprTests,
+        enumFilterTests,
+        queryTests,
+        scanTests,
+        updateTests,
+        deleteTests,
+        nativeSetTests,
+        configuredTableTests,
+        opticOverrideTests,
+        conditionalWriteTests,
+        returningTests
+      )
+        .provideSome[DynamoDbAsyncClient](envLayer),
+      suite("Direct interpreter")(
+        putGetTests,
+        batchWriteTests,
+        compoundKeyTests,
+        conditionExprTests,
+        enumFilterTests,
+        queryTests,
+        scanTests,
+        updateTests,
+        deleteTests,
+        nativeSetTests,
+        configuredTableTests,
+        opticOverrideTests,
+        conditionalWriteTests,
+        returningTests
+      )
+        .provideSome[DynamoDbAsyncClient](directEnvLayer)
+    ) @@
       TestAspect.sequential
 }

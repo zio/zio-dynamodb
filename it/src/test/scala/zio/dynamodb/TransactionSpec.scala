@@ -358,6 +358,13 @@ object TransactionSpec extends DynamoDBLocalSpec {
       transactWriteItemsHlTests,
       transactWriteErrorTests
     )
-      .provideSome[DynamoDbAsyncClient](zioEnvLayer)
+      .provideSome[DynamoDbAsyncClient](zioEnvLayer),
+    suite("Direct interpreter")(
+      transactGetTests,
+      transactWriteTests,
+      transactWriteItemsHlTests,
+      transactWriteErrorTests
+    )
+      .provideSome[DynamoDbAsyncClient](directEnvLayer)
   )
 }

@@ -121,6 +121,18 @@ object InterceptorSpec extends DynamoDBLocalSpec {
       (itInterp, readMeta)
     }
 
+  private val directAccFactory: AccFactory = client =>
+    ZIO.succeed {
+      val acc                         = DirectResponseInterceptor.accumulating()
+      val itInterp: Interpreter[Task] = directBridge(
+        DirectInterpreter.fromClient(
+          blockingClient(client),
+          InterceptorConfig[DirectInterpreter.Id](response = Some(acc.interceptor))
+        )
+      )
+      (itInterp, ZIO.succeed(acc.results()))
+    }
+
   // -- Generic interceptor test suite ----------------------------------------
 
   private def interceptorSuite(
@@ -276,6 +288,7 @@ object InterceptorSpec extends DynamoDBLocalSpec {
     interceptorSuite("ZIO interpreter", zioAccFactory),
     interceptorSuite("CE interpreter", ceAccFactory),
     interceptorSuite("Future interpreter", futureAccFactory),
+    interceptorSuite("Direct interpreter", directAccFactory),
     test("no-interceptor baseline: plain interpreter produces no metadata") {
       withSingleIdKeyTable { (table, plainInterp) =>
         for {

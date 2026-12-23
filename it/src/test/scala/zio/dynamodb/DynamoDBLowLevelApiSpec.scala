@@ -1772,6 +1772,32 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
       reservedKeywordTests,
       projectionTests
     )
-      .provideSome[DynamoDbAsyncClient](futureEnvLayer)
+      .provideSome[DynamoDbAsyncClient](futureEnvLayer),
+    suite("Direct interpreter")(
+      singleKeyTests,
+      compositeKeyTests,
+      batchingTests,
+      batchGetItemTests,
+      updateItemTests,
+      conditionAndFilterTests,
+      queryTests,
+      capacityTests,
+      consistencyTests,
+      returnsTests,
+      startKeyTests,
+      segmentTests,
+      selectTests,
+      gsiTests,
+      lsiTests,
+      allAttributeTypesTests,
+      updateReturnValuesExtendedTests,
+      updateArithmeticTests,
+      listAndSetUpdateTests,
+      sortKeyRangeTests,
+      conditionExpressionTests,
+      reservedKeywordTests,
+      projectionTests
+    )
+      .provideSome[DynamoDbAsyncClient](directEnvLayer)
   ) @@ TestAspect.sequential
 }

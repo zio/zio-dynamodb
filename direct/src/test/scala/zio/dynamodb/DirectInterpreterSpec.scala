@@ -274,7 +274,15 @@ object DirectInterpreterSpec extends ZIOSpecDefault {
         def call(): Boolean = Thread.currentThread().isDaemon
       })
       assertTrue(daemon.get(5, TimeUnit.SECONDS))
-    }
+    },
+    test("its threads are virtual threads (JDK 21+)") {
+      // Thread.isVirtual doesn't exist before JDK 21, so it's called reflectively.
+      val virtual = DirectInterpreter.defaultExecutor.submit(new java.util.concurrent.Callable[Boolean] {
+        def call(): Boolean =
+          classOf[Thread].getMethod("isVirtual").invoke(Thread.currentThread()).asInstanceOf[Boolean]
+      })
+      assertTrue(virtual.get(5, TimeUnit.SECONDS))
+    } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21)
   )
 
   private val quotaSuite = suite("DirectRetryQuota.standard")(
