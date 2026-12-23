@@ -230,7 +230,15 @@ lazy val it = (project in file("it"))
   )
 
 lazy val benchmarks = (project in file("benchmarks"))
-  .dependsOn(aws, blocksSchema, ceInterpreter, blocksSchemaDdbExpr, core % "compile->test")
+  .dependsOn(
+    aws,
+    blocksSchema,
+    ceInterpreter,
+    futureInterpreter,
+    directInterpreter,
+    blocksSchemaDdbExpr,
+    core % "compile->test"
+  )
   .enablePlugins(JmhPlugin)
   .settings(
     name            := "zio-dynamodb-benchmarks",
