@@ -28,6 +28,9 @@ import zio.blocks.chunk.Chunk
  * Runs queries on the calling thread with the AWS SDK's blocking `DynamoDbClient`: `run` returns the result, or throws
  * the [[DynamoDBError]] or AWS SDK exception the query fails with. A `zipPar` runs its right side on the interpreter's
  * executor (see [[DirectInterpreter.defaultExecutor]]).
+ *
+ * Needs JDK 21+ (virtual threads). On older JDKs it falls back to platform threads, so it builds and runs, but that
+ * isn't supported: an interrupted call isn't stopped until the HTTP client's socket timeout.
  */
 final class DirectInterpreter private (underlying: BlockingInterpreter) extends Interpreter[DirectInterpreter.Id] {
   def run[Out](query: DynamoDBQuery[_, Out]): Out = underlying.run(query)()
@@ -37,27 +40,34 @@ object DirectInterpreter {
   type Id[A] = A
 
   /**
-   * Virtual threads where the JDK has them (21+), otherwise a cached pool of daemon platform threads. Shared by every
-   * interpreter that doesn't pass its own executor. A call blocked on a virtual thread stops promptly when interrupted;
-   * on a platform thread it waits for the HTTP client's timeout, so set `apiCallTimeout` on the client.
+   * Virtual threads, shared by every interpreter that doesn't pass its own executor. A call blocked on a virtual thread
+   * stops promptly when interrupted. Before JDK 21 this is a cached pool of daemon platform threads instead (see
+   * [[DirectInterpreter]]).
    */
   lazy val defaultExecutor: ExecutorService =
-    try
+    executorOr(() =>
       classOf[Executors]
         .getMethod("newVirtualThreadPerTaskExecutor")
         .invoke(null)
         .asInstanceOf[ExecutorService]
-    catch {
-      case _: NoSuchMethodException =>
-        val count = new AtomicInteger(0)
-        Executors.newCachedThreadPool(new ThreadFactory {
-          def newThread(r: Runnable): Thread = {
-            val t = new Thread(r, s"zio-dynamodb-direct-${count.incrementAndGet()}")
-            t.setDaemon(true)
-            t
-          }
-        })
-    }
+    )
+
+  // Looked up reflectively so the module builds on JDK 17. JDK 19 and 20 have the method as a preview feature, where
+  // calling it throws unless the JVM runs with --enable-preview; any failure falls back to platform threads.
+  private[dynamodb] def executorOr(virtualThreads: () => ExecutorService): ExecutorService =
+    try virtualThreads()
+    catch { case NonFatal(_) => platformThreads() }
+
+  private def platformThreads(): ExecutorService = {
+    val count = new AtomicInteger(0)
+    Executors.newCachedThreadPool(new ThreadFactory {
+      def newThread(r: Runnable): Thread = {
+        val t = new Thread(r, s"zio-dynamodb-direct-${count.incrementAndGet()}")
+        t.setDaemon(true)
+        t
+      }
+    })
+  }
 
   /**
    * Builds an interpreter on `sdkClient`.

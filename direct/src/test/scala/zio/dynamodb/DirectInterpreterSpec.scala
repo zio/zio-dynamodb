@@ -275,6 +275,20 @@ object DirectInterpreterSpec extends ZIOSpecDefault {
       })
       assertTrue(daemon.get(5, TimeUnit.SECONDS))
     },
+    test("falls back to daemon platform threads when virtual threads can't be created") {
+      // As on JDK 19 / 20 without --enable-preview: the method exists, but calling it throws.
+      val fallback = DirectInterpreter.executorOr(() =>
+        throw new java.lang.reflect.InvocationTargetException(
+          new UnsupportedOperationException("Preview Features not enabled")
+        )
+      )
+      try {
+        val daemon = fallback.submit(new java.util.concurrent.Callable[Boolean] {
+          def call(): Boolean = Thread.currentThread().isDaemon
+        })
+        assertTrue(daemon.get(5, TimeUnit.SECONDS))
+      } finally fallback.shutdown()
+    },
     test("its threads are virtual threads (JDK 21+)") {
       // Thread.isVirtual doesn't exist before JDK 21, so it's called reflectively.
       val virtual = DirectInterpreter.defaultExecutor.submit(new java.util.concurrent.Callable[Boolean] {
