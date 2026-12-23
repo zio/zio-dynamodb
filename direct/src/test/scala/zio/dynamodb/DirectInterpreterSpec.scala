@@ -264,6 +264,24 @@ object DirectInterpreterSpec extends ZIOSpecDefault {
       }))
       assert(caught(interp.run(getA.zipPar(getB))))(isSome(isSubtype[ResourceNotFoundException](anything)))
     },
+    test("a failing right side ends run without waiting for the left side, and interrupts it") {
+      val leftInterrupted = new AtomicBoolean(false)
+      val leftDone        = new CountDownLatch(1)
+      val interp          = DirectInterpreter.fromClient(stubClient(get = { req =>
+        if (req.key().get("id").s() == "a") {
+          try Thread.sleep(10000)
+          catch { case _: InterruptedException => leftInterrupted.set(true) }
+          finally leftDone.countDown()
+          itemResponse("a")
+        } else throw ResourceNotFoundException.builder().message("no table").build()
+      }))
+      val start           = java.lang.System.nanoTime()
+      val error           = caught(interp.run(getA.zipPar(getB)))
+      val elapsedMillis   = (java.lang.System.nanoTime() - start) / 1000000
+      val finished        = leftDone.await(5, TimeUnit.SECONDS)
+      assert(error)(isSome(isSubtype[ResourceNotFoundException](anything))) &&
+      assertTrue(elapsedMillis < 2000L, finished, leftInterrupted.get)
+    },
     test("a failing left side interrupts the right side") {
       val rightStarted     = new CountDownLatch(1)
       val rightInterrupted = new AtomicBoolean(false)

@@ -36,6 +36,8 @@ import scala.util.Try
 
 // What only the direct interpreter has: errors thrown from `run`, `zipPar` on threads, and how a blocked call ends.
 // The shared Low-Level, High-Level, transaction and interceptor specs also run it, through `directEnvLayer`.
+// Tests marked JDK 21+ check the supported behaviour; on JDK 17 they're ignored, and the rest run on the
+// platform-thread fallback.
 object DirectInterpreterItSpec extends DynamoDBLocalSpec {
 
   private val oneMilli = FiniteDuration(1, TimeUnit.MILLISECONDS)
@@ -221,6 +223,38 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
         assert(error)(isSome(isSubtype[ResourceNotFoundException](anything))) &&
         assert(rightError.get)(isSome(isSubtype[AbortedException](anything))) &&
         assertTrue(ended, millisSince(leftFailed.get) < 1000L)
+      }
+    } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21),
+    test("a failing right side of a zipPar ends the left side's call within milliseconds (virtual threads, JDK 21+)") {
+      withSilentServer { server =>
+        val silent       = server.client()
+        val sideFailed   = new AtomicLong(0L)
+        val blockedError = new AtomicReference[Option[Throwable]](None)
+        val blockedEnded = new CountDownLatch(1)
+        // "left" blocks on the silent server; "right" fails once the left side's request has reached it.
+        val routed       = new DynamoDbClient {
+          def serviceName(): String                                  = silent.serviceName()
+          def close(): Unit                                          = ()
+          override def getItem(req: GetItemRequest): GetItemResponse =
+            if (req.key().get("id").s() == "left")
+              try silent.getItem(req)
+              catch {
+                case t: Throwable =>
+                  blockedError.set(Some(t))
+                  throw t
+              } finally blockedEnded.countDown()
+            else {
+              server.connected.await(5, TimeUnit.SECONDS)
+              sideFailed.set(java.lang.System.nanoTime())
+              throw ResourceNotFoundException.builder().message("no table").build()
+            }
+        }
+        val get          = (id: String) => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id))
+        val error        = caught(DirectInterpreter.fromClient(routed).run(get("left").zipPar(get("right"))))
+        val ended        = blockedEnded.await(5, TimeUnit.SECONDS)
+        assert(error)(isSome(isSubtype[ResourceNotFoundException](anything))) &&
+        assert(blockedError.get)(isSome(isSubtype[AbortedException](anything))) &&
+        assertTrue(ended, millisSince(sideFailed.get) < 1000L)
       }
     } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21)
   )

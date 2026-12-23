@@ -16,7 +16,14 @@
 
 package zio.dynamodb
 
-import java.util.concurrent.{ Callable, ExecutionException, ExecutorService, Executors, ThreadFactory }
+import java.util.concurrent.{
+  Callable,
+  ExecutionException,
+  ExecutorCompletionService,
+  ExecutorService,
+  Executors,
+  ThreadFactory
+}
 import java.util.concurrent.atomic.AtomicInteger
 import scala.concurrent.duration.FiniteDuration
 import scala.util.control.NonFatal
@@ -26,11 +33,11 @@ import zio.blocks.chunk.Chunk
 
 /**
  * Runs queries on the calling thread with the AWS SDK's blocking `DynamoDbClient`: `run` returns the result, or throws
- * the [[DynamoDBError]] or AWS SDK exception the query fails with. A `zipPar` runs its right side on the interpreter's
- * executor (see [[DirectInterpreter.defaultExecutor]]).
+ * the [[DynamoDBError]] or AWS SDK exception the query fails with. A `zipPar` runs both sides on the interpreter's
+ * executor (see [[DirectInterpreter.defaultExecutor]]); when one side fails, the other is cancelled.
  *
- * Needs JDK 21+ (virtual threads). On older JDKs it falls back to platform threads, so it builds and runs, but that
- * isn't supported: an interrupted call isn't stopped until the HTTP client's socket timeout.
+ * Needs JDK 21+ (virtual threads). On older JDKs it falls back to platform threads, so it still runs, but that isn't
+ * supported: an interrupted call isn't stopped until the HTTP client's socket timeout.
  */
 final class DirectInterpreter private (underlying: BlockingInterpreter) extends Interpreter[DirectInterpreter.Id] {
   def run[Out](query: DynamoDBQuery[_, Out]): Out = Delayed.run(underlying.run(query))
@@ -52,8 +59,10 @@ object DirectInterpreter {
         .asInstanceOf[ExecutorService]
     )
 
-  // Looked up reflectively so the module builds on JDK 17. JDK 19 and 20 have the method as a preview feature, where
-  // calling it throws unless the JVM runs with --enable-preview; any failure falls back to platform threads.
+  // Looked up reflectively because the project builds and tests on JDK 17 (CI's lowest leg, where the shared `it`
+  // suites run this interpreter too). That is the only reason for the fallback: users need JDK 21+ (see
+  // DirectInterpreter). JDK 19 and 20 have the method as a preview feature, where calling it throws unless the JVM
+  // runs with --enable-preview; any failure falls back to platform threads.
   private[dynamodb] def executorOr(virtualThreads: () => ExecutorService): ExecutorService =
     try virtualThreads()
     catch { case NonFatal(_) => platformThreads() }
@@ -82,7 +91,7 @@ object DirectInterpreter {
    * @param defaultBatchUnprocessedRetryPolicy resubmits a batch's unprocessed keys / items for calls
    * that don't set `.withBatchUnprocessedRetryPolicy`. On by default; `None` returns `Incomplete`
    * instead. Independent of `defaultRetryPolicy`.
-   * @param executor runs the right side of each `zipPar`. It must start each task without waiting for a free thread,
+   * @param executor runs both sides of each `zipPar`. It must start each task without waiting for a free thread,
    * as the default does: on a bounded pool, a nested `zipPar` can wait forever for a thread its own caller holds. To
    * limit how many requests run at once, set the HTTP client's maximum connections instead. Not shut down by the
    * interpreter.
@@ -205,27 +214,32 @@ private[dynamodb] final class BlockingInterpreter(
     new Delayed.Suspend(() => Thread.sleep(d.toMillis))
   private[dynamodb] def attempt[A](fa: Delayed[A]): Delayed[Either[Throwable, A]]     = new Delayed.Attempt(fa)
 
-  // The left side runs on the calling thread and the right side on the executor. If the left side fails, or the
-  // calling thread is interrupted while waiting, the right side is cancelled (interrupted, if it's running). The
-  // first failure is rethrown as it was thrown, not wrapped in an ExecutionException.
+  // Both sides run on the executor while the calling thread waits. When either side fails, or the calling thread is
+  // interrupted while waiting, the other side is cancelled (interrupted, if it's running) and the failure is rethrown
+  // as it was thrown, not wrapped in an ExecutionException.
   protected def productPar[A, B](fa: Delayed[A], fb: Delayed[B]): Delayed[(A, B)] =
     new Delayed.Suspend(() => {
-      val right = executor.submit(new Callable[B] { def call(): B = Delayed.run(fb) })
-      val a     =
-        try Delayed.run(fa)
+      val finished = new ExecutorCompletionService[Any](executor)
+      val left     = finished.submit(new Callable[Any] { def call(): Any = Delayed.run(fa) })
+      val right    =
+        try finished.submit(new Callable[Any] { def call(): Any = Delayed.run(fb) })
         catch {
           case t: Throwable =>
-            right.cancel(true)
+            left.cancel(true)
             throw t
         }
-      val b     =
-        try right.get()
-        catch {
-          case e: ExecutionException if e.getCause ne null => throw e.getCause
-          case e: InterruptedException                     =>
-            right.cancel(true)
-            throw e
-        }
-      (a, b)
+      try {
+        finished.take().get() // whichever side finishes first; throws if it failed
+        finished.take().get()
+        (left.get().asInstanceOf[A], right.get().asInstanceOf[B])
+      } catch {
+        case t: Throwable =>
+          left.cancel(true)
+          right.cancel(true)
+          t match {
+            case e: ExecutionException if e.getCause ne null => throw e.getCause
+            case other                                       => throw other
+          }
+      }
     })
 }
