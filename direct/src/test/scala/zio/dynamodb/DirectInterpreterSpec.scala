@@ -156,6 +156,25 @@ object DirectInterpreterSpec extends ZIOSpecDefault {
       assert(caught(interp.run(getA)))(isSome(isSubtype[ProvisionedThroughputExceededException](anything))) &&
       assertTrue(calls.get == 1)
     },
+    test("a long retry loop doesn't grow the stack") {
+      val calls   = new AtomicInteger(0)
+      val depths  = new java.util.concurrent.ConcurrentHashMap[Int, Int]()
+      val retries = 20000
+      val get     = (req: GetItemRequest) => {
+        val n = calls.incrementAndGet()
+        if (n == 10 || n == 1000) depths.put(n, Thread.currentThread().getStackTrace.length)
+        if (n <= retries) throw throttled else itemResponse(req.key().get("id").s())
+      }
+      val noDelay = DirectRetryPolicies.statefulCustom(())((_, _) => ((), Some(Duration.Zero)))
+      val interp  =
+        DirectInterpreter.fromClient(stubClient(get = get), defaultRetryPolicy = Some(noDelay), retryQuota = None)
+      val result  = new java.util.concurrent.atomic.AtomicReference[Try[Option[Item]]]()
+      // A small stack, so a loop that used a few frames per retry would overflow long before the last one.
+      val caller  = new Thread(null, () => result.set(Try(interp.run(getA))), "small-stack", 256L * 1024)
+      caller.start()
+      caller.join(60000)
+      assertTrue(result.get.toOption.flatten.contains(Item("id" -> "a")), depths.get(10) == depths.get(1000))
+    },
     test("statefulCustom passes its state from one attempt to the next") {
       val calls  = new AtomicInteger(0)
       val seen   = new java.util.concurrent.ConcurrentLinkedQueue[Int]()
