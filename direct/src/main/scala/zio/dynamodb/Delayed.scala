@@ -26,54 +26,62 @@ import scala.util.control.NonFatal
 private[dynamodb] sealed abstract class Delayed[+A]
 
 private[dynamodb] object Delayed {
-  final class Pure[A](val value: A)                                     extends Delayed[A]
-  final class Suspend[A](val thunk: () => A)                            extends Delayed[A]
-  final class Fail(val error: Throwable)                                extends Delayed[Nothing]
-  final class Attempt[A](val fa: Delayed[A])                            extends Delayed[Either[Throwable, A]]
-  final class Map[A, B](val fa: Delayed[A], val f: A => B)              extends Delayed[B]
-  final class FlatMap[A, B](val fa: Delayed[A], val f: A => Delayed[B]) extends Delayed[B]
+  final class Pure[A](val value: A)                                 extends Delayed[A]
+  final class Suspend[A](val thunk: () => A)                        extends Delayed[A]
+  final class Fail(val error: Throwable)                            extends Delayed[Nothing]
+  final class Attempt[A](val fa: Delayed[A])                        extends Delayed[Either[Throwable, A]]
+  // A step waiting for the value of `fa`.
+  sealed abstract class Waiting[A, B](val fa: Delayed[A])           extends Delayed[B]
+  final class Map[A, B](fa: Delayed[A], val f: A => B)              extends Waiting[A, B](fa)
+  final class FlatMap[A, B](fa: Delayed[A], val f: A => Delayed[B]) extends Waiting[A, B](fa)
 
+  // The Waiting nodes (Map / FlatMap) form a stack: the newest is held in `top`, and older ones go into
+  // `below`, created only once two are waiting. Most runs never need it. Written out inline rather than with local
+  // helper methods, which would box the `var`s they capture.
   def run[A](delayed: Delayed[A]): A = {
-    var current: Delayed[Any]           = delayed
-    var waiting: ArrayDeque[Delayed[_]] = null // Map / FlatMap nodes waiting for the value of their `fa`
-    var result: Any                     = null
-    var done                            = false
+    var current: Delayed[Any]         = delayed
+    var top: Delayed[_]               = null
+    var below: ArrayDeque[Delayed[_]] = null
+    var result: Any                   = null
+    var done                          = false
     while (!done) {
       var value: Any         = null
       var hasValue           = false
       while (!hasValue) current match {
-        case p: Pure[_]        =>
+        case p: Pure[_]       =>
           value = p.value
           hasValue = true
-        case s: Suspend[_]     =>
+        case s: Suspend[_]    =>
           value = s.thunk()
           hasValue = true
-        case f: Fail           => throw f.error
-        case a: Attempt[_]     =>
+        case f: Fail          => throw f.error
+        case a: Attempt[_]    =>
           value =
             try Right(run(a.fa))
             catch { case NonFatal(t) => Left(t) }
           hasValue = true
-        case m: Map[_, _]      =>
-          if (waiting eq null) waiting = new ArrayDeque[Delayed[_]]()
-          waiting.push(m)
-          current = m.fa
-        case fm: FlatMap[_, _] =>
-          if (waiting eq null) waiting = new ArrayDeque[Delayed[_]]()
-          waiting.push(fm)
-          current = fm.fa
+        case w: Waiting[_, _] =>
+          if (top ne null) {
+            if (below eq null) below = new ArrayDeque[Delayed[_]](4)
+            below.push(top)
+          }
+          top = w
+          current = w.fa
       }
       var next: Delayed[Any] = null
       while ((next eq null) && !done)
-        if ((waiting eq null) || waiting.isEmpty) {
+        if (top eq null) {
           result = value
           done = true
-        } else
-          waiting.pop() match {
+        } else {
+          val waiting = top
+          top = if (below eq null) null else below.poll()
+          waiting match {
             case m: Map[_, _]      => value = m.f.asInstanceOf[Any => Any](value)
             case fm: FlatMap[_, _] => next = fm.f.asInstanceOf[Any => Delayed[Any]](value)
             case other             => throw new IllegalStateException(s"Bug in zio-dynamodb: $other waiting for a value")
           }
+        }
       if (!done) current = next
     }
     result.asInstanceOf[A]
