@@ -265,7 +265,15 @@ lazy val benchmarksSeries2 = (project in file("benchmarks-series-2"))
   )
 
 lazy val examples = (project in file("examples"))
-  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, blocksSchema, blocksSchemaDdbExpr, core % "test->test")
+  .dependsOn(
+    zioInterpreter,
+    ceInterpreter,
+    futureInterpreter,
+    directInterpreter,
+    blocksSchema,
+    blocksSchemaDdbExpr,
+    core % "test->test"
+  )
   .settings(
     name               := "zio-dynamodb-examples",
     publish / skip     := true,
