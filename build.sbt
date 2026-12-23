@@ -184,6 +184,18 @@ lazy val futureInterpreter = (project in file("future"))
     testFrameworks     := Seq(new TestFramework("zio.test.sbt.ZTestFramework"))
   )
 
+lazy val directInterpreter = (project in file("direct"))
+  .dependsOn(aws)
+  .settings(
+    name               := "zio-dynamodb-direct",
+    crossScalaVersions := Seq(scala3Version, scala213Version),
+    libraryDependencies ++= Seq(
+      "dev.zio" %% "zio-test"     % zioVersion % Test,
+      "dev.zio" %% "zio-test-sbt" % zioVersion % Test
+    ),
+    testFrameworks     := Seq(new TestFramework("zio.test.sbt.ZTestFramework"))
+  )
+
 lazy val ceInterpreter = (project in file("ce"))
   .dependsOn(aws, blocksSchemaDdbExpr % Test)
   .settings(
@@ -296,6 +308,7 @@ lazy val root = (project in file("."))
     zioInterpreter,
     blocksSchemaDdbExpr,
     futureInterpreter,
+    directInterpreter,
     ceInterpreter,
     it,
     examples,
