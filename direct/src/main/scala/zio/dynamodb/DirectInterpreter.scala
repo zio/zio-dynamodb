@@ -82,7 +82,10 @@ object DirectInterpreter {
    * @param defaultBatchUnprocessedRetryPolicy resubmits a batch's unprocessed keys / items for calls
    * that don't set `.withBatchUnprocessedRetryPolicy`. On by default; `None` returns `Incomplete`
    * instead. Independent of `defaultRetryPolicy`.
-   * @param executor runs the right side of each `zipPar`. Not shut down by the interpreter.
+   * @param executor runs the right side of each `zipPar`. It must start each task without waiting for a free thread,
+   * as the default does: on a bounded pool, a nested `zipPar` can wait forever for a thread its own caller holds. To
+   * limit how many requests run at once, set the HTTP client's maximum connections instead. Not shut down by the
+   * interpreter.
    */
   def fromClient(
     sdkClient: DynamoDbClient,
