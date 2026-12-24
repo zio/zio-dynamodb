@@ -246,6 +246,22 @@ object DirectInterpreterSpec extends ZIOSpecDefault {
   )
 
   private val zipParSuite = suite("zipPar")(
+    test("runs both sides on a passed-in executor, and doesn't shut it down") {
+      val executor = new java.util.concurrent.ThreadPoolExecutor(
+        0,
+        Int.MaxValue,
+        60L,
+        TimeUnit.SECONDS,
+        new java.util.concurrent.SynchronousQueue[Runnable]()
+      )
+      try {
+        val (a, b)   = DirectInterpreter.fromClient(stubClient(), executor = executor).run(getA.zipPar(getB))
+        // Read now: assertTrue evaluates its expressions after this block's `finally` has shut the executor down.
+        val tasks    = executor.getTaskCount
+        val shutDown = executor.isShutdown
+        assertTrue(a.contains(Item("id" -> "a")), b.contains(Item("id" -> "b")), tasks == 2L, !shutDown)
+      } finally executor.shutdown()
+    },
     test("runs both sides at the same time") {
       // Each call waits for the other to start, so run one after the other they would time out.
       val bothStarted = new CountDownLatch(2)

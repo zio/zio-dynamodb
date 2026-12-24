@@ -47,6 +47,8 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
 
   private def caught(f: => Any): Option[Throwable] = Try(f).failed.toOption
 
+  // Call it straight after the operation being timed, into a val: assertTrue evaluates its expressions only after the
+  // test body (and the server's `finally`) has finished.
   private def millisSince(start: Long): Long = (java.lang.System.nanoTime() - start) / 1000000
 
   // Runs `body` with a direct interpreter on the container and a fresh table keyed on "id", deleted afterwards.
@@ -151,14 +153,15 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
   private val blockedCallTests = suite("a call the server never answers")(
     test("apiCallTimeout ends it with ApiCallTimeoutException, and it isn't retried") {
       withSilentServer { server =>
-        val ddb   = DirectInterpreter.fromClient(
+        val ddb     = DirectInterpreter.fromClient(
           server.client(apiCallTimeout = Some(JDuration.ofSeconds(1))),
           defaultRetryPolicy = retries
         )
-        val start = java.lang.System.nanoTime()
-        val error = caught(ddb.run(getOne))
+        val start   = java.lang.System.nanoTime()
+        val error   = caught(ddb.run(getOne))
+        val elapsed = millisSince(start)
         assert(error)(isSome(isSubtype[ApiCallTimeoutException](anything))) &&
-        assertTrue(millisSince(start) < 5000L, server.connections == 1)
+        assertTrue(elapsed < 5000L, server.connections == 1)
       }
     },
     test("an interrupt ends it with AbortedException at the next socket timeout, and it isn't retried") {
@@ -189,8 +192,9 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
         val start   = java.lang.System.nanoTime()
         task.cancel(true)
         val ended   = done.await(5, TimeUnit.SECONDS)
+        val elapsed = millisSince(start)
         assert(outcome.get)(isSome(isSubtype[AbortedException](anything))) &&
-        assertTrue(ended, millisSince(start) < 1000L)
+        assertTrue(ended, elapsed < 1000L)
       }
     } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21),
     test("a failing left side of a zipPar ends the right side's call within milliseconds (virtual threads, JDK 21+)") {
@@ -220,9 +224,10 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
         val get        = (id: String) => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id))
         val error      = caught(DirectInterpreter.fromClient(routed).run(get("left").zipPar(get("right"))))
         val ended      = rightEnded.await(5, TimeUnit.SECONDS)
+        val elapsed    = millisSince(leftFailed.get)
         assert(error)(isSome(isSubtype[ResourceNotFoundException](anything))) &&
         assert(rightError.get)(isSome(isSubtype[AbortedException](anything))) &&
-        assertTrue(ended, millisSince(leftFailed.get) < 1000L)
+        assertTrue(ended, elapsed < 1000L)
       }
     } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21),
     test("a failing right side of a zipPar ends the left side's call within milliseconds (virtual threads, JDK 21+)") {
@@ -252,9 +257,10 @@ object DirectInterpreterItSpec extends DynamoDBLocalSpec {
         val get          = (id: String) => DynamoDBQuery.getItem("t", PrimaryKey("id" -> id))
         val error        = caught(DirectInterpreter.fromClient(routed).run(get("left").zipPar(get("right"))))
         val ended        = blockedEnded.await(5, TimeUnit.SECONDS)
+        val elapsed      = millisSince(sideFailed.get)
         assert(error)(isSome(isSubtype[ResourceNotFoundException](anything))) &&
         assert(blockedError.get)(isSome(isSubtype[AbortedException](anything))) &&
-        assertTrue(ended, millisSince(sideFailed.get) < 1000L)
+        assertTrue(ended, elapsed < 1000L)
       }
     } @@ TestAspect.ifProp("java.specification.version")(_.toInt >= 21)
   )
