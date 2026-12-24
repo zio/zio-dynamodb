@@ -184,6 +184,18 @@ lazy val futureInterpreter = (project in file("future"))
     testFrameworks     := Seq(new TestFramework("zio.test.sbt.ZTestFramework"))
   )
 
+lazy val directInterpreter = (project in file("direct"))
+  .dependsOn(aws)
+  .settings(
+    name               := "zio-dynamodb-direct",
+    crossScalaVersions := Seq(scala3Version, scala213Version),
+    libraryDependencies ++= Seq(
+      "dev.zio" %% "zio-test"     % zioVersion % Test,
+      "dev.zio" %% "zio-test-sbt" % zioVersion % Test
+    ),
+    testFrameworks     := Seq(new TestFramework("zio.test.sbt.ZTestFramework"))
+  )
+
 lazy val ceInterpreter = (project in file("ce"))
   .dependsOn(aws, blocksSchemaDdbExpr % Test)
   .settings(
@@ -200,7 +212,7 @@ lazy val ceInterpreter = (project in file("ce"))
   )
 
 lazy val it = (project in file("it"))
-  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, blocksSchema, blocksSchemaDdbExpr)
+  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, directInterpreter, blocksSchema, blocksSchemaDdbExpr)
   .settings(
     name                     := "zio-dynamodb-it",
     publish / skip           := true,
@@ -218,7 +230,15 @@ lazy val it = (project in file("it"))
   )
 
 lazy val benchmarks = (project in file("benchmarks"))
-  .dependsOn(aws, blocksSchema, ceInterpreter, blocksSchemaDdbExpr, core % "compile->test")
+  .dependsOn(
+    aws,
+    blocksSchema,
+    ceInterpreter,
+    futureInterpreter,
+    directInterpreter,
+    blocksSchemaDdbExpr,
+    core % "compile->test"
+  )
   .enablePlugins(JmhPlugin)
   .settings(
     name            := "zio-dynamodb-benchmarks",
@@ -245,7 +265,15 @@ lazy val benchmarksSeries2 = (project in file("benchmarks-series-2"))
   )
 
 lazy val examples = (project in file("examples"))
-  .dependsOn(zioInterpreter, ceInterpreter, futureInterpreter, blocksSchema, blocksSchemaDdbExpr, core % "test->test")
+  .dependsOn(
+    zioInterpreter,
+    ceInterpreter,
+    futureInterpreter,
+    directInterpreter,
+    blocksSchema,
+    blocksSchemaDdbExpr,
+    core % "test->test"
+  )
   .settings(
     name               := "zio-dynamodb-examples",
     publish / skip     := true,
@@ -296,6 +324,7 @@ lazy val root = (project in file("."))
     zioInterpreter,
     blocksSchemaDdbExpr,
     futureInterpreter,
+    directInterpreter,
     ceInterpreter,
     it,
     examples,
