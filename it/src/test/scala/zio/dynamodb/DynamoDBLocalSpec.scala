@@ -16,6 +16,8 @@
 
 package zio.dynamodb
 
+import cats.effect.IO
+import cats.effect.unsafe.implicits.{ global => ceRuntime }
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
@@ -31,6 +33,7 @@ import zio.test.{ TestResult, ZIOSpec }
 import java.net.URI
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import scala.concurrent.ExecutionContext
 
 // Bundles the async client (for admin ops) with a Task-based interpreter (for query ops).
 final case class DynamoDBEnv(asyncClient: DynamoDbAsyncClient, interpreter: Interpreter[Task])
@@ -73,7 +76,38 @@ abstract class DynamoDBLocalSpec extends ZIOSpec[DynamoDbAsyncClient] {
 
   // -- Table structure definitions -----------------------------------------
 
-  // -- Direct-style interpreter ---------------------------------------------
+  // -- Interpreters ----------------------------------------------------------
+  // One env layer per interpreter. The shared suites are written against Interpreter[Task], so each non-ZIO
+  // interpreter is bridged into Task.
+
+  protected val zioEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
+    ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
+
+  protected def ceBridge(ceInterp: CEInterpreter[IO]): Interpreter[Task] =
+    new Interpreter[Task] {
+      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
+        ZIO.fromFuture(_ => ceInterp.run(q).unsafeToFuture()(ceRuntime))
+    }
+
+  protected val ceEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
+    ZLayer(
+      ZIO.serviceWith[DynamoDbAsyncClient](client =>
+        DynamoDBEnv(client, ceBridge(CEInterpreter.fromAsyncClient[IO](client)))
+      )
+    )
+
+  protected def futureBridge(interp: FutureInterpreter): Interpreter[Task] =
+    new Interpreter[Task] {
+      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
+        ZIO.fromFuture(_ => interp.run(q))
+    }
+
+  protected val futureEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
+    ZLayer(
+      ZIO.serviceWith[DynamoDbAsyncClient](client =>
+        DynamoDBEnv(client, futureBridge(FutureInterpreter.fromAsyncClient(client)(ExecutionContext.global)))
+      )
+    )
 
   // A blocking client for the same container, built once per async client. Like the async client, it isn't closed.
   protected def blockingClient(async: DynamoDbAsyncClient): DynamoDbClient =

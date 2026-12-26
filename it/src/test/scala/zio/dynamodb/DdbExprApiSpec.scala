@@ -69,11 +69,6 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
     val id: Lens[MapKeyed, Map[String, String]] = $(_.id)
   }
 
-  // ── Env layer ─────────────────────────────────────────────────────────────────
-
-  private val envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
-    ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
-
   // ── Tests ─────────────────────────────────────────────────────────────────────
 
   // ── Test suites ───────────────────────────────────────────────────────────────
@@ -1209,42 +1204,30 @@ object DdbExprApiSpec extends DynamoDBLocalSpec {
       }
     )
 
+  private def interpreterSuite(label: String, envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv]) =
+    suite(label)(
+      putGetTests,
+      batchWriteTests,
+      compoundKeyTests,
+      conditionExprTests,
+      enumFilterTests,
+      queryTests,
+      scanTests,
+      updateTests,
+      deleteTests,
+      nativeSetTests,
+      configuredTableTests,
+      opticOverrideTests,
+      conditionalWriteTests,
+      returningTests
+    ).provideSome[DynamoDbAsyncClient](envLayer)
+
   def spec =
     suite("DdbExprApi IT")(
-      suite("ZIO interpreter")(
-        putGetTests,
-        batchWriteTests,
-        compoundKeyTests,
-        conditionExprTests,
-        enumFilterTests,
-        queryTests,
-        scanTests,
-        updateTests,
-        deleteTests,
-        nativeSetTests,
-        configuredTableTests,
-        opticOverrideTests,
-        conditionalWriteTests,
-        returningTests
-      )
-        .provideSome[DynamoDbAsyncClient](envLayer),
-      suite("Direct interpreter")(
-        putGetTests,
-        batchWriteTests,
-        compoundKeyTests,
-        conditionExprTests,
-        enumFilterTests,
-        queryTests,
-        scanTests,
-        updateTests,
-        deleteTests,
-        nativeSetTests,
-        configuredTableTests,
-        opticOverrideTests,
-        conditionalWriteTests,
-        returningTests
-      )
-        .provideSome[DynamoDbAsyncClient](directEnvLayer)
+      interpreterSuite("ZIO interpreter", zioEnvLayer),
+      interpreterSuite("CE interpreter", ceEnvLayer),
+      interpreterSuite("Future interpreter", futureEnvLayer),
+      interpreterSuite("Direct interpreter", directEnvLayer)
     ) @@
       TestAspect.sequential
 }

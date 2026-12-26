@@ -28,9 +28,6 @@ import zio.test.Assertion.{ anything, equalTo, hasField, isLeft, isNone, isSome,
 
 object TransactionSpec extends DynamoDBLocalSpec {
 
-  private val zioEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
-    ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
-
   // Model for transactWriteItemsHlTests below — transactWriteItems(items: DynamoDBQuery[_, _]*)
   // accepts High-Level put/update/deleteFrom/conditionCheck values (DynamoDBQuery[Account, _])
   // alongside Low-Level constructors.
@@ -351,20 +348,18 @@ object TransactionSpec extends DynamoDBLocalSpec {
       }
     )
 
+  private def interpreterSuite(label: String, envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv]) =
+    suite(label)(
+      transactGetTests,
+      transactWriteTests,
+      transactWriteItemsHlTests,
+      transactWriteErrorTests
+    ).provideSome[DynamoDbAsyncClient](envLayer)
+
   def spec = suite("TransactionSpec")(
-    suite("ZIO interpreter")(
-      transactGetTests,
-      transactWriteTests,
-      transactWriteItemsHlTests,
-      transactWriteErrorTests
-    )
-      .provideSome[DynamoDbAsyncClient](zioEnvLayer),
-    suite("Direct interpreter")(
-      transactGetTests,
-      transactWriteTests,
-      transactWriteItemsHlTests,
-      transactWriteErrorTests
-    )
-      .provideSome[DynamoDbAsyncClient](directEnvLayer)
+    interpreterSuite("ZIO interpreter", zioEnvLayer),
+    interpreterSuite("CE interpreter", ceEnvLayer),
+    interpreterSuite("Future interpreter", futureEnvLayer),
+    interpreterSuite("Direct interpreter", directEnvLayer)
   )
 }

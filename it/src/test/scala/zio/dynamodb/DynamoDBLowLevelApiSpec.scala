@@ -16,8 +16,6 @@
 
 package zio.dynamodb
 
-import cats.effect.IO
-import cats.effect.unsafe.implicits.{ global => ceRuntime }
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.chunk.Chunk
@@ -26,13 +24,6 @@ import zio.test._
 import zio.test.TestAspect
 
 object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
-
-  // Bridges a CE interpreter into Task so the same test suite can run it.
-  private def ceBridge(ceInterp: CEInterpreter[IO]): Interpreter[Task] =
-    new Interpreter[Task] {
-      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
-        ZIO.fromFuture(_ => ceInterp.run(q).unsafeToFuture()(ceRuntime))
-    }
 
   // A failed condition raises DynamoDBError.ConditionFailed; with AllOld its `item` is the existing item.
   private def failedWithExistingScore(score: Int): Assertion[Throwable] =
@@ -50,31 +41,6 @@ object DynamoDBLowLevelApiSpec extends DynamoDBLocalSpec {
       case Batch.BatchOutcome.Complete => r.items
       case other                       => throw new RuntimeException(s"expected Complete, got $other")
     }
-
-  private implicit val ec: scala.concurrent.ExecutionContext = scala.concurrent.ExecutionContext.global
-
-  private val zioEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
-    ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
-
-  private val ceEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
-    ZLayer(
-      ZIO.serviceWith[DynamoDbAsyncClient](client =>
-        DynamoDBEnv(client, ceBridge(CEInterpreter.fromAsyncClient[IO](client)))
-      )
-    )
-
-  private def futureBridge(interp: FutureInterpreter): Interpreter[Task] =
-    new Interpreter[Task] {
-      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
-        ZIO.fromFuture(_ => interp.run(q))
-    }
-
-  private val futureEnvLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
-    ZLayer(
-      ZIO.serviceWith[DynamoDbAsyncClient](client =>
-        DynamoDBEnv(client, futureBridge(FutureInterpreter.fromAsyncClient(client)))
-      )
-    )
 
   // ---------------------------------------------------------------------------
   // Single partition key tests
