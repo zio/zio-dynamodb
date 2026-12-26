@@ -35,20 +35,6 @@ object InterceptorSpec extends DynamoDBLocalSpec {
 
   private implicit val ec: ExecutionContext = ExecutionContext.global
 
-  // -- Effect-system bridges --------------------------------------------------
-
-  private def ceBridge(ceInterp: CEInterpreter[CIO]): Interpreter[Task] =
-    new Interpreter[Task] {
-      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
-        ZIO.fromFuture(_ => ceInterp.run(q).unsafeToFuture()(ceRuntime))
-    }
-
-  private def futureBridge(interp: FutureInterpreter): Interpreter[Task] =
-    new Interpreter[Task] {
-      def run[A](q: DynamoDBQuery[_, A]): Task[A] =
-        ZIO.fromFuture(_ => interp.run(q))
-    }
-
   // -- Table helpers (same as InterceptorSpec original) ----------------------
 
   private def withInterceptingTable(
