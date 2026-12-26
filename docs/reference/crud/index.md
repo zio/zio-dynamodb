@@ -93,5 +93,5 @@ problem. Low-Level `Item(...)`, `PrimaryKey(...)`, conditions and updates are va
 
 Every operation above reports back typed capacity/metadata via a `ResponseInterceptor` if
 one is attached — the same interceptor, the same metadata shape, regardless of which
-interpreter (ZIO, Cats Effect, `Future`) or which API level (Low-Level or High-Level) you used
+interpreter (ZIO, Cats Effect, `Future`, direct) or which API level (Low-Level or High-Level) you used
 to build the query. See [Interceptor / Observability](../interceptor.md).
