@@ -308,12 +308,22 @@ lazy val docs = project
       zioInterpreter,
       blocksSchemaDdbExpr,
       futureInterpreter,
+      directInterpreter,
       ceInterpreter
     ),
     libraryDependencies += "dev.zio"           %% "zio-streams" % zioVersion, // pagination recipe
     publish / skip                             := true
   )
-  .dependsOn(core, aws, blocksSchema, zioInterpreter, blocksSchemaDdbExpr, futureInterpreter, ceInterpreter)
+  .dependsOn(
+    core,
+    aws,
+    blocksSchema,
+    zioInterpreter,
+    blocksSchemaDdbExpr,
+    futureInterpreter,
+    directInterpreter,
+    ceInterpreter
+  )
   .enablePlugins(WebsitePlugin)
 
 lazy val root = (project in file("."))

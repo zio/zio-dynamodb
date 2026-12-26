@@ -6,7 +6,7 @@ title: "Interceptor / Observability"
 `ResponseInterceptor[F]` is a callback invoked after every DynamoDB data operation completes —
 the mechanism behind the "Observability" note on the [CRUD matrix](crud/index.md#observability):
 the same interceptor, the same metadata shape, regardless of interpreter (ZIO, Cats Effect,
-`Future`) or which API level (Low-Level or High-Level) built the query.
+`Future`, direct) or which API level (Low-Level or High-Level) built the query.
 
 ```scala
 trait ResponseInterceptor[F[_]] {
@@ -45,7 +45,8 @@ val interp: ZioInterpreter =
 `CEInterpreter.fromAsyncClient`/`FutureInterpreter.fromAsyncClient` take the same
 `InterceptorConfig`, typed to their own effect — `InterceptorConfig[F]` for whichever
 `F[_]: cats.effect.Async` you picked for `CEInterpreter.fromAsyncClient[F]`, or
-`InterceptorConfig[scala.concurrent.Future]` for `FutureInterpreter`. Omitting `interceptors`
+`InterceptorConfig[scala.concurrent.Future]` for `FutureInterpreter`. `DirectInterpreter.fromClient` takes an
+`InterceptorConfig[DirectInterpreter.Id]`, whose hooks return plain values (see [Direct-Style Interpreter](direct.md#options)). Omitting `interceptors`
 entirely (it defaults to `InterceptorConfig()`, every field `None`) runs with none attached —
 no overhead, no metadata collection.
 
@@ -78,7 +79,8 @@ field-by-field breakdown.
 ## Accumulating for tests
 
 `ZioResponseInterceptor.accumulating`/`CEResponseInterceptor.accumulating`/
-`FutureResponseInterceptor.accumulating` build a ready-made `Ref`-backed interceptor that
+`FutureResponseInterceptor.accumulating` build a ready-made `Ref`-backed interceptor (`DirectResponseInterceptor.accumulating()`
+one backed by an `AtomicReference`) that
 collects metadata in call order, for asserting on what a test run actually reported:
 
 ```scala mdoc:compile-only

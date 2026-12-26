@@ -18,6 +18,7 @@ const sidebars = {
             "reference/crud/transactions"
           ]
         },
+        "reference/direct",
         "reference/codec",
         "reference/interceptor",
         "reference/retries",

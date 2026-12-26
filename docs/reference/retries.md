@@ -38,8 +38,8 @@ The downsides of leaving failed-request retries to the SDK:
 - **No per-query curve:** the SDK applies one retry strategy to every call on the client.
   zio-dynamodb takes a policy per call (`.withRetryPolicy`).
 - **Slow unhappy-path tests:** tests wait out the SDK's real retry delays. zio-dynamodb's own
-  delays can be skipped with ZIO's `TestClock` or Cats Effect's `TestControl` (`Future` always
-  waits in real time).
+  delays can be skipped with ZIO's `TestClock` or Cats Effect's `TestControl` (`Future` and the direct
+  interpreter always wait in real time).
 
 To avoid these, see [Moving failed-request retry into zio-dynamodb](#moving-failed-request-retry-into-zio-dynamodb).
 
@@ -221,6 +221,7 @@ Effectful policies, per module:
 | `zio` | `Task` | `ZioRetryPolicies.fullJitter(...)`, `.statefulCustom(...)`, `.fromSchedule(schedule)` | none for `fullJitter`; `Ref` otherwise |
 | `ce` | any `F[_]: cats.effect.Async` | `CERetryPolicies.fullJitter[F](...)`, `.statefulCustom[F, S](initial)(next)` | none for `fullJitter`; `Ref` otherwise |
 | `future` | `Future` | `FutureRetryPolicies.fullJitter(...)`, `.statefulCustom(initial)(next)` | none for `fullJitter`; a `var` otherwise |
+| `direct` | `DirectInterpreter.Id` (plain values) | `DirectRetryPolicies.fullJitter(...)`, `.statefulCustom(initial)(next)` | none for `fullJitter`; a `var` otherwise |
 
 `ZioRetryPolicies.fromSchedule` wraps a `zio.Schedule`, reusing its combinators:
 
@@ -251,7 +252,7 @@ An exhausted quota denies the retry immediately: the effect-level loop fails wit
 every call on the interpreter; there is no per-call override.
 
 Create the interpreter once, at startup, and reuse it — like the `DynamoDbAsyncClient` itself.
-Each `fromAsyncClient` call creates a new quota with a full budget, so an interpreter built per
+Each `fromAsyncClient` (or `fromClient`) call creates a new quota with a full budget, so an interpreter built per
 request or per Lambda invocation never runs low and the circuit breaker never trips.
 
 ```scala mdoc:compile-only
