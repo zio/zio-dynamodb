@@ -218,10 +218,9 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Option[Either[Dyna
 
 `.where` makes `put`/`update`/`deleteFrom` conditional. A failed condition fails the effect with
 `DynamoDBError.ConditionFailed`; every other failure (throttling, timeouts, …) is the AWS
-SDK exception itself. Handle it with a narrow handler (`catchSome` for ZIO, `recoverWith` for Cats
-Effect, `recover` for `Future`, a `catch` of `ConditionFailed` for the
-[direct interpreter](../direct.md#errors)) so other failures pass through untouched - a handler covers every
-step chained before it, not just the write.
+SDK exception itself. Handle it with a narrow handler so other failures pass through untouched:
+`catchSome` for ZIO, `recoverWith` for Cats Effect, `recover` for `Future`, a `catch` of `ConditionFailed` for the
+[direct interpreter](../direct.md#errors). A handler covers every step chained before it, not just the write.
 
 `ConditionFailed.item` holds the item as it was: conditional writes send
 AWS's `ReturnValuesOnConditionCheckFailure=ALL_OLD` **by default** (no read capacity is consumed; only the

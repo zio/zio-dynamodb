@@ -12,7 +12,7 @@ queries are the same Low-Level and High-Level ones the other interpreters run.
   call isn't stopped until the HTTP client's socket timeout.
 - **`run` blocks the calling thread** until DynamoDB answers. Call it from a virtual thread or a thread that may block,
   not from a compute pool such as an effect system's.
-- **Scala 3 and Scala 2.13.** It uses nothing Scala 3 only.
+- **Scala 3 and Scala 2.13.** The module uses no Scala 3-only features.
 
 ```scala
 libraryDependencies ++= Seq(

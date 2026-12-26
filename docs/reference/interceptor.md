@@ -79,9 +79,8 @@ field-by-field breakdown.
 ## Accumulating for tests
 
 `ZioResponseInterceptor.accumulating`/`CEResponseInterceptor.accumulating`/
-`FutureResponseInterceptor.accumulating` build a ready-made `Ref`-backed interceptor (`DirectResponseInterceptor.accumulating()`
-one backed by an `AtomicReference`) that
-collects metadata in call order, for asserting on what a test run actually reported:
+`FutureResponseInterceptor.accumulating` build a ready-made `Ref`-backed interceptor, and
+`DirectResponseInterceptor.accumulating()` one backed by an `AtomicReference`, that collects metadata in call order, for asserting on what a test run actually reported:
 
 ```scala mdoc:compile-only
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
