@@ -18,7 +18,20 @@ package zio.dynamodb.blocks.schema
 
 import zio.blocks.chunk.Chunk
 import zio.blocks.maybe.Maybe
-import zio.blocks.schema.{ CompanionOptics, DynamicValue, Lens, Modifier, NameMapper, PrimitiveValue, Schema }
+import zio.blocks.schema.{
+  CompanionOptics,
+  DynamicValue,
+  Lens,
+  Modifier,
+  NameMapper,
+  PrimitiveValue,
+  Reflect,
+  Schema,
+  Term
+}
+import zio.blocks.schema.binding.{ Binding, Constructor, Deconstructor, Registers }
+import zio.blocks.schema.binding.RegisterOffset.RegisterOffset
+import zio.blocks.typeid.{ Owner, TypeId }
 import zio.blocks.schema.json.{ DiscriminatorKind, Json }
 import zio.dynamodb.{ AttributeValue, Decoder, Encoder, FromAttributeValue, ToAttributeValue }
 import zio.test._
@@ -72,6 +85,50 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   object Count    { implicit val schema: Schema[Count] = Schema.int.transform(Count(_), _.value) }
   case class LineItem(sku: Sku, qty: Qty, at: Millis, price: Price, gift: Flag, count: Count)
   object LineItem { implicit val schema: Schema[LineItem] = Schema.derived                       }
+
+  // A class wrapping a primitive whose TypeId is written by hand with TypeId.nominal (kind unknown): still a class,
+  // so the record binding keeps it boxed.
+  case class ProductId(value: Long)
+  object ProductId {
+    implicit val typeId: TypeId[ProductId] = TypeId.nominal[ProductId]("ProductId", Owner.fromPackagePath("com.acme"))
+    implicit val schema: Schema[ProductId] = Schema.long.transform(ProductId(_), _.value)
+  }
+  case class Listing(id: ProductId, name: String)
+  object Listing   { implicit val schema: Schema[Listing] = Schema.derived }
+
+  // A record schema built by hand with ZIO Blocks' public API: its binding lays the fields out with
+  // Reflect.Record.registers, and `score` is a wrapper over Int whose TypeId kind is unknown.
+  case class Scored(score: Int, label: String)
+  private val handBuiltScored: Schema[Scored] = {
+    val score: Reflect.Bound[Int] = new Reflect.Wrapper[Binding, Int, Int](
+      Schema.int.reflect,
+      TypeId.nominal[Int]("Score", Owner.fromPackagePath("com.acme")),
+      new Binding.Wrapper[Int, Int](identity, identity)
+    )
+    val label                     = Schema.string.reflect
+    val registers                 = Reflect.Record.registers(Array[Reflect[Binding, ?]](score, label))
+    val used                      = Reflect.Record.usedRegisters(registers)
+    new Schema(
+      new Reflect.Record[Binding, Scored](
+        Vector(new Term[Binding, Scored, Int]("score", score), new Term[Binding, Scored, String]("label", label)),
+        TypeId.nominal[Scored]("Scored", Owner.fromPackagePath("com.acme")),
+        new Binding.Record[Scored](
+          new Constructor[Scored]   {
+            def usedRegisters: RegisterOffset                            = used
+            def construct(in: Registers, offset: RegisterOffset): Scored =
+              Scored(registers(0).get(in, offset).asInstanceOf[Int], registers(1).get(in, offset).asInstanceOf[String])
+          },
+          new Deconstructor[Scored] {
+            def usedRegisters: RegisterOffset                                         = used
+            def deconstruct(out: Registers, offset: RegisterOffset, in: Scored): Unit = {
+              registers(0).set(out, offset, in.score)
+              registers(1).set(out, offset, in.label)
+            }
+          }
+        )
+      )
+    )
+  }
 
   sealed trait Color
   object Color {
@@ -637,6 +694,15 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     },
     test("round-trips") {
       val item = LineItem(Sku("s-1"), Qty(2), Millis(9999999999L), Price(1.5), Flag(true), Count(3))
+      assertTrue(roundTrip(item) == Right(item))
+    },
+    test("round-trips a class wrapping a Long whose TypeId is written by hand") {
+      val item = Listing(ProductId(42L), "lamp")
+      assertTrue(roundTrip(item) == Right(item))
+    },
+    test("round-trips a hand-built record whose binding uses ZIO Blocks' register layout") {
+      implicit val schema: Schema[Scored] = handBuiltScored
+      val item                            = Scored(7, "x")
       assertTrue(roundTrip(item) == Right(item))
     }
   )

@@ -2028,10 +2028,12 @@ class DynamoDBCodecDeriver private (
       val wrapperBinding = binding.asInstanceOf[Binding.Wrapper[A, Wrapped]]
       D.instance(wrapped.metadata).map { codec =>
         // A record field of this wrapper type is read/written through valueType, so it must be the
-        // register kind the field occupies (see storedBoxed).
+        // register kind the field occupies (see registerValueType).
+        val fieldValueType = registerValueType(
+          new Reflect.Wrapper[F, A, B](wrapped, typeId, binding.asInstanceOf[F[BindingType.Wrapper[A, B], A]])
+        )
         new DerivedCodec[A] {
-          override private[dynamodb] val valueType: Int                =
-            if (storedBoxed(typeId)) DynamoDBCodec.objectType else codec.valueType
+          override private[dynamodb] val valueType: Int                = fieldValueType
           private[this] val unwrap                                     = wrapperBinding.unwrap
           private[this] val wrap                                       = wrapperBinding.wrap
           private[this] val wrappedCodec: DynamoDBCodec[Wrapped]       = codec.asInstanceOf[DynamoDBCodec[Wrapped]]
@@ -2403,61 +2405,30 @@ class DynamoDBCodecDeriver private (
       caseReflect.isRecord || caseReflect.asVariant.map(_.cases).forall(hasOnlyRecordAndVariantCases)
     }
 
-  // Which register a record field of this type occupies must match the Binding.Record that ZIO Blocks'
-  // macro generated, which decides by the field's Scala type: a primitive, or an opaque type / zio-prelude
-  // newtype / alias over one (all erased to the primitive), sits in that primitive's register; a
-  // class - including an AnyVal value class - is stored boxed, in an object register. A wrapper's
-  // TypeId kind tells the two apart; its Reflect structure alone does not.
-  private def storedBoxed(typeId: TypeId[?]): Boolean =
-    typeId.isClass || typeId.isTrait || typeId.isObject
-
-  private def unwrapToPrimitiveTypeOption[F[_, _], A](reflect: Reflect[F, A]): Option[PrimitiveType[A]] =
-    if (reflect.isWrapper) {
-      val wrapper = reflect.asWrapperUnknown.get.wrapper
-      if (storedBoxed(wrapper.typeId)) None
-      else
-        unwrapToPrimitiveTypeOption(wrapper.wrapped)
-          .orElse(wrapper.underlyingPrimitiveType)
-          .asInstanceOf[Option[PrimitiveType[A]]]
-    } else reflect.asPrimitive.map(_.primitiveType)
+  // The register a record field of this type occupies, by ZIO Blocks' own rule (Reflect.Record.registers): the one
+  // its macros and any binding built with its public API follow, so each field is read and written where the
+  // binding's constructor and deconstructor expect it.
+  private def fieldRegister[F[_, _], A](reflect: Reflect[F, A]): Register[Any] =
+    Reflect.Record.registers(Array[Reflect[F, ?]](reflect))(0)
 
   private def registerOffset[F[_, _], A](reflect: Reflect[F, A]): RegisterOffset =
-    unwrapToPrimitiveTypeOption(reflect) match {
-      case Some(primitiveType) =>
-        primitiveType match {
-          case _: PrimitiveType.Unit.type => 0L
-          case _: PrimitiveType.Boolean   => RegisterOffset.incrementBooleansAndBytes(0L)
-          case _: PrimitiveType.Byte      => RegisterOffset.incrementBooleansAndBytes(0L)
-          case _: PrimitiveType.Char      => RegisterOffset.incrementCharsAndShorts(0L)
-          case _: PrimitiveType.Short     => RegisterOffset.incrementCharsAndShorts(0L)
-          case _: PrimitiveType.Float     => RegisterOffset.incrementFloatsAndInts(0L)
-          case _: PrimitiveType.Int       => RegisterOffset.incrementFloatsAndInts(0L)
-          case _: PrimitiveType.Double    => RegisterOffset.incrementDoublesAndLongs(0L)
-          case _: PrimitiveType.Long      => RegisterOffset.incrementDoublesAndLongs(0L)
-          case _                          => RegisterOffset.incrementObjects(0L)
-        }
-      case _                   => RegisterOffset.incrementObjects(0L)
-    }
+    Reflect.Record.usedRegisters(Array(fieldRegister(reflect)))
 
   // The register kind a field of this type occupies, matching registerOffset. A record field is read
   // and written through this rather than its codec's valueType, which a hand-written codec on a
   // primitive field (an `.instance` override) leaves at objectType.
   private def registerValueType[F[_, _], A](reflect: Reflect[F, A]): Int =
-    unwrapToPrimitiveTypeOption(reflect) match {
-      case Some(primitiveType) =>
-        primitiveType match {
-          case _: PrimitiveType.Unit.type => DynamoDBCodec.unitType
-          case _: PrimitiveType.Boolean   => DynamoDBCodec.booleanType
-          case _: PrimitiveType.Byte      => DynamoDBCodec.byteType
-          case _: PrimitiveType.Char      => DynamoDBCodec.charType
-          case _: PrimitiveType.Short     => DynamoDBCodec.shortType
-          case _: PrimitiveType.Float     => DynamoDBCodec.floatType
-          case _: PrimitiveType.Int       => DynamoDBCodec.intType
-          case _: PrimitiveType.Double    => DynamoDBCodec.doubleType
-          case _: PrimitiveType.Long      => DynamoDBCodec.longType
-          case _                          => DynamoDBCodec.objectType
-        }
-      case _                   => DynamoDBCodec.objectType
+    (fieldRegister(reflect): AnyRef) match {
+      case r if r eq Register.Unit => DynamoDBCodec.unitType
+      case _: Register.Boolean     => DynamoDBCodec.booleanType
+      case _: Register.Byte        => DynamoDBCodec.byteType
+      case _: Register.Char        => DynamoDBCodec.charType
+      case _: Register.Short       => DynamoDBCodec.shortType
+      case _: Register.Float       => DynamoDBCodec.floatType
+      case _: Register.Int         => DynamoDBCodec.intType
+      case _: Register.Double      => DynamoDBCodec.doubleType
+      case _: Register.Long        => DynamoDBCodec.longType
+      case _                       => DynamoDBCodec.objectType
     }
 
 } // end class DynamoDBCodecDeriver
