@@ -498,7 +498,8 @@ class DynamoDBCodecDeriver private (
         val aliasMap                     = new java.util.HashMap[String, FieldInfo](len)
         if (fieldInfos eq null) {
           fieldInfos = new Array[FieldInfo](len)
-          var idx = 0
+          val registers = fieldRegisters(fields)
+          var idx       = 0
           while (idx < len) {
             val field        = fields(idx)
             val fieldReflect = field.value
@@ -508,7 +509,7 @@ class DynamoDBCodecDeriver private (
               defaultValue = None,
               emptyCollectionConstructor = null,
               offset = offset,
-              valueType = registerValueType(fieldReflect),
+              valueType = registerValueType(registers(idx)),
               isOptional = isOptional(fieldReflect)
             )
             fieldInfo.setCodec(codec)
@@ -523,7 +524,7 @@ class DynamoDBCodecDeriver private (
             if (name eq null) name = fieldNameMapper(field.name)
             aliasMap.put(name, fieldInfo)
             fieldInfo.setName(name)
-            offset = RegisterOffset.add(registerOffset(fieldReflect), offset)
+            offset = RegisterOffset.add(registers(idx).usedRegisters, offset)
             idx += 1
           }
         }
@@ -763,7 +764,8 @@ class DynamoDBCodecDeriver private (
           if (effectiveFieldNameMapper eq null) effectiveFieldNameMapper = fieldNameMapper
           if (deriveCodecs) {
             fieldInfos = new Array[FieldInfo](len)
-            var idx = 0
+            val registers = fieldRegisters(fields)
+            var idx       = 0
             while (idx < len) {
               val field        = fields(idx)
               val fieldReflect = field.value
@@ -772,7 +774,7 @@ class DynamoDBCodecDeriver private (
                 defaultValue = getDefaultValue(fieldReflect),
                 emptyCollectionConstructor = emptyCollectionConstructorFor(fieldReflect),
                 offset = offset,
-                valueType = registerValueType(fieldReflect),
+                valueType = registerValueType(registers(idx)),
                 isOptional = isOptional(fieldReflect),
                 usesNullSentinel = fieldReflect.typeId.isMaybe
               )
@@ -790,7 +792,7 @@ class DynamoDBCodecDeriver private (
               if (name eq null) name = effectiveFieldNameMapper(field.name)
               fieldInfo.setName(name)
 
-              offset = RegisterOffset.add(registerOffset(fieldReflect), offset)
+              offset = RegisterOffset.add(registers(idx).usedRegisters, offset)
               idx += 1
             }
 
@@ -2030,7 +2032,11 @@ class DynamoDBCodecDeriver private (
         // A record field of this wrapper type is read/written through valueType, so it must be the
         // register kind the field occupies (see registerValueType).
         val fieldValueType = registerValueType(
-          new Reflect.Wrapper[F, A, B](wrapped, typeId, binding.asInstanceOf[F[BindingType.Wrapper[A, B], A]])
+          Reflect.Record.registers(
+            Array[Reflect[F, ?]](
+              new Reflect.Wrapper[F, A, B](wrapped, typeId, binding.asInstanceOf[F[BindingType.Wrapper[A, B], A]])
+            )
+          )(0)
         )
         new DerivedCodec[A] {
           override private[dynamodb] val valueType: Int                = fieldValueType
@@ -2405,20 +2411,23 @@ class DynamoDBCodecDeriver private (
       caseReflect.isRecord || caseReflect.asVariant.map(_.cases).forall(hasOnlyRecordAndVariantCases)
     }
 
-  // The register a record field of this type occupies, by ZIO Blocks' own rule (Reflect.Record.registers): the one
-  // its macros and any binding built with its public API follow, so each field is read and written where the
-  // binding's constructor and deconstructor expect it.
-  private def fieldRegister[F[_, _], A](reflect: Reflect[F, A]): Register[Any] =
-    Reflect.Record.registers(Array[Reflect[F, ?]](reflect))(0)
+  // The registers a record's fields occupy, by ZIO Blocks' own rule (Reflect.Record.registers): the one its macros
+  // and any binding built with its public API follow, so each field is read and written where the binding's
+  // constructor and deconstructor expect it.
+  private def fieldRegisters[F[_, _], A](fields: IndexedSeq[Term[F, A, ?]]): Array[Register[Any]] = {
+    val reflects = new Array[Reflect[F, ?]](fields.length)
+    var idx      = 0
+    while (idx < reflects.length) {
+      reflects(idx) = fields(idx).value
+      idx += 1
+    }
+    Reflect.Record.registers(reflects)
+  }
 
-  private def registerOffset[F[_, _], A](reflect: Reflect[F, A]): RegisterOffset =
-    Reflect.Record.usedRegisters(Array(fieldRegister(reflect)))
-
-  // The register kind a field of this type occupies, matching registerOffset. A record field is read
-  // and written through this rather than its codec's valueType, which a hand-written codec on a
-  // primitive field (an `.instance` override) leaves at objectType.
-  private def registerValueType[F[_, _], A](reflect: Reflect[F, A]): Int =
-    (fieldRegister(reflect): AnyRef) match {
+  // The register kind of a field's register. A record field is read and written through this rather than its
+  // codec's valueType, which a hand-written codec on a primitive field (an `.instance` override) leaves at objectType.
+  private def registerValueType(register: Register[Any]): Int =
+    (register: AnyRef) match {
       case r if r eq Register.Unit => DynamoDBCodec.unitType
       case _: Register.Boolean     => DynamoDBCodec.booleanType
       case _: Register.Byte        => DynamoDBCodec.byteType
