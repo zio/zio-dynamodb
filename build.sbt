@@ -327,6 +327,8 @@ lazy val docs = project
   )
   .enablePlugins(WebsitePlugin)
 
+// `docs` is left out: it builds with Scala 3 only, and after `++2.13.18` its dependencies are 2.13 while it isn't, so
+// its `update` fails on mixed `_2.13` / `_3` artifacts. CI runs its tasks by name (`docs/buildWebsite`).
 lazy val root = (project in file("."))
   .aggregate(
     core,
@@ -338,8 +340,7 @@ lazy val root = (project in file("."))
     directInterpreter,
     ceInterpreter,
     it,
-    examples,
-    docs
+    examples
   )
   .enablePlugins(zio.sbt.ZioSbtCiPlugin)
   .settings(
@@ -349,7 +350,23 @@ lazy val root = (project in file("."))
 
 // ciGenerateGithubWorkflow reads these at ThisBuild scope, not project scope — setting
 // them inside root's .settings(...) silently has no effect on the generated workflow.
-ThisBuild / ciEnabledBranches  := Seq("series/3.x")
-ThisBuild / ciPublishSnapshots := false // superseded by CiWorkflow.release's series/3.x-aware condition
-ThisBuild / ciReleaseJobs      := Seq(CiWorkflow.release.value)
+ThisBuild / ciEnabledBranches           := Seq("series/3.x")
+ThisBuild / ciPublishSnapshots          := false // superseded by CiWorkflow.release's series/3.x-aware condition
+ThisBuild / ciReleaseJobs               := Seq(CiWorkflow.release.value)
 ThisBuild / ciBuildJobs += CiWorkflow.benchmarks.value
+// No README PR, docs publishing or zio.dev notification from 3.x releases yet: the repository's default branch is
+// still series/2.x, which those jobs would update. They return when 3.x becomes the default branch.
+ThisBuild / ciUpdateReadmeJobs          := Seq.empty
+ThisBuild / ciPostReleaseJobs           := Seq.empty
+// Release drafting and dependency bots stay as they are on the repository today, which these would replace.
+ThisBuild / ciEnableReleaseDrafter      := false
+ThisBuild / ciEnableScalaSteward        := false
+ThisBuild / ciEnableDependabot          := false
+ThisBuild / ciEnableRegenerateWorkflows := false
+// Read only inside ciGenerateGithubWorkflow, which sbt's unused-key lint can't see.
+Global / excludeLintKeys ++= Set(
+  ciEnableReleaseDrafter,
+  ciEnableScalaSteward,
+  ciEnableDependabot,
+  ciEnableRegenerateWorkflows
+)

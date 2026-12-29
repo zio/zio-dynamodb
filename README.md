@@ -6,7 +6,7 @@
 
 Simple, type-safe, and efficient access to DynamoDB
 
-[![Experimental](https://img.shields.io/badge/Project%20Stage-Experimental-yellowgreen.svg)](https://github.com/zio/zio/wiki/Project-Stages) ![CI Badge](https://github.com/zio/zio-dynamodb/workflows/CI/badge.svg) [![Sonatype Releases](https://img.shields.io/nexus/r/https/oss.sonatype.org/dev.zio/zio-dynamodb-core_3.svg?label=Sonatype%20Release)](https://oss.sonatype.org/content/repositories/releases/dev/zio/zio-dynamodb-core_3/) [![Sonatype Snapshots](https://img.shields.io/nexus/s/https/oss.sonatype.org/dev.zio/zio-dynamodb-core_3.svg?label=Sonatype%20Snapshot)](https://oss.sonatype.org/content/repositories/snapshots/dev/zio/zio-dynamodb-core_3/) [![javadoc](https://javadoc.io/badge2/dev.zio/zio-dynamodb-docs_3/javadoc.svg)](https://javadoc.io/doc/dev.zio/zio-dynamodb-docs_3) [![ZIO DynamoDB](https://img.shields.io/github/stars/zio/zio-dynamodb?style=social)](https://github.com/zio/zio-dynamodb)
+[![Experimental](https://img.shields.io/badge/Project%20Stage-Experimental-yellowgreen.svg)](https://github.com/zio/zio/wiki/Project-Stages) ![CI Badge](https://github.com/zio/zio-dynamodb/workflows/CI/badge.svg) [![Sonatype Snapshots](https://img.shields.io/maven-metadata/v?metadataUrl=https%3A%2F%2Fcentral.sonatype.com%2Frepository%2Fmaven-snapshots%2Fdev%2Fzio%2Fzio-dynamodb-core_3%2Fmaven-metadata.xml&label=Sonatype%20Snapshot)](https://central.sonatype.com/repository/maven-snapshots/dev/zio/zio-dynamodb-core_3/) [![ZIO DynamoDB](https://img.shields.io/github/stars/zio/zio-dynamodb?style=social)](https://github.com/zio/zio-dynamodb)
 
 ## Introduction
 
@@ -148,8 +148,8 @@ Some specific pain points from 2.x drove the redesign:
 
 - **Effect-independent execution model.** `DynamoDBQuery` carries no effect type of its own;
   interpreters exist today for [ZIO](https://zio.dev), [Cats
-  Effect](https://typelevel.org/cats-effect/), and `scala.concurrent.Future`, with more
-  planned.
+  Effect](https://typelevel.org/cats-effect/), `scala.concurrent.Future`, and plain
+  [direct-style](docs/reference/direct.md) code that returns values, with more planned.
 - **Built-in observability, not bolted on.** A `ResponseInterceptor` fires after every
   operation with typed metadata — consumed RCU/WCU per table and index, item-collection
   size, request correlation — identical across every interpreter, so watching capacity and
@@ -171,7 +171,8 @@ Some specific pain points from 2.x drove the redesign:
 - Low-level CRUD, query, scan, batch, and transact operations, matching the AWS API shape.
 - A high-level, schema-derived API (`DdbExprApi`) for CRUD, query, and scan, with type-safe
   condition and key-condition expressions.
-- Interpreters for ZIO, Cats Effect, and `Future`.
+- Interpreters for ZIO, Cats Effect, `Future`, and [direct style](docs/reference/direct.md) (blocking calls on JDK 21+
+  virtual threads, no effect type).
 - Retry policies with batch unprocessed retry built into query execution.
 
 `batchGet` reads models from one table in a batch, and `batchWriteItem` and `transactWriteItems` accept
@@ -190,7 +191,7 @@ resolvers += "Sonatype Central Snapshots" at "https://central.sonatype.com/repos
 val zioDynamoDBVersion = "3.0.0-M0+<commits>-<commit hash>-SNAPSHOT" // the latest snapshot, see below
 
 libraryDependencies ++= Seq(
-  "dev.zio" %% "zio-dynamodb-ce"             % zioDynamoDBVersion, // brings core + the Low-Level API; swap for -zio / -future
+  "dev.zio" %% "zio-dynamodb-ce"             % zioDynamoDBVersion, // brings core + the Low-Level API; swap for -zio / -future / -direct
   "dev.zio" %% "zio-dynamodb-blocks-schema-ddbexpr" % zioDynamoDBVersion  // the High-Level API (Table, DdbExprApi, dsl)
 )
 ```
