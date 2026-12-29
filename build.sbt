@@ -18,10 +18,11 @@ addCommandAlias("cov", "; coverage; test; coverageAggregate")
 
 val zioVersion        = "2.1.27"
 val zioPreludeVersion = "1.0.0-RC48"
-// A snapshot with zio/zio-blocks#2033 (optic literal comparisons use the field's own schema), resolved from Central
-// Snapshots below. Temporary: RC1 must use the first zio-blocks release that includes it, since a release on Maven
+// A snapshot with zio/zio-blocks#2033 (optic literal comparisons use the field's own schema) and #2107 (zio-prelude
+// newtypes get an opaque TypeId, so their record registers match Reflect.Record.registers), resolved from Central
+// Snapshots below. Temporary: RC1 must use the first zio-blocks release that includes them, since a release on Maven
 // Central can't depend on a snapshot.
-val zioBlocksVersion  = "0.0.58+7-5976462e-SNAPSHOT"
+val zioBlocksVersion  = "0.0.58+28-4062b307-SNAPSHOT"
 val awsSdkVersion     = "2.56.0"
 val catsEffectVersion = "3.7.1"
 val fs2Version        = "3.14.0"
