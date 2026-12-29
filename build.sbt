@@ -109,7 +109,7 @@ val zioSchemaVersion       = "1.9.2"
 val zioPreludeVersion      = "1.0.0-RC49"
 val zioJsonVersion         = "1.1.3"
 val zioInteropCats3Version = "23.1.0.15"
-val catsEffect3Version     = "3.7.1"
+val catsEffect3Version     = "3.7.2"
 val fs2Version             = "3.16.0"
 val zioMockVersion         = "1.0.0-RC12"
 
