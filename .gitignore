@@ -466,10 +466,7 @@ project/secret
 project/metals.sbt
 
 # mdoc
-website/node_modules
-website/build
-website/i18n/en.json
-website/static/api
+website/
 
 # DynamodbLocal jars
 native-libs
