@@ -16,16 +16,16 @@ addCommandAlias(
 )
 addCommandAlias("cov", "; coverage; test; coverageAggregate")
 
-val zioVersion        = "2.1.27"
-val zioPreludeVersion = "1.0.0-RC48"
+val zioVersion        = "2.1.28"
+val zioPreludeVersion = "1.0.0-RC49"
 // A snapshot with zio/zio-blocks#2033 (optic literal comparisons use the field's own schema) and #2107 (zio-prelude
 // newtypes get an opaque TypeId, so their record registers match Reflect.Record.registers), resolved from Central
 // Snapshots below. Temporary: RC1 must use the first zio-blocks release that includes them, since a release on Maven
 // Central can't depend on a snapshot.
 val zioBlocksVersion  = "0.0.58+28-4062b307-SNAPSHOT"
-val awsSdkVersion     = "2.56.0"
-val catsEffectVersion = "3.7.1"
-val fs2Version        = "3.14.0"
+val awsSdkVersion     = "2.61.8"
+val catsEffectVersion = "3.7.2"
+val fs2Version        = "3.16.0"
 val scala213Version   = "2.13.18"
 val scala3Version     = "3.9.0" // Scala 3.9 LTS
 
@@ -204,10 +204,10 @@ lazy val ceInterpreter = (project in file("ce"))
     crossScalaVersions := Seq(scala3Version, scala213Version),
     libraryDependencies ++= Seq(
       "org.typelevel"         %% "cats-effect"       % catsEffectVersion,
-      "org.typelevel"         %% "munit-cats-effect" % "2.0.0"       % Test,
+      "org.typelevel"         %% "munit-cats-effect" % "2.2.1"       % Test,
       "org.testcontainers"     % "testcontainers"    % "2.0.5"       % Test,
       "software.amazon.awssdk" % "netty-nio-client"  % awsSdkVersion % Test,
-      "org.slf4j"              % "slf4j-nop"         % "2.0.16"      % Test
+      "org.slf4j"              % "slf4j-nop"         % "2.0.20"      % Test
     ),
     testFrameworks     := Seq(new TestFramework("munit.Framework"))
   )
@@ -224,7 +224,7 @@ lazy val it = (project in file("it"))
       "dev.zio"               %% "zio-test-sbt"     % zioVersion,
       "org.testcontainers"     % "testcontainers"   % "2.0.5",
       "software.amazon.awssdk" % "netty-nio-client" % awsSdkVersion,
-      "org.slf4j"              % "slf4j-nop"        % "2.0.16"
+      "org.slf4j"              % "slf4j-nop"        % "2.0.20"
     ),
     testFrameworks           := Seq(new TestFramework("zio.test.sbt.ZTestFramework")),
     Test / parallelExecution := false
