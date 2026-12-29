@@ -53,7 +53,7 @@ import zio.test._
 import zio.test.Assertion.{ anything, equalTo, hasField, isSubtype }
 
 import java.util.{ List => JList, Map => JMap }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 object BatchWriteItemSpec extends ZIOSpecDefault {
 

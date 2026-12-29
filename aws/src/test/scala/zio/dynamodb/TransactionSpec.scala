@@ -33,7 +33,7 @@ import zio.dynamodb.ProjectionExpression.$
 import zio.test._
 import zio.test.Assertion.{ anything, equalTo, hasField, isSome, isSubtype }
 
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 import scala.util.Try
 
 object TransactionSpec extends ZIOSpecDefault {

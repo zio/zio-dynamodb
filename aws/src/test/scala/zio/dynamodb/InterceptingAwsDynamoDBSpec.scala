@@ -51,7 +51,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
 }
 import zio.test._
 
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 object InterceptingAwsDynamoDBSpec extends ZIOSpecDefault {
 

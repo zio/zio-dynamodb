@@ -95,7 +95,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
 import zio.blocks.chunk.Chunk
 
 import java.util.{ HashMap => JHashMap, Map => JMap }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 // -- Thin I/O interface --------------------------------------------------
 

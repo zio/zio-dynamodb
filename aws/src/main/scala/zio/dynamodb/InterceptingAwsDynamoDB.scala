@@ -48,7 +48,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
 }
 import zio.blocks.chunk.Chunk
 
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 /**
  * Wraps an [[AwsDynamoDB]] to enrich every data-operation request with

@@ -33,7 +33,7 @@ import zio.dynamodb.blocks.schema.ddbexpr.DdbExprApi._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 
 import java.lang.reflect.{ InvocationHandler, Method, Proxy }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 /**
  * Full effect-stack benchmark for the event-store access pattern.

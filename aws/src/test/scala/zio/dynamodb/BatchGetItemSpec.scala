@@ -51,7 +51,7 @@ import zio.test._
 import zio.test.Assertion.{ anything, equalTo, hasField, isSome, isSubtype }
 
 import java.util.{ List => JList, Map => JMap }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 import scala.concurrent.duration.DurationInt
 
 object BatchGetItemSpec extends ZIOSpecDefault {

@@ -27,7 +27,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
 import zio.test._
 
 import java.io.{ ByteArrayInputStream, ByteArrayOutputStream, ObjectInputStream, ObjectOutputStream }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 // Typed errors carry an item decoded from an AWS response and the SDK exception as getCause; test
 // reporters, loggers and distributed runtimes Java-serialize exceptions, so all of it must round-trip.

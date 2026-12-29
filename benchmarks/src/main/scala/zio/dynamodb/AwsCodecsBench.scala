@@ -27,7 +27,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
   PutItemResponse
 }
 
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 // Measures AwsCodecs encode/decode in isolation: no effect runtime, no network.
 // Each benchmark method processes a list of `size` items, matching the approach
