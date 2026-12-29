@@ -79,7 +79,7 @@ object RetryPolicy {
         val cap = math
           .min(
             initialDelay.toMillis * math.pow(factor, attempt.toDouble),
-            maxDelay.toMillis
+            maxDelay.toMillis.toDouble
           )
           .toLong
         val ms  =

@@ -34,7 +34,7 @@ import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
 
 import org.openjdk.jmh.annotations.{ Benchmark, Setup, Warmup }
 import java.lang.reflect.{ InvocationHandler, Method, Proxy }
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 
 /**
  * Full effect-stack throughput for the High Level API using canned responses.
@@ -406,7 +406,7 @@ class CeEffectStackBench extends BaseBenchmark {
       .unsafeRunSync()
 
   @Benchmark def scanamoUpdate: Either[ScanamoError, Person] =
-    IO.delay(scanamo.exec(scanamoTable.update("id" === personId, set("name" -> newName)))).unsafeRunSync()
+    IO.delay(scanamo.exec(scanamoTable.update("id" === personId, set("name", newName)))).unsafeRunSync()
 
   @Benchmark def blocksUpdatePrebuilt: Unit =
     interpreter.run(prebuiltUpdateQuery).unsafeRunSync()

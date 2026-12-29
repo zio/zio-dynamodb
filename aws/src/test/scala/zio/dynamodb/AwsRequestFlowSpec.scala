@@ -53,7 +53,7 @@ import software.amazon.awssdk.services.dynamodb.model.{
 import zio.dynamodb.{ ReturnConsumedCapacity => LibCapacity }
 import zio.test._
 
-import scala.collection.JavaConverters._
+import scala.jdk.CollectionConverters._
 import scala.collection.mutable.ListBuffer
 
 /**
