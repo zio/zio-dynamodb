@@ -195,6 +195,23 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
       val deriver = DynamoDBCodecDeriver.withSchema1NoneCompatibility(Schema1Compat.ReadBothWriteOld)
       assert(interpret(Order.note === None, deriver))(isRight(equalTo(isNone(note))))
     },
+    test("only NULL for a nested empty value, which put stores as NULL: Some(None), or a present Maybe holding None") {
+      val rating = ProjectionExpression.$("rating").asInstanceOf[ProjectionExpression[Order, Any]]
+      val hint   = ProjectionExpression.$("hint").asInstanceOf[ProjectionExpression[Order, Any]]
+      val nulls  = Set[AttributeValue](AttributeValue.Null)
+      assert(interpret(Order.rating === Some(None)))(isRight(equalTo(equalsNull(rating)))) &&
+      assert(interpret(Order.rating.in(Some(None))))(
+        isRight(equalTo(ConditionExpression.In(path(rating), nulls)))
+      ) &&
+      assert(interpret(Order.hint === Maybe.present(None)))(isRight(equalTo(equalsNull(hint))))
+    },
+    test("still missing or NULL for the outer empty value of a nested optional") {
+      val rating = ProjectionExpression.$("rating").asInstanceOf[ProjectionExpression[Order, Any]]
+      val hint   = ProjectionExpression.$("hint").asInstanceOf[ProjectionExpression[Order, Any]]
+      assert(interpret(Order.rating === None))(isRight(equalTo(isNone(rating)))) &&
+      assert(interpret(Order.rating.in(None, Some(None))))(isRight(equalTo(isNone(rating)))) &&
+      assert(interpret(Order.hint === Maybe.absent[Option[String]]))(isRight(equalTo(isNone(hint))))
+    },
     test("only NULL where a missing attribute isn't None: a list element, a map value, a field defaulting to Some") {
       val userCodec = User.schema.deriving(DynamoDBCodecDeriver).derive
       val tier      = ProjectionExpression.$("tier").asInstanceOf[ProjectionExpression[User, Any]]
