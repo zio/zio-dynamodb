@@ -188,8 +188,8 @@ A possible migration path for a live table, using any of these knobs:
 **Don't go past step 1 while an `Instant` is part of a table's key**, unless you also rewrite its items: from step 2,
 existing items are no longer found by key. See [`Instant` in an existing table](#instant-in-an-existing-table).
 
-These settings apply to the High-Level API only; see
-[Sharing a table with the High-Level API](crud/low-level.md#sharing-a-table-with-the-high-level-api) for Low-Level code.
+These settings apply to the High-Level API only. Low-Level code writes the 2.x forms with an import of
+`Schema1Formats`: see [Sharing a table with the High-Level API](crud/low-level.md#sharing-a-table-with-the-high-level-api).
 
 ### `Instant` in an existing table
 
