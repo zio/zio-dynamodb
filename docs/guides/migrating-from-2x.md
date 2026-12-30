@@ -13,14 +13,14 @@ by section.
 
 ## 1. Your options for the stored data
 
-A few types are stored differently by default in 3.x (see [section 3](#3-stored-format-changes)). You have three
-options:
+A few types are stored differently by default in 3.x (see [section 3](#3-stored-format-changes)). New tables need none of
+this: by default 3.x reads and writes only its own formats. For a table 2.x wrote, you have three options:
 
 | Option | What you set | AWS cost | When to choose it |
 |---|---|---|---|
-| **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies, plus `withEnumValuesAsStrings(false)` if your enums relied on 2.x's default. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | The default choice. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
+| **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies, plus `withEnumValuesAsStrings(false)` if your enums relied on 2.x's default. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | Recommended for tables 2.x wrote. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
 | **B. Write the new format from now on** | `ReadBothWriteNew`, once no service on 2.x writes to the table | None up front | Fields that are neither keys nor compared in conditions: old items take the new form as they are next written |
-| **C. Rewrite the data** | Rewrite every affected item, then `ReadNewWriteNew` (the default) | A read and a write for every item, plus throttling risk on provisioned tables | Only to drop the compatibility settings |
+| **C. Rewrite the data** | Rewrite every affected item, then drop the settings: `ReadNewWriteNew` is the library's default | A read and a write for every item, plus throttling risk on provisioned tables | Only to drop the compatibility settings |
 
 The 2.x formats are supported for the whole 3.x line, so option A is a permanent choice, not a stage of a migration.
 
