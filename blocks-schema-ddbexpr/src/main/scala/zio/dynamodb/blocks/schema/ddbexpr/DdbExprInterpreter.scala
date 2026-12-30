@@ -82,16 +82,21 @@ private[dynamodb] object DdbExprInterpreter {
             case encoded                         =>
               val values = encoded.asInstanceOf[Set[AttributeValue]]
               val path   = r.path.asInstanceOf[ProjectionExpression[S, Any]]
-              // Only the empty value itself: a nested `Some(None)` also encodes to NULL, but is stored as NULL.
-              if (r.missingIsNone && values.contains(AttributeValue.Null) && hasEmptyOptional(rawValues, r)) {
-                val others = values - AttributeValue.Null
-                if (others.isEmpty) isNone(path)
+              // Decided by the values themselves, not their encoding: a nested `Some(None)` also encodes to NULL but is
+              // stored as NULL, and a field's own codec may write its empty value as something other than NULL.
+              val empty  = if (r.missingIsNone) emptyOptionalIn(rawValues, r) else null
+              if (empty eq null)
+                ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), values)
+              else {
+                val emptyAv = r.codec.encoder(empty)
+                val others  = values - emptyAv
+                if (others.isEmpty) isNone(path, emptyAv)
                 else
                   ConditionExpression.Or(
                     ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), others),
-                    isNone(path)
+                    isNone(path, emptyAv)
                   )
-              } else ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), values)
+              }
           }
         }
 
@@ -248,49 +253,55 @@ private[dynamodb] object DdbExprInterpreter {
     op: DynamicSchemaExpr.RelationalOperator
   ): ConditionExpression[A] =
     if (isOrdering(op) && r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
+    else if (r.missingIsNone && !isOrdering(op) && isEmptyLiteral(dynValue))
+      encodeLiteral(dynValue, schema, r) match {
+        case av: AttributeValue =>
+          val path = r.path.asInstanceOf[ProjectionExpression[A, Any]]
+          if (op == DynamicSchemaExpr.RelationalOperator.Equal) isNone(path, av)
+          else ConditionExpression.Not(isNone(path, av))
+        case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+      }
     else
       encodeLiteral(dynValue, schema, r) match {
-        case AttributeValue.Null if comparesWithEmpty(r, op, dynValue, schema) =>
-          val path = r.path.asInstanceOf[ProjectionExpression[A, Any]]
-          if (op == DynamicSchemaExpr.RelationalOperator.Equal) isNone(path) else ConditionExpression.Not(isNone(path))
-        case av: AttributeValue                                                =>
+        case av: AttributeValue =>
           toRelational[A](
             ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]]),
             ConditionExpression.Operand.ValueOperand[A](av),
             op
           )
-        case problem                                                           => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
       }
 
   // For a record field where a missing attribute reads back as `None`, a `None` is stored either way: left out, or as
-  // `NULL` (2.x, or a setting that writes it). DynamoDB counts a missing attribute as unequal to `NULL`, so a comparison
-  // with `None` checks both.
-  private def isNone[A](path: ProjectionExpression[A, Any]): ConditionExpression[A] =
+  // what the field's codec writes for it (`NULL` for a derived codec: 2.x, or a setting that writes it). DynamoDB counts
+  // a missing attribute as unequal to any value, so a comparison with `None` checks both.
+  private def isNone[A](path: ProjectionExpression[A, Any], emptyAv: AttributeValue): ConditionExpression[A] =
     ConditionExpression.Or(
       ConditionExpression.AttributeNotExists(path),
       ConditionExpression.Equals(
         ConditionExpression.Operand.ProjectionExpressionOperand[A](path),
-        ConditionExpression.Operand.ValueOperand[A](AttributeValue.Null)
+        ConditionExpression.Operand.ValueOperand[A](emptyAv)
       )
     )
 
-  // Whether `=== value` / `!= value` compares a field where a missing attribute means `None` with its empty value
-  // itself. Checked only for a literal that encodes to NULL, so other comparisons don't decode it again.
-  private def comparesWithEmpty(
-    r: CodecNavigator.Resolved,
-    op: DynamicSchemaExpr.RelationalOperator,
-    dv: DynamicValue,
-    schema: Schema[_]
-  ): Boolean =
-    r.missingIsNone && !isOrdering(op) &&
-      (schema.asInstanceOf[Schema[Any]].fromDynamicValue(dv) match {
-        case Right(value) => DynamoDBCodec.isEmptyOptional(value, r.nullSentinel)
-        case _            => false
-      })
+  // Whether a literal is an optional's empty value itself (`None`, or an absent `Maybe`), from its case name: no
+  // decoding, and a nested `Some(None)` is a `Some`.
+  private def isEmptyLiteral(dv: DynamicValue): Boolean =
+    dv match {
+      case DynamicValue.Variant(name, _) => name == "None" || name == "Absent"
+      case _                             => false
+    }
 
-  private def hasEmptyOptional(values: Iterable[Any], r: CodecNavigator.Resolved): Boolean =
-    values.exists(DynamoDBCodec.isEmptyOptional(_, r.nullSentinel))
+  // The empty value among an `in`'s candidates, or null if there isn't one.
+  private def emptyOptionalIn(values: Iterable[Any], r: CodecNavigator.Resolved): AnyRef = {
+    val it = values.iterator
+    while (it.hasNext) {
+      val v = it.next()
+      if (DynamoDBCodec.isEmptyOptional(v, r.nullSentinel)) return v.asInstanceOf[AnyRef]
+    }
+    null
+  }
 
   // The encoders below return the encoded value, or an UnencodableValue when the encoder throws (an encoder has no
   // other way to fail). Untyped, so a value that encodes allocates nothing extra; each catch only hands off, which

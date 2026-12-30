@@ -18,7 +18,7 @@ package zio.dynamodb
 
 import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
-import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
+import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver, Schema1Compat }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ OpticDdbExprOps, OpticUpdateOps, SchemaExprBoolBridge }
 import zio.test._
@@ -98,7 +98,55 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
   private val labelK: ProjectionExpression[Order, Any]  =
     ProjectionExpression.$("labels.k").asInstanceOf[ProjectionExpression[Order, Any]]
 
-  def spec = suite("None in High-Level expressions")(conditions, updates)
+  def spec = suite("None in High-Level expressions")(conditions, updates, customCodec)
+
+  // A hand-written codec for the `note` field that stores `None` as "none", or that rejects `None`.
+  private def noteCodec(rejectNone: Boolean): DynamoDBCodec[Option[String]] =
+    new DynamoDBCodec[Option[String]] {
+      def encoder: Encoder[Option[String]] = {
+        case Some(s) => AttributeValue.String(s)
+        case None    => if (rejectNone) throw new IllegalArgumentException("no None") else AttributeValue.String("none")
+      }
+      def decoder: Decoder[Option[String]] = {
+        case AttributeValue.String("none") => Right(None)
+        case AttributeValue.String(s)      => Right(Some(s))
+        case _                             => Right(None)
+      }
+    }
+
+  private def withNoteCodec(rejectNone: Boolean): DynamoDBCodec[Order] =
+    Order.schema.deriving(DynamoDBCodecDeriver).instance(Order.note, noteCodec(rejectNone)).derive
+
+  private lazy val customCodec = suite("a field with its own codec")(
+    test("=== None, != None and in(None, ...) match a missing attribute or what the codec writes for None") {
+      val codec   = withNoteCodec(rejectNone = false)
+      val none    = AttributeValue.String("none")
+      val missing = ConditionExpression.Or(
+        ConditionExpression.AttributeNotExists(note),
+        ConditionExpression.Equals(path(note), value(none))
+      )
+      assert(DdbExprInterpreter.toConditionExpression(Order.note === None, codec))(isRight(equalTo(missing))) &&
+      assert(DdbExprInterpreter.toConditionExpression(Order.note != None, codec))(
+        isRight(equalTo(ConditionExpression.Not(missing)))
+      ) &&
+      assert(DdbExprInterpreter.toConditionExpression(Order.note.in(None, Some("a")), codec))(
+        isRight(
+          equalTo(
+            ConditionExpression.Or(
+              ConditionExpression.In(path(note), Set[AttributeValue](AttributeValue.String("a"))),
+              missing
+            )
+          )
+        )
+      )
+    },
+    test("set(None) removes the attribute without calling the codec, as put does") {
+      val codec = withNoteCodec(rejectNone = true)
+      assert(DdbUpdateExprInterpreter.toAction(Order.note.set(None), codec))(
+        equalTo(UpdateExpression.Action.RemoveAction(note))
+      )
+    }
+  )
 
   private lazy val updates = suite("set(None)")(
     test("removes a record field put leaves out when it's None") {
