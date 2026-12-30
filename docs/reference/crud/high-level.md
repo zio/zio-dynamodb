@@ -327,6 +327,12 @@ or binary, and that's checked on the value you pass: a key stored as anything el
 UUIDs and enums whose cases are all objects are stored as strings and are fine as keys; a case with fields is stored
 as a map.
 
+An `Option` field that's `None` is stored in one of two ways: `put` leaves it out of the item, and `set(None)` writes
+`NULL`. A comparison with `None` matches both: `=== None` (and an `in` that lists `None`) matches a missing attribute or
+`NULL`, and `!= None` matches an attribute that's present and not `NULL`. To drop an attribute from an item, for example
+to take it out of a sparse index, use `.remove`: DynamoDB rejects `NULL` as an index key value, and a stored `NULL`
+counts towards the item's size, which removing the attribute doesn't.
+
 The other condition operators, for `.where` and `.filter`:
 
 | Operator | Applies to | Example |

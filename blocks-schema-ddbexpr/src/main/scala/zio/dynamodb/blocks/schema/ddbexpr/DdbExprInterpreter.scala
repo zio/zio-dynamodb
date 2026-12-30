@@ -80,11 +80,17 @@ private[dynamodb] object DdbExprInterpreter {
           encodeAll(r, values) match {
             case failure: ConditionExpression[_] => failure.asInstanceOf[ConditionExpression[S]]
             case encoded                         =>
-              ConditionExpression.In(
-                ConditionExpression.Operand
-                  .ProjectionExpressionOperand(r.path.asInstanceOf[ProjectionExpression[S, Any]]),
-                encoded.asInstanceOf[Set[AttributeValue]]
-              )
+              val values = encoded.asInstanceOf[Set[AttributeValue]]
+              val path   = r.path.asInstanceOf[ProjectionExpression[S, Any]]
+              if (values.contains(AttributeValue.Null)) {
+                val others = values - AttributeValue.Null
+                if (others.isEmpty) isNone(path)
+                else
+                  ConditionExpression.Or(
+                    ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), others),
+                    isNone(path)
+                  )
+              } else ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), values)
           }
         }
 
@@ -243,15 +249,30 @@ private[dynamodb] object DdbExprInterpreter {
     if (isOrdering(op) && r.codec.storesNumberAsBinary) ConditionExpression.Failure(numberStoredAsBinary(r.path))
     else
       encodeLiteral(dynValue, schema, r) match {
-        case av: AttributeValue =>
+        case AttributeValue.Null if op == DynamicSchemaExpr.RelationalOperator.Equal    =>
+          isNone(r.path.asInstanceOf[ProjectionExpression[A, Any]])
+        case AttributeValue.Null if op == DynamicSchemaExpr.RelationalOperator.NotEqual =>
+          ConditionExpression.Not(isNone(r.path.asInstanceOf[ProjectionExpression[A, Any]]))
+        case av: AttributeValue                                                         =>
           toRelational[A](
             ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]]),
             ConditionExpression.Operand.ValueOperand[A](av),
             op
           )
-        case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        case problem                                                                    => ConditionExpression.Failure(problem.asInstanceOf[Problem])
       }
+
+  // A `None` is stored as a missing attribute (`put` leaves it out by default) or as `NULL` (`set(None)`, or a codec
+  // that writes it). DynamoDB counts a missing attribute as unequal to `NULL`, so a comparison with `None` checks both.
+  private def isNone[A](path: ProjectionExpression[A, Any]): ConditionExpression[A] =
+    ConditionExpression.Or(
+      ConditionExpression.AttributeNotExists(path),
+      ConditionExpression.Equals(
+        ConditionExpression.Operand.ProjectionExpressionOperand[A](path),
+        ConditionExpression.Operand.ValueOperand[A](AttributeValue.Null)
+      )
+    )
 
   // The encoders below return the encoded value, or an UnencodableValue when the encoder throws (an encoder has no
   // other way to fail). Untyped, so a value that encodes allocates nothing extra; each catch only hands off, which

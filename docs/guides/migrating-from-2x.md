@@ -181,6 +181,10 @@ Results changed too:
   value rather than a failure. `query` and `scan` return each item as an `Either` in the same way.
 - `put`, `update` and `deleteFrom` return `Unit`. Add `.returning(...)` to get the old or new item.
 
+Comparing an `Option` field with `None` changed too. In 2.x, `=== None` only matched a field stored as `NULL` (written
+by `set(None)`), not one that `put` left out, so it missed most `None`s. In 3.x it matches both, and `!= None` matches
+only a field that's present and not `NULL`. Code that worked around this with `attributeNotExists` still works.
+
 The [High-Level API](../reference/crud/high-level.md) page covers every operation and expression.
 
 ## 8. Errors
