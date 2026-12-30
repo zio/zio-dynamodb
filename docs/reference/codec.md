@@ -56,7 +56,7 @@ val codec = Schema[Order].deriving(configured).derive
 | `withTransientDefaultValue` | `false` | Whether a field whose value equals its declared default is omitted from the encoded map. |
 | `withRequireDefaultValueFields` | `false` | Whether a missing key for a field with a declared default is an error, rather than falling back to the default. |
 | `withRejectExtraFields` | `false` | Whether an unrecognized key in the decoded map is an error (`true`), overridden per-type by `@Modifier.noExtraFields`. |
-| `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` / `withSchema1InstantCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
+| `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` / `withSchema1InstantCompatibility` / `withSchema1NoneCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
 
 `NameMapper.fromString` accepts `"identity"`, `"snake_case"`, `"camelCase"`, `"kebab-case"`,
 `"PascalCase"`.
@@ -163,6 +163,7 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | `Instant` | ISO `String` with 0, 3, 6 or 9 fraction digits | ISO `String`, always 9 fraction digits | `withSchema1InstantCompatibility` ([check your keys](#instant-in-an-existing-table)) |
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
+| An `Option` field set to `None` by an update | `NULL` | Attribute removed, as `put` leaves it out | `withSchema1NoneCompatibility` |
 
 Each row's knob takes a `Schema1Compat` value saying which format to write and which to read:
 

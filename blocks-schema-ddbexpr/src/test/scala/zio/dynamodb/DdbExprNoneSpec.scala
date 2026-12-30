@@ -16,10 +16,10 @@
 
 package zio.dynamodb
 
-import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
-import zio.dynamodb.blocks.schema.DynamoDBCodecDeriver
-import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter }
-import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ OpticDdbExprOps, SchemaExprBoolBridge }
+import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
+import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
+import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
+import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{ OpticDdbExprOps, OpticUpdateOps, SchemaExprBoolBridge }
 import zio.test._
 import zio.test.Assertion._
 
@@ -30,11 +30,19 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Address] = Schema.derived
   }
 
-  final case class Order(id: String, note: Option[String], address: Address)
+  final case class Order(
+    id: String,
+    note: Option[String],
+    address: Address,
+    notes: List[Option[String]],
+    labels: Map[String, Option[String]]
+  )
   object Order extends CompanionOptics[Order] {
-    implicit val schema: Schema[Order]    = Schema.derived
-    val note: Lens[Order, Option[String]] = $(_.note)
-    val city: Lens[Order, Option[String]] = $(_.address.city)
+    implicit val schema: Schema[Order]                      = Schema.derived
+    val note: Lens[Order, Option[String]]                   = $(_.note)
+    val city: Lens[Order, Option[String]]                   = $(_.address.city)
+    def noteAt(i: Int): Optional[Order, Option[String]]     = $(_.notes.at(i))
+    def labelAt(k: String): Optional[Order, Option[String]] = $(_.labels.atKey(k))
   }
 
   private val codec = Order.schema.deriving(DynamoDBCodecDeriver).derive
@@ -59,7 +67,49 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
   private val city: ProjectionExpression[Order, Any] =
     ProjectionExpression.$("address.city").asInstanceOf[ProjectionExpression[Order, Any]]
 
-  def spec = suite("DdbExpr comparisons with None")(
+  private def action(
+    update: DdbUpdateExpr[Order],
+    deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver
+  ): UpdateExpression.Action[Order] =
+    DdbUpdateExprInterpreter.toAction(update, Order.schema.deriving(deriver).derive)
+
+  private def setNull(p: ProjectionExpression[Order, Any]): UpdateExpression.Action[Order] =
+    UpdateExpression.Action.SetAction(p, UpdateExpression.SetOperand.ValueOperand(AttributeValue.Null))
+
+  private val noteAt0: ProjectionExpression[Order, Any] =
+    ProjectionExpression.ListElement(ProjectionExpression.$("notes"), 0).asInstanceOf[ProjectionExpression[Order, Any]]
+  private val labelK: ProjectionExpression[Order, Any]  =
+    ProjectionExpression.$("labels.k").asInstanceOf[ProjectionExpression[Order, Any]]
+
+  def spec = suite("None in High-Level expressions")(conditions, updates)
+
+  private lazy val updates = suite("set(None)")(
+    test("removes a record field put leaves out when it's None") {
+      assert(action(Order.note.set(None)))(equalTo(UpdateExpression.Action.RemoveAction(note))) &&
+      assert(action(Order.city.set(None)))(equalTo(UpdateExpression.Action.RemoveAction(city)))
+    },
+    test("writes NULL under withSchema1NoneCompatibility(ReadBothWriteOld), as 2.x did") {
+      val deriver = DynamoDBCodecDeriver.withSchema1NoneCompatibility(Schema1Compat.ReadBothWriteOld)
+      assert(action(Order.note.set(None), deriver))(equalTo(setNull(note)))
+    },
+    test("writes NULL when put writes None as NULL too") {
+      assert(action(Order.note.set(None), DynamoDBCodecDeriver.withTransientNone(false)))(equalTo(setNull(note))) &&
+      assert(action(Order.note.set(None), DynamoDBCodecDeriver.withRequireOptionFields(true)))(equalTo(setNull(note)))
+    },
+    test("writes NULL for a list element or a map value, which put stores as NULL") {
+      assert(action(Order.noteAt(0).set(None)))(equalTo(setNull(noteAt0))) &&
+      assert(action(Order.labelAt("k").set(None)))(equalTo(setNull(labelK)))
+    },
+    test("sets a value as before") {
+      assert(action(Order.note.set(Some("x"))))(
+        equalTo(
+          UpdateExpression.Action.SetAction(note, UpdateExpression.SetOperand.ValueOperand(AttributeValue.String("x")))
+        )
+      )
+    }
+  )
+
+  private lazy val conditions = suite("comparisons with None")(
     test("=== None matches a missing attribute or NULL") {
       assert(interpret(Order.note === None))(isRight(equalTo(isNone(note))))
     },

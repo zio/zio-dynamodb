@@ -27,13 +27,15 @@ import zio.dynamodb.blocks.schema.DynamoDBCodec
  */
 private[dynamodb] object CodecNavigator {
 
-  final class Resolved(val path: ProjectionExpression[_, _], val codec: DynamoDBCodec[Any])
+  // `omitsNone`: the path ends at a record field that `put` leaves out when it's `None`.
+  final class Resolved(val path: ProjectionExpression[_, _], val codec: DynamoDBCodec[Any], val omitsNone: Boolean)
 
   def resolve(codec: DynamoDBCodec[_], optic: DynamicOptic): Either[String, Resolved] = {
     var path: ProjectionExpression[_, _] = ProjectionExpression.Root
     var current: DynamoDBCodec[Any]      = codec.asInstanceOf[DynamoDBCodec[Any]]
     val nodes                            = optic.nodes
     var error: String                    = null
+    var omitsNone                        = false
     var idx                              = 0
     while (idx < nodes.length && (error eq null)) {
       val node = nodes(idx)
@@ -46,8 +48,12 @@ private[dynamodb] object CodecNavigator {
         current.codecAt(node) match {
           case Right(atSegment) =>
             atSegment.segment match {
-              case DynamoDBCodec.Segment.Name(name)   => path = ProjectionExpression.MapElement(path, name)
-              case DynamoDBCodec.Segment.Index(index) => path = ProjectionExpression.ListElement(path, index)
+              case DynamoDBCodec.Segment.Name(name)   =>
+                path = ProjectionExpression.MapElement(path, name)
+                omitsNone = atSegment.omitsNone
+              case DynamoDBCodec.Segment.Index(index) =>
+                path = ProjectionExpression.ListElement(path, index)
+                omitsNone = false
               case DynamoDBCodec.Segment.Transparent  =>
             }
             current = atSegment.codec
@@ -55,6 +61,6 @@ private[dynamodb] object CodecNavigator {
         }
       idx += 1
     }
-    if (error ne null) Left(error) else Right(new Resolved(path, current))
+    if (error ne null) Left(error) else Right(new Resolved(path, current, omitsNone))
   }
 }

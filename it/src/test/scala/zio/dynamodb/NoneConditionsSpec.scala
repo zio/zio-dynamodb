@@ -19,6 +19,7 @@ package zio.dynamodb
 import software.amazon.awssdk.services.dynamodb.DynamoDbAsyncClient
 import zio._
 import zio.blocks.schema.{ CompanionOptics, Lens, Schema }
+import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprApi }
 import zio.dynamodb.blocks.schema.ddbexpr.DdbKeyExpr._
 import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
@@ -30,8 +31,8 @@ import zio.dynamodb.blocks.schema.ddbexpr.DdbExpr.{
 import zio.test._
 import zio.test.TestAspect
 
-// Comparisons with None against DynamoDB Local. A None field is stored in two ways: `put` leaves it out, and
-// `set(None)` writes NULL. Every comparison with None must match both.
+// None against DynamoDB Local. A None field is stored in two ways: left out (by `put`, and by `set(None)` by default) or
+// as NULL (by `set(None)` under 2.x compatibility, or by 2.x itself). Every comparison with None must match both.
 object NoneConditionsSpec extends DynamoDBLocalSpec {
 
   final case class Order(id: String, note: Option[String], count: Int)
@@ -65,7 +66,11 @@ object NoneConditionsSpec extends DynamoDBLocalSpec {
       case Missing => interp.run(DdbExprApi.put(orders, Order("o1", None, 0)))
       case Null    =>
         interp.run(DdbExprApi.put(orders, Order("o1", Some("x"), 0))) *>
-          interp.run(DdbExprApi.update(orders)(key)(Order.note.set(None)))
+          interp.run(
+            DynamoDBQuery.updateItem(orders.name, PrimaryKey("id" -> "o1"))(
+              ProjectionExpression.$("note").set(AttributeValue.Null: AttributeValue)
+            )
+          )
       case Present => interp.run(DdbExprApi.put(orders, Order("o1", Some("x"), 0)))
     }
 
@@ -92,7 +97,7 @@ object NoneConditionsSpec extends DynamoDBLocalSpec {
     suite("Comparisons with None, against DynamoDB Local")(
       suite("=== None")(
         test("matches a None that put left out")(matches(Missing, Order.note === None, expected = true)),
-        test("matches a None that set(None) stored as NULL")(matches(Null, Order.note === None, expected = true)),
+        test("matches a None stored as NULL")(matches(Null, Order.note === None, expected = true)),
         test("doesn't match a value")(matches(Present, Order.note === None, expected = false))
       ),
       suite("!= None")(
@@ -108,25 +113,66 @@ object NoneConditionsSpec extends DynamoDBLocalSpec {
           matches(Present, Order.note.in(None, Some("y")), expected = false)
         )
       ),
-      test("an index keyed on an Option field: put leaves a None out of the index, set(None) is rejected") {
-        withGsiTable { (tableName, interp) =>
-          val products = DdbExprApi.Table[Product](tableName)
-          for {
-            _        <- interp.run(DdbExprApi.put(products, Product("p1", None)))
-            _        <- interp.run(DdbExprApi.put(products, Product("p2", Some("books"))))
-            indexed  <- interp.run(DdbExprApi.scan(products, 10).indexName("category-index")).map(_.items.size)
-            setNone  <- interp
-                          .run(DdbExprApi.update(products)(Product.id.partitionKey === "p2")(Product.category.set(None)))
-                          .either
-            removed  <-
-              interp.run(DdbExprApi.update(products)(Product.id.partitionKey === "p2")(Product.category.remove))
-            afterRem <- interp.run(DdbExprApi.scan(products, 10).indexName("category-index")).map(_.items.size)
-          } yield assertTrue(
-            indexed == 1,
-            setNone.left.exists(_.getMessage.contains("Invalid attribute value type")),
-            afterRem == 0
-          )
+      suite("set(None)")(
+        test("removes the attribute, as put leaves it out") {
+          withSingleIdKeyTable { (tableName, interp) =>
+            val orders = DdbExprApi.Table[Order](tableName)
+            for {
+              _      <- interp.run(DdbExprApi.put(orders, Order("o1", Some("x"), 0)))
+              _      <- interp.run(DdbExprApi.update(orders)(key)(Order.note.set(None)))
+              stored <- interp.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "o1")))
+              read   <- interp.run(DdbExprApi.get(orders)(key))
+            } yield assertTrue(
+              stored.exists(!_.map.contains("note")),
+              read.contains(Right(Order("o1", None, 0)))
+            )
+          }
+        },
+        test("writes NULL under 2.x compatibility, as 2.x did") {
+          withSingleIdKeyTable { (tableName, interp) =>
+            val codec  = Order.schema
+              .deriving(DynamoDBCodecDeriver.withSchema1NoneCompatibility(Schema1Compat.ReadBothWriteOld))
+              .derive
+            val orders = DdbExprApi.Table(tableName, codec)
+            for {
+              _      <- interp.run(DdbExprApi.put(orders, Order("o1", Some("x"), 0)))
+              _      <- interp.run(DdbExprApi.update(orders)(key)(Order.note.set(None)))
+              stored <- interp.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "o1")))
+              read   <- interp.run(DdbExprApi.get(orders)(key))
+            } yield assertTrue(
+              stored.flatMap(_.map.get("note")).contains(AttributeValue.Null),
+              read.contains(Right(Order("o1", None, 0)))
+            )
+          }
+        },
+        test("takes an item out of a sparse index; under 2.x compatibility DynamoDB rejects the NULL") {
+          withGsiTable { (tableName, interp) =>
+            val products = DdbExprApi.Table[Product](tableName)
+            val legacy   = DdbExprApi.Table(
+              tableName,
+              Product.schema
+                .deriving(DynamoDBCodecDeriver.withSchema1NoneCompatibility(Schema1Compat.ReadBothWriteOld))
+                .derive
+            )
+            def indexed  = interp.run(DdbExprApi.scan(products, 10).indexName("category-index")).map(_.items.size)
+            for {
+              _         <- interp.run(DdbExprApi.put(products, Product("p1", None)))
+              _         <- interp.run(DdbExprApi.put(products, Product("p2", Some("books"))))
+              _         <- interp.run(DdbExprApi.put(products, Product("p3", Some("games"))))
+              before    <- indexed
+              _         <- interp.run(DdbExprApi.update(products)(Product.id.partitionKey === "p2")(Product.category.set(None)))
+              after     <- indexed
+              legacyNul <-
+                interp
+                  .run(DdbExprApi.update(legacy)(Product.id.partitionKey === "p3")(Product.category.set(None)))
+                  .either
+            } yield assertTrue(
+              before == 2,
+              after == 1,
+              legacyNul.left.exists(_.getMessage.contains("Invalid attribute value type"))
+            )
+          }
         }
-      }
+      )
     ).provideSome[DynamoDbAsyncClient](envLayer) @@ TestAspect.sequential
 }

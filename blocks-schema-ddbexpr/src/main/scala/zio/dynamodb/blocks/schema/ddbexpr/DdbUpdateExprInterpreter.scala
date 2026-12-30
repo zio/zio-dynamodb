@@ -115,7 +115,17 @@ private[dynamodb] object DdbUpdateExprInterpreter {
 
     e match {
       case DdbUpdateExpr.SetValue(optic, value)   =>
-        at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
+        ctx.at(optic) match {
+          case Right(r)  =>
+            val p = r.path.asInstanceOf[ProjectionExpression[From, Any]]
+            try {
+              val av = r.codec.encoder(value)
+              // `put` leaves such a field out when it's `None`, so the update stores it the same way.
+              if ((av eq AttributeValue.Null) && r.omitsNone) RemoveAction(p)
+              else SetAction(p, SetOperand.ValueOperand(av))
+            } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+          case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+        }
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
           case (Right(p), Right(op))        =>

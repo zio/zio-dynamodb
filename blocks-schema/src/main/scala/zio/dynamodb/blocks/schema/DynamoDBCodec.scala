@@ -100,7 +100,13 @@ object DynamoDBCodec {
   private[dynamodb] val doubleType  = 8
   private[dynamodb] val unitType    = 9
 
-  private[dynamodb] final class CodecAtSegment(val segment: Segment, val codec: DynamoDBCodec[Any])
+  // `omitsNone`: the segment is a record field that `put` leaves out when it's `None`, so an update setting it to `None`
+  // removes the attribute rather than writing `NULL`.
+  private[dynamodb] final class CodecAtSegment(
+    val segment: Segment,
+    val codec: DynamoDBCodec[Any],
+    val omitsNone: Boolean
+  )
 
   private[dynamodb] sealed trait Segment
   private[dynamodb] object Segment {
@@ -110,7 +116,14 @@ object DynamoDBCodec {
   }
 
   private[dynamodb] def codecAtSegment(segment: Segment, codec: DynamoDBCodec[_]): Either[String, CodecAtSegment] =
-    Right(new CodecAtSegment(segment, codec.asInstanceOf[DynamoDBCodec[Any]]))
+    Right(new CodecAtSegment(segment, codec.asInstanceOf[DynamoDBCodec[Any]], omitsNone = false))
+
+  private[dynamodb] def fieldCodecAt(
+    name: String,
+    codec: DynamoDBCodec[_],
+    omitsNone: Boolean
+  ): Either[String, CodecAtSegment] =
+    Right(new CodecAtSegment(Segment.Name(name), codec.asInstanceOf[DynamoDBCodec[Any]], omitsNone))
 
   private[dynamodb] def notNavigable(node: DynamicOptic.Node): Either[String, CodecAtSegment] =
     node match {
