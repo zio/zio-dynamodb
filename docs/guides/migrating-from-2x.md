@@ -19,21 +19,26 @@ this: by default 3.x reads and writes only its own formats. For a table 2.x wrot
 | Option | What you set | AWS cost | When to choose it |
 |---|---|---|---|
 | **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies, plus `withEnumValuesAsStrings(false)` if your enums relied on 2.x's default. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | Recommended for tables 2.x wrote. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
-| **B. Write the new format from now on** | `ReadBothWriteNew`, once no service on 2.x writes to the table | None up front | Fields that are neither keys nor compared in conditions: old items take the new form as they are next written |
+| **B. Write the new format from now on** | `ReadBothWriteNew`, once no service on 2.x writes to the table | None up front | Use with caution unless you also rewrite the data (option C): until then the table holds both formats |
 | **C. Rewrite the data** | Rewrite every affected item, then drop the settings: `ReadNewWriteNew` is the library's default | A read and a write for every item, plus throttling risk on provisioned tables | Only to drop the compatibility settings |
 
 The 2.x formats are supported for the whole 3.x line, so option A is a permanent choice, not a stage of a migration.
 
-With option B, a key or a `===` / `in` condition on a field whose format changed doesn't match items that still hold
-the old form, and nothing fails to tell you. An `Instant` sort key is the common case: see
-[`Instant` in an existing table](../reference/codec.md#instant-in-an-existing-table).
+Option B writes every item in the new format from then on: a `put` writes the whole item, an `update` the fields it
+sets. Items that aren't written again keep the 2.x format, so the table ends up holding both, and keys, conditions and
+filters on a field whose format changed can give unexpected results without any error: a key or a `===` matches only
+the items in one format, and a `put` can add a second item instead of replacing the old one. An `Instant` sort key is
+the common case: see [`Instant` in an existing table](../reference/codec.md#instant-in-an-existing-table).
 
-Whichever you choose, find out first what changes for your tables:
+### Whichever option you choose, test against your data
+
+Before you deploy, run an integration test against copies of your real items:
 
 1. List the tables 2.x's High-Level API wrote, and any Low-Level code that wrote `Byte`, `Set[Byte]` or `Instant`.
-2. Copy some real items from each table (a `scan` with a `limit`) into a test against
-   [DynamoDB Local](#13-testing), decode them with your 3.x codecs, and check that keys and `===` conditions still
-   match them, not only that they decode: the silent changes show up only there.
+2. Copy some real items from each table (a `scan` with a `limit`) into [DynamoDB Local](#13-testing).
+3. Run the reads, keys, conditions and filters your code uses against them with your 3.x settings, and check the
+   results, not only that the items decode: the changes that give wrong results without an error show up only there.
+4. Write items with your 3.x settings and read them back, so you know which format each option leaves in the table.
 
 ## 2. Before you start
 
