@@ -69,11 +69,16 @@ object FromAttributeValue extends FromAttributeValueLowPriority {
       Left(DecodingError.typeMismatch("Number or Binary", av.typeName))
   }
 
+  // A NumberSet is what both APIs write; 2.x's Low-Level API wrote a Binary of the set's bytes.
   implicit val byteSetFromAttributeValue: FromAttributeValue[Set[Byte]] = {
     case AttributeValue.NumberSet(bdSet) =>
       ValueDecoding.integerSet(bdSet, "Byte", Byte.MinValue, Byte.MaxValue)(_.byteValue)
+    case AttributeValue.Binary(b)        =>
+      val set = b.toSet
+      if (set.size == b.length) Right(set)
+      else Left(DecodingError.failure("a Set[Byte] stored as a Binary can't repeat a byte"))
     case av                              =>
-      Left(DecodingError.typeMismatch("NumberSet", av.typeName))
+      Left(DecodingError.typeMismatch("NumberSet or Binary", av.typeName))
   }
 
   implicit def binarySetFromAttributeValue: FromAttributeValue[Iterable[Iterable[Byte]]] = {

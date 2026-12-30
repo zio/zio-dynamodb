@@ -295,13 +295,28 @@ def event(userId: String, createdAt: Instant): DynamoDBQuery[Any, Option[Item]] 
   DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
 ```
 
-2.x stored some types differently. Reading them works, but to write one, or to match one in a key or a filter, pass the 2.x
-form:
+2.x's Low-Level API stored three types differently:
 
-| Type | Stored by 2.x as | Pass |
+| Type | Stored by 2.x as | Stored by 3.x as |
 |---|---|---|
-| `Byte` | `Binary` of one byte | `Chunk(level)` |
-| `Instant` | ISO string with 0, 3, 6 or 9 fraction digits | `createdAt.toString` |
+| `Byte` | `Binary` of one byte | `Number` |
+| `Set[Byte]` | `Binary` of the set's bytes | `NumberSet` |
+| `Instant` | ISO string with 0, 3, 6 or 9 fraction digits | ISO string with 9 fraction digits |
+
+Reading either form works without any import. To write the 2.x form, so that keys, key conditions and conditions match
+items 2.x wrote, import `Schema1Formats`. It covers every value in its scope, including in an `Option`, a list or a map:
+
+```scala mdoc:compile-only
+import java.time.Instant
+import zio.dynamodb._
+import zio.dynamodb.Schema1Formats._
+
+def event(userId: String, createdAt: Instant): DynamoDBQuery[Any, Option[Item]] =
+  DynamoDBQuery.getItem("events", PrimaryKey("userId" -> userId, "createdAt" -> createdAt))
+```
+
+The High-Level API's 2.x forms are the same, except for `Set[Byte]`, which 2.x's High-Level API stored as a list of
+one-byte `Binary` values.
 
 For the High-Level API, see [`Schema1Compat`](../codec.md#schema1compat-migrating-from-2x).
 
