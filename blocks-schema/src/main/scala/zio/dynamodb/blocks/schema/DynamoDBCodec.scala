@@ -106,7 +106,8 @@ object DynamoDBCodec {
     val segment: Segment,
     val codec: DynamoDBCodec[Any],
     val omitsNone: Boolean,
-    val missingIsNone: Boolean
+    val missingIsNone: Boolean,
+    val nullSentinel: Boolean
   )
 
   private[dynamodb] sealed trait Segment
@@ -116,16 +117,38 @@ object DynamoDBCodec {
     final case class Index(index: Int)  extends Segment
   }
 
+  // The empty value of an optional field, as `put` decides it: an absent `Maybe` for a `Maybe` field (whose present
+  // value isn't wrapped, so a `Present(None)` is just `None`), otherwise `None`.
+  private[dynamodb] def isEmptyOptional(value: Any, nullSentinel: Boolean): Boolean =
+    if (nullSentinel) MaybeSupport.isAbsent(value.asInstanceOf[AnyRef]) else value == None
+
   private[dynamodb] def codecAtSegment(segment: Segment, codec: DynamoDBCodec[_]): Either[String, CodecAtSegment] =
-    Right(new CodecAtSegment(segment, codec.asInstanceOf[DynamoDBCodec[Any]], omitsNone = false, missingIsNone = false))
+    Right(
+      new CodecAtSegment(
+        segment,
+        codec.asInstanceOf[DynamoDBCodec[Any]],
+        omitsNone = false,
+        missingIsNone = false,
+        nullSentinel = false
+      )
+    )
 
   private[dynamodb] def fieldCodecAt(
     name: String,
     codec: DynamoDBCodec[_],
     omitsNone: Boolean,
-    missingIsNone: Boolean
+    missingIsNone: Boolean,
+    nullSentinel: Boolean
   ): Either[String, CodecAtSegment] =
-    Right(new CodecAtSegment(Segment.Name(name), codec.asInstanceOf[DynamoDBCodec[Any]], omitsNone, missingIsNone))
+    Right(
+      new CodecAtSegment(
+        Segment.Name(name),
+        codec.asInstanceOf[DynamoDBCodec[Any]],
+        omitsNone,
+        missingIsNone,
+        nullSentinel
+      )
+    )
 
   private[dynamodb] def notNavigable(node: DynamicOptic.Node): Either[String, CodecAtSegment] =
     node match {

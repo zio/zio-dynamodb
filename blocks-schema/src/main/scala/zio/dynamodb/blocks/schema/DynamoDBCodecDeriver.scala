@@ -2607,7 +2607,13 @@ private object FieldCodecs {
         fi.span.name,
         // A transient field is never written, so no attribute path reaches it.
         if (fi.nonTransient)
-          DynamoDBCodec.fieldCodecAt(fi.getName, fi.getCodec, omitsNone && fi.readsMissingAsNone, fi.readsMissingAsNone)
+          DynamoDBCodec.fieldCodecAt(
+            fi.getName,
+            fi.getCodec,
+            omitsNone && fi.readsMissingAsNone,
+            fi.readsMissingAsNone,
+            fi.usesNullSentinel
+          )
         else Left(s"field '${fi.span.name}' is transient, so it isn't stored and has no attribute path")
       )
     )

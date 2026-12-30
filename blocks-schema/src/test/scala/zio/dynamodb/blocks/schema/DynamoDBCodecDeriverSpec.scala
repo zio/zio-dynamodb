@@ -219,6 +219,12 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   case class WithMaybeInt(id: String, count: Maybe[Int])
   object WithMaybeInt { implicit val schema: Schema[WithMaybeInt] = Schema.derived }
 
+  case class WithNestedOption(id: String, x: Option[Option[Int]])
+  object WithNestedOption { implicit val schema: Schema[WithNestedOption] = Schema.derived }
+
+  case class WithMaybeOption(id: String, x: Maybe[Option[Int]])
+  object WithMaybeOption { implicit val schema: Schema[WithMaybeOption] = Schema.derived }
+
   // @Modifier.noExtraFields: unknown DDB map keys are rejected on decode
   @Modifier.noExtraFields()
   case class Strict(id: String, value: Int)
@@ -329,6 +335,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     primitiveDefaultsSuite,
     emptyCollectionSuite,
     maybeSuite,
+    nestedOptionalSuite,
     sequenceSuite,
     nativeSetSuite,
     mapSuite,
@@ -2254,6 +2261,51 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     s.deriving(readBothWriteOldDeriver).derive
   private def compatCodecForNew[A](implicit s: Schema[A]): DynamoDBCodec[A] =
     s.deriving(readBothWriteNewDeriver).derive
+
+  // A nested optional collapses, as in ZIO Blocks' JSON codec: NULL can't say which level was empty, so the inner empty
+  // value is stored as NULL and reads back as the outer one.
+  private val nestedOptionalSuite = suite("nested optional")(
+    test("Option[Option[A]]: None is left out, Some(None) is NULL and reads back as None, Some(Some(a)) round-trips") {
+      val codec                       = codecFor[WithNestedOption]
+      def stored(v: WithNestedOption) = codec.encoder(v) match {
+        case AttributeValue.Map(m) => m.get(AttributeValue.String("x"))
+        case _                     => None
+      }
+      val values                      =
+        List(WithNestedOption("1", None), WithNestedOption("1", Some(None)), WithNestedOption("1", Some(Some(7))))
+      assertTrue(
+        values.map(stored) == List(None, Some(AttributeValue.Null), Some(AttributeValue.Number(BigDecimal(7)))),
+        values.map(v => codec.decoder(codec.encoder(v))) ==
+          List(
+            Right(WithNestedOption("1", None)),
+            Right(WithNestedOption("1", None)),
+            Right(WithNestedOption("1", Some(Some(7))))
+          )
+      )
+    },
+    test(
+      "Maybe[Option[A]]: absent is left out, present(None) is NULL and reads back as absent, present(Some(a)) round-trips"
+    ) {
+      val codec                      = codecFor[WithMaybeOption]
+      def stored(v: WithMaybeOption) = codec.encoder(v) match {
+        case AttributeValue.Map(m) => m.get(AttributeValue.String("x"))
+        case _                     => None
+      }
+      val values                     = List(
+        WithMaybeOption("1", Maybe.absent[Option[Int]]),
+        WithMaybeOption("1", Maybe.present(None)),
+        WithMaybeOption("1", Maybe.present(Some(7)))
+      )
+      assertTrue(
+        values.map(stored) == List(None, Some(AttributeValue.Null), Some(AttributeValue.Number(BigDecimal(7)))),
+        values.map(v => codec.decoder(codec.encoder(v))) == List(
+          Right(WithMaybeOption("1", Maybe.absent[Option[Int]])),
+          Right(WithMaybeOption("1", Maybe.absent[Option[Int]])),
+          Right(WithMaybeOption("1", Maybe.present(Some(7))))
+        )
+      )
+    }
+  )
 
   private val maybeSuite = suite("maybe codec")(
     test("present string encodes as the inner value") {

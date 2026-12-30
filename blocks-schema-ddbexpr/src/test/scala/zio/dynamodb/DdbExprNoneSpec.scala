@@ -16,6 +16,7 @@
 
 package zio.dynamodb
 
+import zio.blocks.maybe.Maybe
 import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
 import zio.dynamodb.blocks.schema.{ DynamoDBCodecDeriver, Schema1Compat }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
@@ -36,7 +37,8 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     address: Address,
     notes: List[Option[String]],
     labels: Map[String, Option[String]],
-    rating: Option[Option[Int]]
+    rating: Option[Option[Int]],
+    hint: Maybe[Option[String]]
   )
   object Order extends CompanionOptics[Order] {
     implicit val schema: Schema[Order]                      = Schema.derived
@@ -45,6 +47,7 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     def noteAt(i: Int): Optional[Order, Option[String]]     = $(_.notes.at(i))
     def labelAt(k: String): Optional[Order, Option[String]] = $(_.labels.atKey(k))
     val rating: Lens[Order, Option[Option[Int]]]            = $(_.rating)
+    val hint: Lens[Order, Maybe[Option[String]]]            = $(_.hint)
   }
 
   private def interpret(
@@ -142,6 +145,11 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
       val rating = ProjectionExpression.$("rating").asInstanceOf[ProjectionExpression[Order, Any]]
       assert(action(Order.rating.set(Some(None))))(equalTo(setNull(rating))) &&
       assert(action(Order.rating.set(None)))(equalTo(UpdateExpression.Action.RemoveAction(rating)))
+    },
+    test("writes NULL for a present Maybe holding None, as put does") {
+      val hint = ProjectionExpression.$("hint").asInstanceOf[ProjectionExpression[Order, Any]]
+      assert(action(Order.hint.set(Maybe.present(None))))(equalTo(setNull(hint))) &&
+      assert(action(Order.hint.set(Maybe.absent[Option[String]])))(equalTo(UpdateExpression.Action.RemoveAction(hint)))
     },
     test("sets a value as before") {
       assert(action(Order.note.set(Some("x"))))(
