@@ -79,6 +79,13 @@ can't reach — ordered by how much work each takes:
    `Item` construction). The most work, but no restriction whatsoever on what your in-memory
    model looks like.
 
+## A nested optional collapses
+
+`Some(None)` in an `Option[Option[A]]` field, or a present `Maybe` holding `None` in a `Maybe[Option[A]]` field, is
+stored as `NULL` and reads back as the outer empty value (`None`, or an absent `Maybe`), as in ZIO Blocks' JSON codec:
+`NULL` can't say which level was empty. Model the distinction explicitly, for example with a sealed trait, if you need
+it.
+
 ## What already stays Low-Level only
 
 Table management and `transactGetItems` have no High-Level wrapper — see

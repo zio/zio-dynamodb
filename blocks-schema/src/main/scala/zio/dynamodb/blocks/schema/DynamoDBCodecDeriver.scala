@@ -48,6 +48,7 @@ object DynamoDBCodecDeriver
       schema1ByteCompat = Schema1Compat.ReadNewWriteNew,
       schema1YearCompat = Schema1Compat.ReadNewWriteNew,
       schema1InstantCompat = Schema1Compat.ReadNewWriteNew,
+      schema1NoneCompat = Schema1Compat.ReadNewWriteNew,
       discriminatorKind = DiscriminatorKind.Key,
       enumValuesAsStrings = true,
       fieldNameMapper = NameMapper.Identity,
@@ -332,6 +333,7 @@ class DynamoDBCodecDeriver private (
   schema1ByteCompat: Schema1Compat,
   schema1YearCompat: Schema1Compat,
   schema1InstantCompat: Schema1Compat,
+  schema1NoneCompat: Schema1Compat,
   discriminatorKind: DiscriminatorKind,
   enumValuesAsStrings: Boolean,
   fieldNameMapper: NameMapper,
@@ -382,12 +384,21 @@ class DynamoDBCodecDeriver private (
   def withSchema1InstantCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
     copy(schema1InstantCompat = v)
 
+  /**
+   * How a High-Level update stores an `Option` field set to `None`. By default it removes the attribute, as `put` leaves
+   * a `None` field out. 2.x wrote `NULL` instead: use `ReadBothWriteOld` while services on 2.x share the table. Both
+   * forms are read in every mode, and only fields `put` leaves out are affected (see `withTransientNone`).
+   */
+  def withSchema1NoneCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
+    copy(schema1NoneCompat = v)
+
   private def copy(
     schema1TupleCompat: Schema1Compat = schema1TupleCompat,
     schema1ByteSequenceCompat: Schema1Compat = schema1ByteSequenceCompat,
     schema1ByteCompat: Schema1Compat = schema1ByteCompat,
     schema1YearCompat: Schema1Compat = schema1YearCompat,
     schema1InstantCompat: Schema1Compat = schema1InstantCompat,
+    schema1NoneCompat: Schema1Compat = schema1NoneCompat,
     discriminatorKind: DiscriminatorKind = discriminatorKind,
     enumValuesAsStrings: Boolean = enumValuesAsStrings,
     fieldNameMapper: NameMapper = fieldNameMapper,
@@ -406,6 +417,7 @@ class DynamoDBCodecDeriver private (
       schema1ByteCompat,
       schema1YearCompat,
       schema1InstantCompat,
+      schema1NoneCompat,
       discriminatorKind,
       enumValuesAsStrings,
       fieldNameMapper,
@@ -821,7 +833,11 @@ class DynamoDBCodecDeriver private (
             private[this] val deconstructor                                                 = recordBinding.deconstructor
             private[this] val usedRegisters                                                 = offset
             private[this] val fields                                                        = fieldInfos
-            private[this] lazy val fieldCodecs                                              = FieldCodecs.index(fields)
+            private[this] lazy val fieldCodecs                                              =
+              FieldCodecs.index(
+                fields,
+                omitsNone = transientNone && schema1NoneCompat != Schema1Compat.ReadBothWriteOld
+              )
 
             override private[dynamodb] def codecAt(
               node: DynamicOptic.Node
@@ -852,10 +868,10 @@ class DynamoDBCodecDeriver private (
               while (idx < len) {
                 val field = fields(idx)
                 if (field.nonTransient && field.nonEncodeTransient) {
-                  val avName = field.getNameKey
-                  val offset = field.offset
-                  val codec  = field.getCodec
-                  val isOpt  = field.isOptional
+                  val avName    = field.getNameKey
+                  val offset    = field.offset
+                  val codec     = field.getCodec
+                  val omitsNone = field.readsMissingAsNone
 
                   if (skipDefaultValue && field.hasDefault && field.defaultEqualsValue(regs)) ()
                   else
@@ -898,8 +914,8 @@ class DynamoDBCodecDeriver private (
                         val value = regs.getObject(offset)
 
                         if (
-                          isOpt && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
-                                                else value == None)
+                          omitsNone && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
+                                                    else value == None)
                         )
                           ()
                         else if (field.isCollection && skipEmptyCollection && isCollectionEmpty(value))
@@ -2456,8 +2472,16 @@ private final class FieldInfo(
   val isOptional: Boolean,
   val usesNullSentinel: Boolean = false
 ) {
-  var nonTransient: Boolean                        = true
-  var nonEncodeTransient: Boolean                  = true
+  var nonTransient: Boolean       = true
+  var nonEncodeTransient: Boolean = true
+
+  // Whether a missing attribute reads back as `None`: an optional field with no default, or a default of `None`. Only
+  // then can `None` be left out of the item; a field defaulting to `Some(...)` would read back as that default.
+  val readsMissingAsNone: Boolean                  =
+    isOptional && (defaultValue match {
+      case Some(dv) => if (usesNullSentinel) MaybeSupport.isAbsent(dv.asInstanceOf[AnyRef]) else dv == None
+      case _        => true
+    })
   private[this] var name: String                   = null
   private[this] var nameKey: AttributeValue.String = null
   private[this] var codec: DynamoDBCodec[?]        = null
@@ -2573,13 +2597,23 @@ private final class FieldInfo(
 // The codec at each field of a record codec, keyed by Scala name and adding its wire name - or, for a
 // tuple stored as a list, its position. Built once, so resolving a key or path allocates nothing.
 private object FieldCodecs {
-  def index(fields: Array[FieldInfo]): java.util.HashMap[String, Either[String, DynamoDBCodec.CodecAtSegment]] = {
+  def index(
+    fields: Array[FieldInfo],
+    omitsNone: Boolean
+  ): java.util.HashMap[String, Either[String, DynamoDBCodec.CodecAtSegment]] = {
     val m = new java.util.HashMap[String, Either[String, DynamoDBCodec.CodecAtSegment]](fields.length * 2)
     fields.foreach(fi =>
       m.put(
         fi.span.name,
         // A transient field is never written, so no attribute path reaches it.
-        if (fi.nonTransient) DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Name(fi.getName), fi.getCodec)
+        if (fi.nonTransient)
+          DynamoDBCodec.fieldCodecAt(
+            fi.getName,
+            fi.getCodec,
+            omitsNone && fi.readsMissingAsNone,
+            fi.readsMissingAsNone,
+            fi.usesNullSentinel
+          )
         else Left(s"field '${fi.span.name}' is transient, so it isn't stored and has no attribute path")
       )
     )

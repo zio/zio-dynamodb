@@ -115,7 +115,17 @@ private[dynamodb] object DdbUpdateExprInterpreter {
 
     e match {
       case DdbUpdateExpr.SetValue(optic, value)   =>
-        at(optic)((p, c) => SetAction(p, SetOperand.ValueOperand(c.encoder(value))))
+        ctx.at(optic) match {
+          case Right(r)  =>
+            val p = r.path.asInstanceOf[ProjectionExpression[From, Any]]
+            // `put` leaves such a field out when it's empty, without calling its codec, so the update removes it the
+            // same way. Only the empty value itself: a `Some(None)` also encodes to NULL, but `put` stores that as NULL.
+            if (r.omitsNone && DynamoDBCodec.isEmptyOptional(value, r.nullSentinel)) RemoveAction(p)
+            else
+              try SetAction(p, SetOperand.ValueOperand(r.codec.encoder(value)))
+              catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+          case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+        }
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
           case (Right(p), Right(op))        =>

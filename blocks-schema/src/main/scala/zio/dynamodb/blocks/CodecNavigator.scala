@@ -27,13 +27,24 @@ import zio.dynamodb.blocks.schema.DynamoDBCodec
  */
 private[dynamodb] object CodecNavigator {
 
-  final class Resolved(val path: ProjectionExpression[_, _], val codec: DynamoDBCodec[Any])
+  // `omitsNone` / `missingIsNone` / `nullSentinel`: as on `DynamoDBCodec.CodecAtSegment`, when the path ends exactly
+  // at a record field.
+  final class Resolved(
+    val path: ProjectionExpression[_, _],
+    val codec: DynamoDBCodec[Any],
+    val omitsNone: Boolean,
+    val missingIsNone: Boolean,
+    val nullSentinel: Boolean
+  )
 
   def resolve(codec: DynamoDBCodec[_], optic: DynamicOptic): Either[String, Resolved] = {
     var path: ProjectionExpression[_, _] = ProjectionExpression.Root
     var current: DynamoDBCodec[Any]      = codec.asInstanceOf[DynamoDBCodec[Any]]
     val nodes                            = optic.nodes
     var error: String                    = null
+    var omitsNone                        = false
+    var missingIsNone                    = false
+    var nullSentinel                     = false
     var idx                              = 0
     while (idx < nodes.length && (error eq null)) {
       val node = nodes(idx)
@@ -46,15 +57,27 @@ private[dynamodb] object CodecNavigator {
         current.codecAt(node) match {
           case Right(atSegment) =>
             atSegment.segment match {
-              case DynamoDBCodec.Segment.Name(name)   => path = ProjectionExpression.MapElement(path, name)
-              case DynamoDBCodec.Segment.Index(index) => path = ProjectionExpression.ListElement(path, index)
+              case DynamoDBCodec.Segment.Name(name)   =>
+                path = ProjectionExpression.MapElement(path, name)
+                omitsNone = atSegment.omitsNone
+                missingIsNone = atSegment.missingIsNone
+                nullSentinel = atSegment.nullSentinel
+              case DynamoDBCodec.Segment.Index(index) =>
+                path = ProjectionExpression.ListElement(path, index)
+                omitsNone = false
+                missingIsNone = false
+                nullSentinel = false
+              // Inside the field's value (e.g. `Some(...).value`), so the path no longer ends at the field itself.
               case DynamoDBCodec.Segment.Transparent  =>
+                omitsNone = false
+                missingIsNone = false
+                nullSentinel = false
             }
             current = atSegment.codec
           case Left(msg)        => error = msg
         }
       idx += 1
     }
-    if (error ne null) Left(error) else Right(new Resolved(path, current))
+    if (error ne null) Left(error) else Right(new Resolved(path, current, omitsNone, missingIsNone, nullSentinel))
   }
 }

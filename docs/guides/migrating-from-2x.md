@@ -69,6 +69,7 @@ or an item decodes as the wrong case. Check them first:
 |---|---|---|---|
 | `Instant` | ISO string with 0, 3, 6 or 9 fraction digits | ISO string, always 9 fraction digits, so it sorts in time order | High-Level: `withSchema1InstantCompatibility`, or one field ([`Instant` in an existing table](../reference/codec.md#instant-in-an-existing-table)). Low-Level: `Schema1Formats` |
 | `Byte` | `Binary` of one byte | `Number` | High-Level: `withSchema1ByteCompatibility`. Low-Level: `Schema1Formats` |
+| An `Option` field set to `None` by an update | `NULL` | The attribute is removed, as `put` leaves it out | `withSchema1NoneCompatibility` |
 | `Set[Byte]` | High-Level: `List` of one-byte `Binary` values. Low-Level: one `Binary` of the set's bytes | `NumberSet` | High-Level: `withSchema1ByteCompatibility`. Low-Level: `Schema1Formats` |
 | Sealed trait with no discriminator (`@noDiscriminator`) | Fails to decode when more than one case matches | With `DiscriminatorKind.None`, takes the first case that decodes; the default is `Key` | Set `withDiscriminatorKind(DiscriminatorKind.None)` and check that no two cases can decode the same item ([Defaults without a knob](../reference/codec.md#defaults-without-a-knob)) |
 
@@ -180,6 +181,11 @@ Results changed too:
 - `get` returns `Option[Either[DecodingError, A]]`: `None` when there's no item, and an item that doesn't decode is a
   value rather than a failure. `query` and `scan` return each item as an `Either` in the same way.
 - `put`, `update` and `deleteFrom` return `Unit`. Add `.returning(...)` to get the old or new item.
+
+`None` changed too. In 2.x, `set(None)` wrote `NULL` while `put` left a `None` field out, and `=== None` matched only
+`NULL`, so it missed most `None`s. In 3.x, `set(None)` removes the attribute (section 3 has the setting that keeps
+2.x's `NULL`), and `=== None` matches a missing attribute or `NULL`, while `!= None` matches only a field that's present
+and not `NULL`. Code that worked around this with `attributeNotExists` still works.
 
 The [High-Level API](../reference/crud/high-level.md) page covers every operation and expression.
 
