@@ -20,13 +20,10 @@ package zio.dynamodb.blocks.schema
  * Controls how the codec handles the format difference between the legacy
  * `zio-dynamodb` schema1 codec and the new `DynamoDBCodecDeriver` codec.
  *
- * The intended migration path is:
- *   1. `ReadBothWriteOld` — deploy the new library while still writing the
- *      old format; safe to run alongside the legacy library.
- *   2. `ReadBothWriteNew` — start writing the new format; old records still
- *      decode correctly via the fallback path.
- *   3. `ReadNewWriteNew` — once all data has been migrated; no fallback
- *      overhead at decode time.
+ * The 2.x formats are supported for the whole 3.x line, so a table can stay on
+ * `ReadBothWriteOld` for good: rewriting a table to the new format costs a read
+ * and a write per item. `ReadBothWriteNew` writes the new format while still
+ * reading old items, and `ReadNewWriteNew` reads and writes only the new one.
  */
 sealed abstract class Schema1Compat
 
@@ -36,16 +33,14 @@ object Schema1Compat {
   case object ReadNewWriteNew extends Schema1Compat
 
   /**
-   * Write old (schema1) format; decode both old and new.
-   * Use for phase-1 migration: the new library can be deployed alongside the
-   * legacy library without breaking existing readers.
+   * Write old (schema1) format; decode both old and new. Safe alongside
+   * services still on 2.x, and can be kept permanently.
    */
   case object ReadBothWriteOld extends Schema1Compat
 
   /**
-   * Write new format; decode both old and new.
-   * Use for phase-2 migration: old records written by the legacy library are
-   * still decoded correctly, while all new writes use the current format.
+   * Write new format; decode both old and new, so items written by 2.x still
+   * decode and take the new form when next written.
    */
   case object ReadBothWriteNew extends Schema1Compat
 }
