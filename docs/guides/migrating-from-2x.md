@@ -70,7 +70,7 @@ or an item decodes as the wrong case. Check them first:
 | `Instant` | ISO string with 0, 3, 6 or 9 fraction digits | ISO string, always 9 fraction digits, so it sorts in time order | High-Level: `withSchema1InstantCompatibility`, or one field ([`Instant` in an existing table](../reference/codec.md#instant-in-an-existing-table)). Low-Level: `Schema1Formats` |
 | `Byte` | `Binary` of one byte | `Number` | High-Level: `withSchema1ByteCompatibility`. Low-Level: `Schema1Formats` |
 | `Set[Byte]` | High-Level: `List` of one-byte `Binary` values. Low-Level: one `Binary` of the set's bytes | `NumberSet` | High-Level: `withSchema1ByteCompatibility`. Low-Level: `Schema1Formats` |
-| Sealed trait with no discriminator (`@noDiscriminator`) | Fails to decode when more than one case matches | `DiscriminatorKind.None` takes the first case that decodes | Check that no two cases can decode the same item ([Defaults without a knob](../reference/codec.md#defaults-without-a-knob)) |
+| Sealed trait with no discriminator (`@noDiscriminator`) | Fails to decode when more than one case matches | With `DiscriminatorKind.None`, takes the first case that decodes; the default is `Key` | Set `withDiscriminatorKind(DiscriminatorKind.None)` and check that no two cases can decode the same item ([Defaults without a knob](../reference/codec.md#defaults-without-a-knob)) |
 
 These fail with a `DecodingError` when an item 2.x wrote is read, so your tests find them:
 
