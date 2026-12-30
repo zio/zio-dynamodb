@@ -3,8 +3,9 @@ id: migrating-from-2x
 title: "Migrating from 2.x"
 ---
 
-This guide moves an application from ZIO DynamoDB 2.x to 3.x. "2.x" means the `1.0.0-RC` releases (`1.0.0-RC1` to
-`1.0.0-RC27`) published from the `series/2.x` branch.
+This guide moves an application from ZIO DynamoDB 2.x to 3.x. "2.x" means the releases for ZIO 2, published from the
+`series/2.x` branch: `0.2.0-RC1` to `0.2.13`, then `1.0.0-RC1` to `1.0.0-RC27` (the `0.1.x` releases were for ZIO 1).
+The tables describe the latest, `1.0.0-RC27`; earlier releases differ in places, such as their error types.
 
 Migrating means changing your code. Your data doesn't have to change: 3.x can keep reading and writing items in the form
 2.x stored them, for as long as you like. So decide first what to do about the stored data, then port the code section
