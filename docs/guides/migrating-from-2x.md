@@ -19,7 +19,7 @@ this: by default 3.x reads and writes only its own formats. For a table 2.x wrot
 | Option | What you set | AWS cost | When to choose it |
 |---|---|---|---|
 | **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies, plus `withEnumValuesAsStrings(false)` if your enums relied on 2.x's default. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | Recommended for tables 2.x wrote. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
-| **B. Write the new format from now on** | `ReadBothWriteNew`, once no service on 2.x writes to the table | None up front | Use with caution unless you also rewrite the data (option C): until then the table holds both formats |
+| **B. Write the new format from now on** | `ReadBothWriteNew`, once no service on 2.x writes to the table | None up front | Use with caution as the table will hold both formats, which may affect key, condition and filter results (see below) |
 | **C. Rewrite the data** | Rewrite every affected item, then drop the settings: `ReadNewWriteNew` is the library's default | A read and a write for every item, plus throttling risk on provisioned tables | Only to drop the compatibility settings |
 
 The 2.x formats are supported for the whole 3.x line, so option A is a permanent choice, not a stage of a migration.
