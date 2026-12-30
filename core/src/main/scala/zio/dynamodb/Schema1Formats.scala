@@ -26,9 +26,12 @@ import java.time.Instant
  * import zio.dynamodb.Schema1Formats._
  * }}}
  *
- * An imported instance is chosen over the default one, so `Item(...)`, `PrimaryKey(...)`, key conditions, conditions
- * and update actions in that scope all write the 2.x form, and keys and `===` match items written by 2.x. The other
- * built-in instances store values the same way 2.x did. Reading needs no import: the default instances read both forms.
+ * An imported instance is chosen over the default one (don't also import `ToAttributeValue._`, which makes them
+ * ambiguous), so `Item(...)`, `PrimaryKey(...)`, key conditions, conditions and update actions in that scope all write
+ * the 2.x form, and keys and `===` match items written by 2.x. In this form an `Instant` doesn't sort in time order
+ * within a second, so a range (`>`, `between`, a sort-key range) can include or miss values in its bound's second. The
+ * other built-in instances store values the same way 2.x did. Reading needs no import: the default instances read both
+ * forms.
  */
 object Schema1Formats {
 
