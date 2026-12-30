@@ -120,8 +120,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
             val p = r.path.asInstanceOf[ProjectionExpression[From, Any]]
             try {
               val av = r.codec.encoder(value)
-              // `put` leaves such a field out when it's `None`, so the update stores it the same way.
-              if ((av eq AttributeValue.Null) && r.omitsNone) RemoveAction(p)
+              // `put` leaves such a field out when it's `None`, so the update stores it the same way. Only the empty
+              // value itself: a `Some(None)` also encodes to NULL, but `put` stores that as NULL.
+              if ((av eq AttributeValue.Null) && r.omitsNone && !value.isInstanceOf[Some[_]]) RemoveAction(p)
               else SetAction(p, SetOperand.ValueOperand(av))
             } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
           case Left(msg) => Action.Failure[From](new InvalidPath(msg))

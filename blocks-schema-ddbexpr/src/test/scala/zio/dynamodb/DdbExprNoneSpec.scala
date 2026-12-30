@@ -35,7 +35,8 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     note: Option[String],
     address: Address,
     notes: List[Option[String]],
-    labels: Map[String, Option[String]]
+    labels: Map[String, Option[String]],
+    rating: Option[Option[Int]]
   )
   object Order extends CompanionOptics[Order] {
     implicit val schema: Schema[Order]                      = Schema.derived
@@ -43,14 +44,20 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     val city: Lens[Order, Option[String]]                   = $(_.address.city)
     def noteAt(i: Int): Optional[Order, Option[String]]     = $(_.notes.at(i))
     def labelAt(k: String): Optional[Order, Option[String]] = $(_.labels.atKey(k))
+    val rating: Lens[Order, Option[Option[Int]]]            = $(_.rating)
   }
 
-  private val codec = Order.schema.deriving(DynamoDBCodecDeriver).derive
-
   private def interpret(
-    expr: DdbExpr[Order, Boolean]
+    expr: DdbExpr[Order, Boolean],
+    deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver
   ): Either[DynamoDBError.QueryBuilderError.Problem, ConditionExpression[Order]] =
-    DdbExprInterpreter.toConditionExpression(expr, codec)
+    DdbExprInterpreter.toConditionExpression(expr, Order.schema.deriving(deriver).derive)
+
+  private def equalsNull[A](p: ProjectionExpression[A, Any]): ConditionExpression[A] =
+    ConditionExpression.Equals(
+      ConditionExpression.Operand.ProjectionExpressionOperand[A](p),
+      ConditionExpression.Operand.ValueOperand[A](AttributeValue.Null)
+    )
 
   private def path(p: ProjectionExpression[Order, Any]) = ConditionExpression.Operand.ProjectionExpressionOperand(p)
   private def value(av: AttributeValue)                 = ConditionExpression.Operand.ValueOperand[Order](av)
@@ -66,6 +73,13 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     ProjectionExpression.$("note").asInstanceOf[ProjectionExpression[Order, Any]]
   private val city: ProjectionExpression[Order, Any] =
     ProjectionExpression.$("address.city").asInstanceOf[ProjectionExpression[Order, Any]]
+
+  // A field whose default isn't None: leaving None out would read back as the default.
+  final case class User(id: String, tier: Option[String] = Some("free"))
+  object User extends CompanionOptics[User] {
+    implicit val schema: Schema[User]    = Schema.derived
+    val tier: Lens[User, Option[String]] = $(_.tier)
+  }
 
   private def action(
     update: DdbUpdateExpr[Order],
@@ -99,6 +113,35 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     test("writes NULL for a list element or a map value, which put stores as NULL") {
       assert(action(Order.noteAt(0).set(None)))(equalTo(setNull(noteAt0))) &&
       assert(action(Order.labelAt("k").set(None)))(equalTo(setNull(labelK)))
+    },
+    test("writes NULL for a field whose default isn't None, so it reads back as None") {
+      val codec = User.schema.deriving(DynamoDBCodecDeriver).derive
+      assert(DdbUpdateExprInterpreter.toAction(User.tier.set(None), codec))(
+        equalTo(
+          UpdateExpression.Action.SetAction(
+            ProjectionExpression.$("tier").asInstanceOf[ProjectionExpression[User, Any]],
+            UpdateExpression.SetOperand.ValueOperand(AttributeValue.Null)
+          )
+        )
+      )
+    },
+    test("put stores None as NULL for a field whose default isn't None, so it reads back as None") {
+      val codec   = User.schema.deriving(DynamoDBCodecDeriver).derive
+      val written = codec.encoder(User("u1", None))
+      assert(written)(
+        isSubtype[AttributeValue.Map](
+          hasField[AttributeValue.Map, Option[AttributeValue]](
+            "value",
+            _.value.get(AttributeValue.String("tier")),
+            isSome(equalTo(AttributeValue.Null))
+          )
+        )
+      ) && assert(codec.decoder(written))(isRight(equalTo(User("u1", None))))
+    },
+    test("writes NULL for Some(None), as put does") {
+      val rating = ProjectionExpression.$("rating").asInstanceOf[ProjectionExpression[Order, Any]]
+      assert(action(Order.rating.set(Some(None))))(equalTo(setNull(rating))) &&
+      assert(action(Order.rating.set(None)))(equalTo(UpdateExpression.Action.RemoveAction(rating)))
     },
     test("sets a value as before") {
       assert(action(Order.note.set(Some("x"))))(
@@ -139,6 +182,19 @@ object DdbExprNoneSpec extends ZIOSpecDefault {
     },
     test("a nested Option field") {
       assert(interpret(Order.city === None))(isRight(equalTo(isNone(city))))
+    },
+    test("under 2.x compatibility, since put still leaves None out") {
+      val deriver = DynamoDBCodecDeriver.withSchema1NoneCompatibility(Schema1Compat.ReadBothWriteOld)
+      assert(interpret(Order.note === None, deriver))(isRight(equalTo(isNone(note))))
+    },
+    test("only NULL where a missing attribute isn't None: a list element, a map value, a field defaulting to Some") {
+      val userCodec = User.schema.deriving(DynamoDBCodecDeriver).derive
+      val tier      = ProjectionExpression.$("tier").asInstanceOf[ProjectionExpression[User, Any]]
+      assert(interpret(Order.noteAt(0) === None))(isRight(equalTo(equalsNull(noteAt0)))) &&
+      assert(interpret(Order.labelAt("k") === None))(isRight(equalTo(equalsNull(labelK)))) &&
+      assert(DdbExprInterpreter.toConditionExpression(User.tier === None, userCodec))(
+        isRight(equalTo(equalsNull(tier)))
+      )
     }
   )
 }

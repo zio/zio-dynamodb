@@ -50,6 +50,13 @@ object NoneConditionsSpec extends DynamoDBLocalSpec {
     val category: Lens[Product, Option[String]] = $(_.category)
   }
 
+  final case class User(id: String, tier: Option[String] = Some("free"))
+  object User extends CompanionOptics[User] {
+    implicit val schema: Schema[User]    = Schema.derived
+    val id: Lens[User, String]           = $(_.id)
+    val tier: Lens[User, Option[String]] = $(_.tier)
+  }
+
   private val envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
     ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
 
@@ -126,6 +133,20 @@ object NoneConditionsSpec extends DynamoDBLocalSpec {
               stored.exists(!_.map.contains("note")),
               read.contains(Right(Order("o1", None, 0)))
             )
+          }
+        },
+        test("keeps None for a field whose default isn't None, through put and set(None)") {
+          withSingleIdKeyTable { (tableName, interp) =>
+            val users = DdbExprApi.Table[User](tableName)
+            val u1    = User.id.partitionKey === "u1"
+            val u2    = User.id.partitionKey === "u2"
+            for {
+              _      <- interp.run(DdbExprApi.put(users, User("u1", None)))
+              _      <- interp.run(DdbExprApi.put(users, User("u2", Some("pro"))))
+              _      <- interp.run(DdbExprApi.update(users)(u2)(User.tier.set(None)))
+              putOne <- interp.run(DdbExprApi.get(users)(u1))
+              setOne <- interp.run(DdbExprApi.get(users)(u2))
+            } yield assertTrue(putOne.contains(Right(User("u1", None))), setOne.contains(Right(User("u2", None))))
           }
         },
         test("writes NULL under 2.x compatibility, as 2.x did") {

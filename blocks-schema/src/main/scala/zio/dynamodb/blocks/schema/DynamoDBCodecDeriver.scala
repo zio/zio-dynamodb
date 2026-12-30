@@ -868,10 +868,10 @@ class DynamoDBCodecDeriver private (
               while (idx < len) {
                 val field = fields(idx)
                 if (field.nonTransient && field.nonEncodeTransient) {
-                  val avName = field.getNameKey
-                  val offset = field.offset
-                  val codec  = field.getCodec
-                  val isOpt  = field.isOptional
+                  val avName    = field.getNameKey
+                  val offset    = field.offset
+                  val codec     = field.getCodec
+                  val omitsNone = field.readsMissingAsNone
 
                   if (skipDefaultValue && field.hasDefault && field.defaultEqualsValue(regs)) ()
                   else
@@ -914,8 +914,8 @@ class DynamoDBCodecDeriver private (
                         val value = regs.getObject(offset)
 
                         if (
-                          isOpt && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
-                                                else value == None)
+                          omitsNone && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
+                                                    else value == None)
                         )
                           ()
                         else if (field.isCollection && skipEmptyCollection && isCollectionEmpty(value))
@@ -2472,8 +2472,16 @@ private final class FieldInfo(
   val isOptional: Boolean,
   val usesNullSentinel: Boolean = false
 ) {
-  var nonTransient: Boolean                        = true
-  var nonEncodeTransient: Boolean                  = true
+  var nonTransient: Boolean       = true
+  var nonEncodeTransient: Boolean = true
+
+  // Whether a missing attribute reads back as `None`: an optional field with no default, or a default of `None`. Only
+  // then can `None` be left out of the item; a field defaulting to `Some(...)` would read back as that default.
+  val readsMissingAsNone: Boolean                  =
+    isOptional && (defaultValue match {
+      case Some(dv) => if (usesNullSentinel) MaybeSupport.isAbsent(dv.asInstanceOf[AnyRef]) else dv == None
+      case _        => true
+    })
   private[this] var name: String                   = null
   private[this] var nameKey: AttributeValue.String = null
   private[this] var codec: DynamoDBCodec[?]        = null
@@ -2598,7 +2606,8 @@ private object FieldCodecs {
       m.put(
         fi.span.name,
         // A transient field is never written, so no attribute path reaches it.
-        if (fi.nonTransient) DynamoDBCodec.fieldCodecAt(fi.getName, fi.getCodec, omitsNone && fi.isOptional)
+        if (fi.nonTransient)
+          DynamoDBCodec.fieldCodecAt(fi.getName, fi.getCodec, omitsNone && fi.readsMissingAsNone, fi.readsMissingAsNone)
         else Left(s"field '${fi.span.name}' is transient, so it isn't stored and has no attribute path")
       )
     )

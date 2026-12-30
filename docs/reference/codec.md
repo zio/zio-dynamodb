@@ -49,7 +49,7 @@ val codec = Schema[Order].deriving(configured).derive
 | `withDiscriminatorKind` | `DiscriminatorKind.Key` | `Key` wraps a case's fields under its name (`{"CaseName": {...}}`); `Field(name)` flattens a discriminator field alongside the real fields (`{...fields, name: "CaseName"}`); `None` writes no case marker at all. |
 | `withFieldNameMapper` | `NameMapper.Identity` | Renaming strategy applied to every field name, unless overridden per-type by `@Modifier.fieldNaming`. |
 | `withCaseNameMapper` | `NameMapper.Identity` | Same, for sealed-trait case names; overridden per-type by `@Modifier.caseNaming`. |
-| `withTransientNone` | `true` | `None` fields are omitted from the encoded map when `true`; written as `AttributeValue.Null` when `false`. |
+| `withTransientNone` | `true` | `None` fields are omitted from the encoded map when `true`, and an update setting one to `None` removes it; written as `AttributeValue.Null` when `false`. A field whose default isn't `None` is always written as `AttributeValue.Null`, since a missing one would read back as the default. |
 | `withRequireOptionFields` | `false` | When `true`, an `Option` field is required: `None` is written as `AttributeValue.Null` and a missing key on decode is an error. When `false`, a missing key decodes as `None`. |
 | `withRequiredCollectionFields` | `false` | Whether a missing collection key on decode is an error (`true`) or treated as empty (`false`). |
 | `withTransientEmptyCollection` | `false` | Whether an empty collection is omitted from the encoded map (`true`) rather than written as an empty `List`/native empty set. |
@@ -163,7 +163,7 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | `Instant` | ISO `String` with 0, 3, 6 or 9 fraction digits | ISO `String`, always 9 fraction digits | `withSchema1InstantCompatibility` ([check your keys](#instant-in-an-existing-table)) |
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
-| An `Option` field set to `None` by an update | `NULL` | Attribute removed, as `put` leaves it out | `withSchema1NoneCompatibility` |
+| An `Option` field set to `None` by an update | `NULL` | Attribute removed, as `put` leaves it out | `withSchema1NoneCompatibility` (both forms are always read, so only `ReadBothWriteOld` changes anything) |
 
 Each row's knob takes a `Schema1Compat` value saying which format to write and which to read:
 

@@ -328,10 +328,13 @@ UUIDs and enums whose cases are all objects are stored as strings and are fine a
 as a map.
 
 An `Option` field that's `None` is left out of the item, by `put` and by `set(None)` alike, so an item is no larger than
-it needs to be and a sparse index works as you'd expect. Items can still hold `NULL` for a `None`: written by 2.x, by
-`withSchema1NoneCompatibility(ReadBothWriteOld)`, or by `withTransientNone(false)`. A comparison with `None` matches
-both forms: `=== None` (and an `in` that lists `None`) matches a missing attribute or `NULL`, and `!= None` matches an
-attribute that's present and not `NULL`. Inside a list or a map, `None` is always stored as `NULL`.
+it needs to be and a sparse index works as you'd expect. The exception is a field whose default isn't `None`, which
+would read a missing attribute as that default: it stores `NULL`. Items can still hold `NULL` for a `None`: written by
+2.x, by `withSchema1NoneCompatibility(ReadBothWriteOld)`, or by `withTransientNone(false)`. A comparison with `None`
+matches both forms: `=== None` (and an `in` that lists `None`) matches a missing attribute or `NULL`, and `!= None`
+matches an attribute that's present and not `NULL`. Like `attributeNotExists`, `=== None` also holds when there's no
+item at all: to require the item, add a check on its key, such as `Order.customerId.attributeExists`. A list element or
+map value that is itself an `Option` is always stored as `NULL` when it's `None`.
 
 The other condition operators, for `.where` and `.filter`:
 
