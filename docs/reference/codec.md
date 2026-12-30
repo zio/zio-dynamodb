@@ -164,8 +164,7 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
 
-Each row's knob takes a `Schema1Compat` value governing how to bridge the two formats during
-a rolling migration:
+Each row's knob takes a `Schema1Compat` value saying which format to write and which to read:
 
 ```scala
 sealed abstract class Schema1Compat
@@ -176,14 +175,16 @@ object Schema1Compat {
 }
 ```
 
-A possible migration path for a live table, using any of these knobs:
+The 2.x formats are supported for the whole 3.x line, so a table can stay on the old format for good:
 
-1. **`ReadBothWriteOld`** — deploy the new library while still writing the old format; safe
-   to run alongside instances still on the old library.
-2. **`ReadBothWriteNew`** — flip to writing the new format; old records already in the table
-   still decode correctly via the fallback path.
-3. **`ReadNewWriteNew`** (the default) — once all data has been rewritten or aged out; no
-   fallback overhead at decode time.
+1. **`ReadBothWriteOld`** — keep writing the 2.x format. Safe alongside services still on 2.x, and a
+   permanent choice, since rewriting a table costs a read and a write per item.
+2. **`ReadBothWriteNew`** — write the new format; old items still decode, and take the new form when they
+   are next written.
+3. **`ReadNewWriteNew`** (the default) — the new format only, for new tables or once every item has been
+   rewritten; no fallback at decode time.
+
+[Migrating from 2.x](../guides/migrating-from-2x.md) compares these options.
 
 **Don't go past step 1 while an `Instant` is part of a table's key**, unless you also rewrite its items: from step 2,
 existing items are no longer found by key. See [`Instant` in an existing table](#instant-in-an-existing-table).

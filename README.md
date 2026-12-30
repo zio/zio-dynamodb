@@ -18,7 +18,8 @@ For the current, production-ready release, see the [`series/2.x`
 documentation](https://zio.dev/zio-dynamodb/) instead.
 
 For how and why the API changed from 2.x to 3.x, see the talk [The Road to ZIO DynamoDB 3.x](https://speakerdeck.com/avinder/london-scala-2026-zio-dynamodb-3x)
-(London Scala Group Meetup, November 2026, slides).
+(London Scala Group Meetup, November 2026, slides). To move an application from 2.x, see
+[Migrating from 2.x](docs/guides/migrating-from-2x.md).
 
 ## See it in action
 

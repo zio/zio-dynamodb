@@ -6,6 +6,7 @@ const sidebars = {
       collapsed: false,
       link: { type: "doc", id: "index" },
       items: [
+        "guides/migrating-from-2x",
         {
           type: "category",
           label: "CRUD Operations",
