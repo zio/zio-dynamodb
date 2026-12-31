@@ -89,7 +89,7 @@ object Shape {
 | `@Modifier.fieldNaming(strategy)` | case class | Overrides `withFieldNameMapper` for this type's field names only. |
 | `@Modifier.noExtraFields()` | case class | Overrides `withRejectExtraFields` to `true` for this type only. |
 | `@Modifier.rename(name)` | field or case | Literal rename on encode/decode — the direct per-item equivalent of a naming-strategy mapper. |
-| `@Modifier.alias(name)` | field or case | An additional name accepted on decode (alongside the primary name), without changing what's written on encode. |
+| `@Modifier.alias(name)` | field or case | An additional name accepted on decode (alongside the primary name), without changing what's written on encode. High-Level updates and conditions treat it differently: see [Renamed fields](crud/high-level.md#renamed-fields). |
 | `@Modifier.transient()` | field | Field is excluded from both encode and decode; always takes its default value on decode. |
 | `@Modifier.encodeTransient()` | field | Field is excluded from encode only; still read (or defaulted) on decode. |
 

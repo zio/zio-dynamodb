@@ -49,8 +49,25 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     flatten(expr).map(leaf(_, ctx)) match {
       case Nil           => Action.Failure(new UnsupportedOperation("empty update expression"))
       case single :: Nil => single
-      case many          => many.reduceLeft[Action[From]]((acc, r) => acc + r)
+      case many          => many.reduceLeft[Action[From]](combine(_, _))
     }
+
+  private def combine[From](l: Action[From], r: Action[From]): Action[From] =
+    r match {
+      case Action.Actions(actions)                      => actions.foldLeft(l)(_ + _)
+      case single: UpdateExpression.RenderableAction[_] =>
+        l + single.asInstanceOf[UpdateExpression.RenderableAction[From]]
+    }
+
+  // An item still stored under a field's older name holds the old value there, and one stored under both names can't be
+  // read, so replacing or removing the field removes the older names too.
+  private def replacing[From](
+    action: UpdateExpression.RenderableAction[From],
+    aliasPaths: List[ProjectionExpression[_, _]]
+  ): Action[From] =
+    aliasPaths.foldLeft[Action[From]](action)((acc, p) =>
+      acc + RemoveAction(p.asInstanceOf[ProjectionExpression[From, Any]])
+    )
 
   private def flatten[From](e: DdbUpdateExpr[From]): List[DdbUpdateExpr[From]] =
     e match {
@@ -58,17 +75,28 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case other                       => other :: Nil
     }
 
-  private def leaf[From](e: DdbUpdateExpr[From], ctx: ExprCtx): UpdateExpression.RenderableAction[From] = {
+  private def leaf[From](e: DdbUpdateExpr[From], ctx: ExprCtx): Action[From] = {
     // The attribute path and the codec that writes that position, from one lookup on the table's codec. `f`
     // encodes the action's values, and an encoder can only throw, so a failure becomes an UnencodableValue.
+    //
+    // `readsStored` names an operation that depends on the stored value, but that DynamoDB runs without an error when the
+    // field is missing: on an item stored under an older name it would ignore the value there, so it isn't sent.
     def at[A](
-      optic: Optic[_, _]
+      optic: Optic[_, _],
+      readsStored: String = null
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic) match {
-        case Right(r)  =>
+        case Right(r) if (readsStored ne null) && r.aliasPaths.nonEmpty =>
+          Action.Failure[From](
+            new UnsupportedOperation(
+              s"'${r.path}' may still be stored under an older name (${r.aliasPaths.mkString("'", "', '", "'")}), which " +
+                s"$readsStored can't take into account - use `set`, or remove the alias once every item is rewritten"
+            )
+          )
+        case Right(r)                                                   =>
           try f(r.path.asInstanceOf[ProjectionExpression[From, A]], r.codec)
           catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
-        case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+        case Left(msg)                                                  => Action.Failure[From](new InvalidPath(msg))
       }
     def items[A](
       optic: Optic[_, _]
@@ -81,10 +109,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       }
     // DynamoDB's `+` / `-` and numeric ADD need a Number, but the field's codec decides what it writes (a 2.x
     // compatibility mode or a hand-written codec may not write one), so fail before the request is sent.
-    def numeric(optic: Optic[_, _], value: Any, operation: String)(
+    def numeric(optic: Optic[_, _], value: Any, operation: String, readsStored: String = null)(
       f: (ProjectionExpression[From, Any], AttributeValue) => UpdateExpression.RenderableAction[From]
     )                                                                                                    =
-      at[Any](optic) { (p, c) =>
+      at[Any](optic, readsStored) { (p, c) =>
         c.encoder(value) match {
           case n: AttributeValue.Number => f(p, n)
           case other                    =>
@@ -98,10 +126,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
 
     // DynamoDB's ADD / DELETE of elements need a set; a 2.x compatibility mode or a hand-written codec may write the
     // field as something else (e.g. a List), so fail before the request is sent.
-    def set(optic: Optic[_, _], value: Any, operation: String)(
+    def set(optic: Optic[_, _], value: Any, operation: String, readsStored: String = null)(
       f: (ProjectionExpression[From, Any], AttributeValue) => UpdateExpression.RenderableAction[From]
     ) =
-      at[Any](optic) { (p, c) =>
+      at[Any](optic, readsStored) { (p, c) =>
         c.encoder(value) match {
           case s if DynamoDBCodec.isEmptySet(s)                                                              => Action.Failure(DdbExprInterpreter.emptySet(p))
           case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
@@ -121,14 +149,16 @@ private[dynamodb] object DdbUpdateExprInterpreter {
             val p = r.path.asInstanceOf[ProjectionExpression[From, Any]]
             // `put` leaves such a field out when it's empty, without calling its codec, so the update removes it the
             // same way. Only the empty value itself: a `Some(None)` also encodes to NULL, but `put` stores that as NULL.
-            if (r.omitsNone && DynamoDBCodec.isEmptyOptional(value, r.nullSentinel)) RemoveAction(p)
+            if (r.omitsNone && DynamoDBCodec.isEmptyOptional(value, r.nullSentinel))
+              replacing(RemoveAction(p), r.aliasPaths)
             else
               try {
                 val av = r.codec.encoder(value)
-                if (!DynamoDBCodec.isEmptySet(av)) SetAction(p, SetOperand.ValueOperand(av))
+                if (!DynamoDBCodec.isEmptySet(av))
+                  replacing(SetAction(p, SetOperand.ValueOperand(av)), r.aliasPaths)
                 // Only where a missing attribute reads back as empty: removing a list element or map value would lose
                 // it, and a field with a non-empty default would read back as that default.
-                else if (r.missingIsEmpty) RemoveAction(p)
+                else if (r.missingIsEmpty) replacing(RemoveAction(p), r.aliasPaths)
                 else Action.Failure[From](DdbExprInterpreter.emptySet(p))
               } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
           case Left(msg) => Action.Failure[From](new InvalidPath(msg))
@@ -136,9 +166,12 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
           case (Right(p), Right(op))        =>
-            SetAction(
-              p.path.asInstanceOf[ProjectionExpression[From, Any]],
-              SetOperand.PathOperand(op.path.asInstanceOf[ProjectionExpression[From, Any]])
+            replacing(
+              SetAction(
+                p.path.asInstanceOf[ProjectionExpression[From, Any]],
+                SetOperand.PathOperand(op.path.asInstanceOf[ProjectionExpression[From, Any]])
+              ),
+              p.aliasPaths
             )
           case (Left(target), Left(source)) =>
             Action.Failure[From](::(new InvalidPath(target), new InvalidPath(source) :: Nil))
@@ -146,13 +179,16 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case (_, Left(msg))               => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
-        at(optic) { (p, c) =>
+        at(optic, "setIfNotExists") { (p, c) =>
           val av = c.encoder(v)
           if (DynamoDBCodec.isEmptySet(av)) Action.Failure(DdbExprInterpreter.emptySet(p))
           else SetAction(p, SetOperand.IfNotExists(p, av))
         }
       case DdbUpdateExpr.Remove(optic)            =>
-        at(optic)((p, _) => RemoveAction(p))
+        ctx.at(optic) match {
+          case Right(r)  => replacing(RemoveAction(r.path.asInstanceOf[ProjectionExpression[From, Any]]), r.aliasPaths)
+          case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+        }
       case DdbUpdateExpr.RemoveAt(optic, index)   =>
         // `path[index]` only exists if the field's codec stores a list (a hand-written codec may not); asking
         // for its elements answers that without allocating, as list codecs prebuild the result.
@@ -172,11 +208,11 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           SetAction(p, SetOperand.PathOperand(p) - SetOperand.ValueOperand(n))
         )
       case DdbUpdateExpr.Add(optic, value)        =>
-        numeric(optic, value, "added to")((p, n) => AddAction(p, n))
+        numeric(optic, value, "added to", "add")((p, n) => AddAction(p, n))
       case DdbUpdateExpr.AddToSet(optic, value)   =>
-        set(optic, value, "added to it")((p, s) => AddAction(p, s))
+        set(optic, value, "added to it", "addSet")((p, s) => AddAction(p, s))
       case DdbUpdateExpr.DeleteFromSet(optic, v)  =>
-        set(optic, v, "deleted from it")((p, s) => DeleteAction(p, s))
+        set(optic, v, "deleted from it", "deleteFromSet")((p, s) => DeleteAction(p, s))
       case DdbUpdateExpr.AppendList(optic, xs)    =>
         items(optic)((p, c) =>
           encodeElements[From](p, c, xs) match {

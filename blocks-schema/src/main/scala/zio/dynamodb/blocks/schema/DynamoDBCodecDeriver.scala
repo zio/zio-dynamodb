@@ -2629,7 +2629,8 @@ private object FieldCodecs {
             fi.readsMissingAsEmpty,
             omitsNone && fi.readsMissingAsNone,
             fi.readsMissingAsNone,
-            fi.usesNullSentinel
+            fi.usesNullSentinel,
+            fi.aliasNames.toList
           )
         else Left(s"field '${fi.span.name}' is transient, so it isn't stored and has no attribute path")
       )

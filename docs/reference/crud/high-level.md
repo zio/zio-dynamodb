@@ -409,6 +409,23 @@ val addPoint         = Player.score.add(1)                   // a missing number
 
 `put` writes every field that equals its default, so only items written without the field are affected.
 
+### Renamed fields
+
+`@Modifier.alias("points") score: Int` still reads items stored under the old name `points`. Updates and conditions run in
+DynamoDB on one attribute name, so on an item not yet rewritten:
+
+- **`set` and `remove` work,** and remove the old name too, so `set` moves the field to its new name. With
+  `DiscriminatorKind.Field`, the cases of a sealed trait share one map, so don't use another case's field name as an alias:
+  updating the aliased field on an item holding that other case would remove its field.
+- **`setIfNotExists`, `add`, `addSet` and `deleteFromSet` fail before anything is sent,** for as long as the field has an
+  alias. They'd ignore the value under the old name.
+- **`increment`, `appendList`, `prependList` and updates inside the field** (a list element, or a field of a renamed record)
+  use the new name only, and DynamoDB rejects them.
+- **Conditions and filters use the new name only:** `score === 5` misses the item, and `attributeNotExists` and `=== None`
+  match it even when the old name holds a value.
+
+So after renaming a field, rewrite the old items with `put` or `set`, then remove the alias.
+
 ### Ordering and field types
 
 `>`, `>=`, `<`, `<=` and `between` compare the attribute as stored: a number numerically, a string or binary byte by
