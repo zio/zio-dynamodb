@@ -97,7 +97,7 @@ The High-Level API is built on [ZIO Blocks Schema](https://zio.dev/zio-blocks) i
 | `@fieldName("x")` | `@Modifier.rename("x")` |
 | `@caseName("x")` | `@Modifier.rename("x")` on the case |
 | `@discriminatorName("x")` | `@Modifier.discriminator("x")` on the type, or `withDiscriminatorKind(DiscriminatorKind.Field("x"))` for every type |
-| `@noDiscriminator` | `withDiscriminatorKind(DiscriminatorKind.None)` (see the first-match note in section 3) |
+| `@noDiscriminator` | `withDiscriminatorKind(DiscriminatorKind.None)` for every type, or an instance for one type, shown below (see the first-match note in section 3) |
 | `@simpleEnum(true)` | The default |
 
 Settings that apply to every type now live on `DynamoDBCodecDeriver`, and you pass the derived codec to the table:
@@ -120,6 +120,37 @@ val people: Table[Person] =
       .derive
   )
 ```
+
+`DiscriminatorKind.None` applies to every sealed trait the codec covers. If only some of your traits had
+`@noDiscriminator`, derive a codec for each of those with `None` and register it by type:
+
+```scala mdoc:compile-only
+import zio.blocks.schema.Schema
+import zio.blocks.schema.json.DiscriminatorKind
+import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver }
+
+sealed trait Address derives Schema // had @noDiscriminator
+case class UkAddress(postcode: String) extends Address
+case class UsAddress(zip: String)      extends Address
+
+sealed trait Payment derives Schema // stored as {"Card": {...}}
+case class Card(number: String)     extends Payment
+case class Invoice(company: String) extends Payment
+
+case class Order(id: String, address: Address, payment: Payment) derives Schema
+
+val addressCodec: DynamoDBCodec[Address] =
+  Schema[Address].deriving(DynamoDBCodecDeriver.withDiscriminatorKind(DiscriminatorKind.None)).derive
+
+val orderCodec: DynamoDBCodec[Order] =
+  Schema[Order]
+    .deriving(DynamoDBCodecDeriver)
+    .instance(Schema[Address].reflect.typeId, addressCodec)
+    .derive
+```
+
+`None` also applies to any sealed trait nested inside `Address`. If one of those had a discriminator in 2.x, register an
+instance for it when you derive `addressCodec`.
 
 New in 3.x, with no 2.x equivalent: field and case name mappers (`snake_case` and others), `@Modifier.alias`, rejecting
 unknown fields, and default values. See [Codec Configuration](../reference/codec.md).
