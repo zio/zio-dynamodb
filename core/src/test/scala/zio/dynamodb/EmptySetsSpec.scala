@@ -98,6 +98,21 @@ object EmptySetsSpec extends ZIOSpecDefault {
       rejects("reports both sides of && and ||", DynamoDBQuery.scan("t", 1).filter(both))("'tags'", "'codes'", "'l'"),
       accepts("doesn't fail for a set that has elements", DynamoDBQuery.scan("t", 1).filter(tags === Set("a")))
     ),
+    suite("in a key condition")(
+      rejects("fails in a partition key", keyed(id === none))("'id'"),
+      rejects("reports both keys", keyed(id === none && sk === numbers))("'id'", "'sk'"),
+      rejects("fails in >", keyed(id === "1" && sk > none))("'sk'"),
+      rejects("fails in >=", keyed(id === "1" && sk >= none))("'sk'"),
+      rejects("fails in <", keyed(id === "1" && sk < none))("'sk'"),
+      rejects("fails in <=", keyed(id === "1" && sk <= none))("'sk'"),
+      rejects("fails in beginsWith", keyed(id === "1" && sk.beginsWith(none)))("'sk'"),
+      rejects("reports the partition key and both bounds of between", keyed(id === none && sk.between(none, none)))(
+        "'id'",
+        "'sk'",
+        "'sk'"
+      ),
+      rejects("is reported with the filter's", keyed(id === none).filter(tags === none))("'id'", "'tags'")
+    ),
     suite("in several parts of one request")(
       rejects("reports an item's and its condition's", put("l" -> list(noTags)).where(tags === none))(
         "'l[0]'",
@@ -139,6 +154,11 @@ object EmptySetsSpec extends ZIOSpecDefault {
   )
 
   private def both = tags === none && ($("codes") === numbers || $("l") === List(none))
+
+  private def id = $("id").partitionKey
+  private def sk = $("sk").sortKey
+
+  private def keyed(key: KeyConditionExpr[Any]) = DynamoDBQuery.query("t", 1).whereKey(key)
 
   private def queryWith(filter: ConditionExpression[Any]) =
     DynamoDBQuery.query("t", 1).whereKey($("id").partitionKey === "1").filter(filter)

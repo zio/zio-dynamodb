@@ -19,6 +19,7 @@ package zio.dynamodb
 import zio.blocks.chunk.Chunk
 import zio.dynamodb.ConditionExpression.Operand
 import zio.dynamodb.DynamoDBError.QueryBuilderError.{ Problem, UnencodableValue }
+import zio.dynamodb.KeyConditionExpr.SortKeyRange
 import zio.dynamodb.UpdateExpression.{ Action, SetOperand }
 
 // Gathers the empty sets a leaf query can't send, so the interpreter fails it with one `UnencodableValue` each before
@@ -40,7 +41,7 @@ private[dynamodb] object EmptySets {
       case q: DynamoDBQuery.UpdateItem         => action(q.updateExpression.action) ::: condition(q.conditionExpression)
       case q: DynamoDBQuery.DeleteItem         => condition(q.conditionExpression)
       case q: DynamoDBQuery.ConditionCheck     => condition(q.conditionExpression)
-      case q: DynamoDBQuery.Query              => condition(q.filterExpression)
+      case q: DynamoDBQuery.Query              => key(q.keyConditionExpr) ::: condition(q.filterExpression)
       case q: DynamoDBQuery.Scan               => condition(q.filterExpression)
       case q: DynamoDBQuery.BatchWriteItem     =>
         var problems: List[Problem] = Nil
@@ -168,6 +169,29 @@ private[dynamodb] object EmptySets {
       case _: ConditionExpression.AttributeType[_]      => Nil
       case _: ConditionExpression.Failure[_]            => Nil
     }
+
+  private def key(kce: Option[KeyConditionExpr[_]]): List[Problem] =
+    kce match {
+      case Some(k: KeyConditionExpr.PartitionKeyEquals[_])      => keyValue(k.pk.keyName, k.value)
+      case Some(k: KeyConditionExpr.CompositePrimaryKeyExpr[_]) =>
+        keyValue(k.pk.pk.keyName, k.pk.value) ::: keyValue(k.sk.sortKey.keyName, k.sk.value)
+      case Some(k: KeyConditionExpr.KeyRangeExpr[_])            => keyValue(k.pk.pk.keyName, k.pk.value) ::: sortKey(k.sk)
+      case Some(_: KeyConditionExpr.Failure[_])                 => Nil
+      case None                                                 => Nil
+    }
+
+  private def sortKey(sk: SortKeyRange[_, _]): List[Problem] =
+    sk match {
+      case e: SortKeyRange.GreaterThan[_, _]        => keyValue(e.sortKey.keyName, e.value)
+      case e: SortKeyRange.LessThan[_, _]           => keyValue(e.sortKey.keyName, e.value)
+      case e: SortKeyRange.LessThanOrEqual[_, _]    => keyValue(e.sortKey.keyName, e.value)
+      case e: SortKeyRange.GreaterThanOrEqual[_, _] => keyValue(e.sortKey.keyName, e.value)
+      case e: SortKeyRange.Between[_, _]            =>
+        keyValue(e.sortKey.keyName, e.min) ::: keyValue(e.sortKey.keyName, e.max)
+      case e: SortKeyRange.BeginsWith[_, _]         => keyValue(e.sortKey.keyName, e.value)
+    }
+
+  private def keyValue(name: String, av: AttributeValue): List[Problem] = value(s"the key condition on '$name'", av)
 
   private def on(path: ProjectionExpression[_, _]): String = s"a condition on '$path'"
 

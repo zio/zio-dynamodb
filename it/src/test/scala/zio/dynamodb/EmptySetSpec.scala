@@ -155,6 +155,9 @@ object EmptySetSpec extends DynamoDBLocalSpec {
         ),
         lowLevelFails("fails a condition")(
           DynamoDBQuery.deleteItem(_, PrimaryKey("id" -> "d1")).where(ProjectionExpression.$("tags") === none)
+        ),
+        lowLevelFails("fails a query's key condition")(
+          DynamoDBQuery.query(_, 10).whereKey(ProjectionExpression.$("id").partitionKey === none)
         )
       )
     ).provideSome[DynamoDbAsyncClient](envLayer)

@@ -106,7 +106,7 @@ to get an item back. A `Double` or `Float` that's `NaN` or infinite can't be sto
 DynamoDB has no empty sets. An attribute holding one, such as `"tags" -> Set.empty[String]`, is left out of the item.
 Inside a list or map (a nested `Item` included), where leaving it out would lose an element or an entry, the write fails with an
 `UnencodableValue` problem and nothing is stored. The same goes for an empty set used as a value in an update, a
-condition or a filter: use `$("tags").remove` to clear a set, and `$("tags").attributeNotExists` to match a missing one.
+condition, a filter or a query's key condition: use `$("tags").remove` to clear a set, and `$("tags").attributeNotExists` to match a missing one.
 
 `.where` makes a write conditional (see AWS's
 [`PutItem`](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html)
