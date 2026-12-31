@@ -56,7 +56,6 @@ object DynamoDBCodecDeriver
       caseNameMapper = NameMapper.Identity,
       transientNone = true,
       requireOptionFields = false,
-      transientEmptyCollection = false,
       requireCollectionFields = false,
       requireDefaultValueFields = false,
       rejectExtraFields = false
@@ -340,7 +339,6 @@ class DynamoDBCodecDeriver private (
   caseNameMapper: NameMapper,
   transientNone: Boolean,
   requireOptionFields: Boolean,
-  transientEmptyCollection: Boolean,
   requireCollectionFields: Boolean, // Schema1 codecs assumes this is false
   requireDefaultValueFields: Boolean,
   rejectExtraFields: Boolean
@@ -363,8 +361,6 @@ class DynamoDBCodecDeriver private (
     copy(discriminatorKind = discriminatorKind)
   def withRequiredCollectionFields(requireCollectionFields: Boolean): DynamoDBCodecDeriver    =
     copy(requireCollectionFields = requireCollectionFields)
-  def withTransientEmptyCollection(transientEmptyCollection: Boolean): DynamoDBCodecDeriver   =
-    copy(transientEmptyCollection = transientEmptyCollection)
   def withRequireDefaultValueFields(requireDefaultValueFields: Boolean): DynamoDBCodecDeriver =
     copy(requireDefaultValueFields = requireDefaultValueFields)
   def withRejectExtraFields(rejectExtraFields: Boolean): DynamoDBCodecDeriver                 =
@@ -402,7 +398,6 @@ class DynamoDBCodecDeriver private (
     caseNameMapper: NameMapper = caseNameMapper,
     transientNone: Boolean = transientNone,
     requireOptionFields: Boolean = requireOptionFields,
-    transientEmptyCollection: Boolean = transientEmptyCollection,
     requireCollectionFields: Boolean = requireCollectionFields,
     requireDefaultValueFields: Boolean = requireDefaultValueFields,
     rejectExtraFields: Boolean = rejectExtraFields
@@ -420,7 +415,6 @@ class DynamoDBCodecDeriver private (
       caseNameMapper,
       transientNone,
       requireOptionFields,
-      transientEmptyCollection,
       requireCollectionFields,
       requireDefaultValueFields,
       rejectExtraFields
@@ -839,7 +833,6 @@ class DynamoDBCodecDeriver private (
             ): Either[String, DynamoDBCodec.CodecAtSegment]                     =
               FieldCodecs.codecAt(node, fieldCodecs)
             private[this] val skipNone                                          = transientNone
-            private[this] val skipEmptyCollection                               = transientEmptyCollection
             private[this] val discriminatorField                                = discriminatorFields.get.headOption.orNull
             private[this] val discriminatorKey                                  =
               if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.name)
@@ -909,8 +902,6 @@ class DynamoDBCodecDeriver private (
                         omitsNone && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
                                                   else value == None)
                       )
-                        ()
-                      else if (field.isCollection && skipEmptyCollection && isCollectionEmpty(value))
                         ()
                       else {
                         val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
@@ -2425,16 +2416,6 @@ class DynamoDBCodecDeriver private (
       () => constructor.emptyObject.asInstanceOf[AnyRef]
     } else null
 
-  private[this] def isCollection[F[_, _], A](reflect: Reflect[F, A]): Boolean =
-    !requireCollectionFields && (reflect.isSequence || reflect.isMap)
-
-  private[this] def isCollectionEmpty(value: AnyRef): Boolean =
-    value match {
-      case value: Iterable[?] => value.isEmpty
-      case value: Array[?]    => value.length == 0
-      case _                  => false
-    }
-
   private[this] def discriminator[F[_, _], A](caseReflect: Reflect[F, A]): Discriminator[?] =
     caseReflect.asVariant.get.variantBinding
       .asInstanceOf[BindingInstance[TC, ?, ?]]
@@ -2607,8 +2588,6 @@ private final class FieldInfo(
   def getCodec: DynamoDBCodec[?] = codec
 
   def getValueType: Int = valueType
-
-  def isCollection: Boolean = emptyCollectionConstructor ne null
 
   def setMissingValueOrDefault(regs: Registers, accumulate: DecodingError => Unit): Unit =
     if (defaultValue.isDefined) {

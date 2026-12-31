@@ -409,6 +409,9 @@ val addPoint         = Player.score.add(1)                   // a missing number
 
 `put` writes every field that equals its default, so only items written without the field are affected.
 
+A list or map field with no default works the same way: a missing one reads as empty, but `lines === Nil` doesn't match it,
+and `appendList` fails. `put` writes an empty list or map.
+
 ### Renamed fields
 
 `@Modifier.alias("points") score: Int` still reads items stored under the old name `points`. Updates and conditions run in

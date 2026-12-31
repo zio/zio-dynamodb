@@ -1340,6 +1340,17 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         )
         assertTrue(collectionsCodec.decoder(stored) == Right(WithCollections("x", tags = Nil, scores = Map.empty)))
       },
+      test("an empty List and an empty Map are written") {
+        assertTrue(
+          collectionsCodec.encoder(WithCollections("x", tags = Nil, scores = Map.empty)) == AttributeValue.Map(
+            Map(
+              AttributeValue.String("id")     -> AttributeValue.String("x"),
+              AttributeValue.String("tags")   -> AttributeValue.List(Nil),
+              AttributeValue.String("scores") -> AttributeValue.Map(Map.empty)
+            )
+          )
+        )
+      },
       test("requireCollectionFields = true: missing collection is an error") {
         val deriver = DynamoDBCodecDeriver.withRequiredCollectionFields(requireCollectionFields = true)
         val codec   = WithCollections.schema.deriving(deriver).derive
