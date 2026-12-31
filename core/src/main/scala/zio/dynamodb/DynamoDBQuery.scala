@@ -122,7 +122,9 @@ sealed trait DynamoDBQuery[-In, +Out] { self =>
       // The query already failed (e.g. its key couldn't be built). A condition's problems don't depend on the
       // operation, so they are added to the error rather than dropped; other request parameters on a Fail are ignored.
       case f: DynamoDBQuery.Fail            =>
-        QueryBuilderError.fromList(InvalidPaths.inCondition(conditionExpression)) match {
+        QueryBuilderError.fromList(
+          InvalidPaths.inCondition(conditionExpression) ::: EmptySets.inCondition(conditionExpression)
+        ) match {
           case None       => self
           case Some(more) => DynamoDBQuery.Fail(() => DynamoDBError.combine(f.error(), more))
         }

@@ -94,22 +94,18 @@ object AwsItemRoundTripEqualitySpec extends ZIOSpecDefault {
       )
     },
     test(
-      "leaves out an empty set, at the top level and inside a List or Map, so a batchWriteItem leftover is the item as sent"
+      "leaves out an empty set held by an attribute, so a batchWriteItem leftover is the item as sent"
     ) {
       val withEmptySets = Item(
         Map[String, AttributeValue](
-          "id"   -> AttributeValue.String("c1"),
-          "tags" -> AttributeValue.StringSet(Set.empty),
-          "list" -> AttributeValue.List(Chunk(AttributeValue.NumberSet(Set.empty), AttributeValue.String("kept"))),
-          "map"  -> AttributeValue.Map(Map(AttributeValue.String("bytes") -> AttributeValue.BinarySet(Set.empty)))
+          "id"    -> AttributeValue.String("c1"),
+          "tags"  -> AttributeValue.StringSet(Set.empty),
+          "codes" -> AttributeValue.NumberSet(Set.empty),
+          "bytes" -> AttributeValue.BinarySet(Set.empty)
         )
       )
       val asSent        = Item(
-        Map[String, AttributeValue](
-          "id"   -> AttributeValue.String("c1"),
-          "list" -> AttributeValue.List(Chunk(AttributeValue.String("kept"))),
-          "map"  -> AttributeValue.Map.empty
-        )
+        Map[String, AttributeValue]("id" -> AttributeValue.String("c1"))
       )
       // DynamoDB returns unprocessed writes in the form they were sent.
       val request       =

@@ -147,8 +147,8 @@ may still have been applied. Sending a put or delete again leaves the item as th
 what you want unless something else may have written that item since: then a resent put overwrites the newer write,
 and a resent delete removes an item that was written again.
 
-A put's leftover is the item as it was sent: an empty set (which DynamoDB can't store) is left out, so it may not
-equal the `Item` you built. To find which of your inputs were left over, match on the key: key attributes are never
+A put's leftover is the item as it was sent: an attribute holding an empty set (which DynamoDB can't store) is
+left out, so it may not equal the `Item` you built. To find which of your inputs were left over, match on the key: key attributes are never
 sets, so they come back unchanged, and a batch can't hold the same key twice.
 
 ## Sending leftovers again

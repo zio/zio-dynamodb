@@ -905,9 +905,9 @@ class DynamoDBCodecDeriver private (
                         ()
                       else {
                         val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
-                        if (field.mayBeEmptySet && DynamoDBCodec.isEmptySet(av) && !field.readsMissingAsEmpty)
-                          field.failEmptySet()
-                        mapBuilder.addOne(avName, av)
+                        if (field.mayBeEmptySet && DynamoDBCodec.isEmptySet(av)) {
+                          if (!field.readsMissingAsEmpty) field.failEmptySet()
+                        } else mapBuilder.addOne(avName, av)
                       }
 
                     case _ =>

@@ -103,6 +103,11 @@ Running `putItem`, `updateItem` or `deleteItem` gives `Unit`; see [Returned item
 to get an item back. A `Double` or `Float` that's `NaN` or infinite can't be stored: `Item(...)` throws
 `IllegalArgumentException` while it's built (see [Errors](index.md#errors)).
 
+DynamoDB has no empty sets. An attribute holding one, such as `"tags" -> Set.empty[String]`, is left out of the item.
+Inside a list or map (a nested `Item` included), where leaving it out would lose an element or an entry, the write fails with an
+`UnencodableValue` problem and nothing is stored. The same goes for an empty set used as a value in an update, a
+condition or a filter: use `$("tags").remove` to clear a set, and `$("tags").attributeNotExists` to match a missing one.
+
 `.where` makes a write conditional (see AWS's
 [`PutItem`](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_PutItem.html)
 reference). A failed condition fails the effect with `DynamoDBError.ConditionFailed`;

@@ -151,6 +151,9 @@ An encoder returns a plain `AttributeValue`, so a hand-written one can only fail
 catches that and fails the query in the effect with an `UnencodableValue` problem. The built-in `Float` and `Double`
 codecs do the same for `NaN` and infinite values, which DynamoDB numbers can't hold.
 
+DynamoDB has no empty sets, so a hand-written codec that writes a record should leave out a field whose set is empty, as
+derived codecs do. An empty set inside a list or map fails the write with an `UnencodableValue` problem.
+
 A hand-written codec can pattern-match and build `AttributeValue`'s cases directly - see
 `examples/highlevelapi/HandWrittenCodecs.scala`, which reads a field the app used to store
 as a `Number` and now stores as a `String`.
