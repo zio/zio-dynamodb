@@ -27,15 +27,17 @@ import zio.dynamodb.blocks.schema.DynamoDBCodec
  */
 private[dynamodb] object CodecNavigator {
 
-  // As on `DynamoDBCodec.CodecAtSegment`: `missingIsEmpty` when the path ends at a record field or inside its value
-  // (e.g. `Some(...).value`), the other flags when it ends exactly at a record field.
+  // As on `DynamoDBCodec.CodecAtSegment`: `missingIsEmpty` and `aliasPaths` (the same attribute under its older names)
+  // when the path ends at a record field or inside its value (e.g. `Some(...).value`), the other flags when it ends
+  // exactly at a record field.
   final class Resolved(
     val path: ProjectionExpression[_, _],
     val codec: DynamoDBCodec[Any],
     val missingIsEmpty: Boolean,
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
-    val nullSentinel: Boolean
+    val nullSentinel: Boolean,
+    val aliasPaths: List[ProjectionExpression[_, _]]
   )
 
   def resolve(codec: DynamoDBCodec[_], optic: DynamicOptic): Either[String, Resolved] = {
@@ -47,6 +49,7 @@ private[dynamodb] object CodecNavigator {
     var omitsNone                        = false
     var missingIsNone                    = false
     var nullSentinel                     = false
+    var aliasPaths                       = List.empty[ProjectionExpression[_, _]]
     var idx                              = 0
     while (idx < nodes.length && (error eq null)) {
       val node = nodes(idx)
@@ -60,13 +63,16 @@ private[dynamodb] object CodecNavigator {
           case Right(atSegment) =>
             atSegment.segment match {
               case DynamoDBCodec.Segment.Name(name)   =>
-                path = ProjectionExpression.MapElement(path, name)
+                val parent = path
+                aliasPaths = atSegment.aliases.map(ProjectionExpression.MapElement(parent, _))
+                path = ProjectionExpression.MapElement(parent, name)
                 missingIsEmpty = atSegment.missingIsEmpty
                 omitsNone = atSegment.omitsNone
                 missingIsNone = atSegment.missingIsNone
                 nullSentinel = atSegment.nullSentinel
               case DynamoDBCodec.Segment.Index(index) =>
                 path = ProjectionExpression.ListElement(path, index)
+                aliasPaths = Nil
                 missingIsEmpty = false
                 omitsNone = false
                 missingIsNone = false
@@ -83,6 +89,6 @@ private[dynamodb] object CodecNavigator {
       idx += 1
     }
     if (error ne null) Left(error)
-    else Right(new Resolved(path, current, missingIsEmpty, omitsNone, missingIsNone, nullSentinel))
+    else Right(new Resolved(path, current, missingIsEmpty, omitsNone, missingIsNone, nullSentinel, aliasPaths))
   }
 }

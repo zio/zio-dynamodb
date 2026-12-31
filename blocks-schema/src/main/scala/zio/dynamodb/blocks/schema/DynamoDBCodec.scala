@@ -111,14 +111,15 @@ object DynamoDBCodec {
   // For a record field: `missingIsEmpty`, a missing attribute reads back as an empty collection (or as `None`, for an
   // optional one), so an empty set can be left out; `missingIsNone`, it reads back as `None` (an optional field with no
   // default, or a default of `None`); `omitsNone`, an update setting it to `None` removes the attribute, as `put`
-  // leaves it out.
+  // leaves it out; `aliases`, the older names (`@Modifier.alias`) the field is also read from.
   private[dynamodb] final class CodecAtSegment(
     val segment: Segment,
     val codec: DynamoDBCodec[Any],
     val missingIsEmpty: Boolean,
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
-    val nullSentinel: Boolean
+    val nullSentinel: Boolean,
+    val aliases: List[String]
   )
 
   private[dynamodb] sealed trait Segment
@@ -161,7 +162,8 @@ object DynamoDBCodec {
         missingIsEmpty = false,
         omitsNone = false,
         missingIsNone = false,
-        nullSentinel = false
+        nullSentinel = false,
+        aliases = Nil
       )
     )
 
@@ -171,7 +173,8 @@ object DynamoDBCodec {
     missingIsEmpty: Boolean,
     omitsNone: Boolean,
     missingIsNone: Boolean,
-    nullSentinel: Boolean
+    nullSentinel: Boolean,
+    aliases: List[String]
   ): Either[String, CodecAtSegment] =
     Right(
       new CodecAtSegment(
@@ -180,7 +183,8 @@ object DynamoDBCodec {
         missingIsEmpty,
         omitsNone,
         missingIsNone,
-        nullSentinel
+        nullSentinel,
+        aliases
       )
     )
 
