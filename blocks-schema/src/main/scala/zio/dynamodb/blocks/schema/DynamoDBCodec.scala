@@ -19,7 +19,7 @@ package zio.dynamodb.blocks.schema
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ DynamicOptic, DynamicValue, PrimitiveValue }
 import zio.dynamodb.DynamoDBError.DecodingError
-import zio.dynamodb.{ Decoder, Encoder, FromAttributeValue, Item, ToAttributeValue }
+import zio.dynamodb.{ AttributeValue, Decoder, Encoder, FromAttributeValue, Item, ToAttributeValue }
 
 /**
  * Encodes/decodes between `A` and [[zio.dynamodb.AttributeValue]] — produced by
@@ -100,11 +100,14 @@ object DynamoDBCodec {
   private[dynamodb] val doubleType  = 8
   private[dynamodb] val unitType    = 9
 
-  // For a record field: `missingIsNone`, a missing attribute reads back as `None` (an optional field with no default,
-  // or a default of `None`); `omitsNone`, an update setting it to `None` removes the attribute, as `put` leaves it out.
+  // For a record field: `missingIsEmpty`, a missing attribute reads back as an empty collection (or as `None`, for an
+  // optional one), so an empty set can be left out; `missingIsNone`, it reads back as `None` (an optional field with no
+  // default, or a default of `None`); `omitsNone`, an update setting it to `None` removes the attribute, as `put`
+  // leaves it out.
   private[dynamodb] final class CodecAtSegment(
     val segment: Segment,
     val codec: DynamoDBCodec[Any],
+    val missingIsEmpty: Boolean,
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
     val nullSentinel: Boolean
@@ -122,11 +125,27 @@ object DynamoDBCodec {
   private[dynamodb] def isEmptyOptional(value: Any, nullSentinel: Boolean): Boolean =
     if (nullSentinel) MaybeSupport.isAbsent(value.asInstanceOf[AnyRef]) else value == None
 
+  // DynamoDB can't store an empty set: a record field holding one is left out of the item instead.
+  private[dynamodb] def isEmptySet(av: AttributeValue): Boolean =
+    av match {
+      case s: AttributeValue.StringSet => s.value.isEmpty
+      case s: AttributeValue.NumberSet => s.value.isEmpty
+      case s: AttributeValue.BinarySet => s.value.isEmpty
+      case _                           => false
+    }
+
+  // For a value inside a list, map or tuple, where leaving an empty set out would lose an element or key.
+  private[dynamodb] def notEmptySet(av: AttributeValue): AttributeValue =
+    if (isEmptySet(av))
+      throw new IllegalArgumentException("DynamoDB can't store an empty set inside a list, map or tuple")
+    else av
+
   private[dynamodb] def codecAtSegment(segment: Segment, codec: DynamoDBCodec[_]): Either[String, CodecAtSegment] =
     Right(
       new CodecAtSegment(
         segment,
         codec.asInstanceOf[DynamoDBCodec[Any]],
+        missingIsEmpty = false,
         omitsNone = false,
         missingIsNone = false,
         nullSentinel = false
@@ -136,6 +155,7 @@ object DynamoDBCodec {
   private[dynamodb] def fieldCodecAt(
     name: String,
     codec: DynamoDBCodec[_],
+    missingIsEmpty: Boolean,
     omitsNone: Boolean,
     missingIsNone: Boolean,
     nullSentinel: Boolean
@@ -144,6 +164,7 @@ object DynamoDBCodec {
       new CodecAtSegment(
         Segment.Name(name),
         codec.asInstanceOf[DynamoDBCodec[Any]],
+        missingIsEmpty,
         omitsNone,
         missingIsNone,
         nullSentinel

@@ -103,6 +103,7 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     ) =
       at[Any](optic) { (p, c) =>
         c.encoder(value) match {
+          case s if DynamoDBCodec.isEmptySet(s)                                                              => Action.Failure(DdbExprInterpreter.emptySet(p))
           case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
           case other                                                                                         =>
             Action.Failure(
@@ -122,8 +123,14 @@ private[dynamodb] object DdbUpdateExprInterpreter {
             // same way. Only the empty value itself: a `Some(None)` also encodes to NULL, but `put` stores that as NULL.
             if (r.omitsNone && DynamoDBCodec.isEmptyOptional(value, r.nullSentinel)) RemoveAction(p)
             else
-              try SetAction(p, SetOperand.ValueOperand(r.codec.encoder(value)))
-              catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
+              try {
+                val av = r.codec.encoder(value)
+                if (!DynamoDBCodec.isEmptySet(av)) SetAction(p, SetOperand.ValueOperand(av))
+                // Only where a missing attribute reads back as empty: removing a list element or map value would lose
+                // it, and a field with a non-empty default would read back as that default.
+                else if (r.missingIsEmpty) RemoveAction(p)
+                else Action.Failure[From](DdbExprInterpreter.emptySet(p))
+              } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
           case Left(msg) => Action.Failure[From](new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetPath(optic, other)    =>
@@ -139,7 +146,11 @@ private[dynamodb] object DdbUpdateExprInterpreter {
           case (_, Left(msg))               => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
-        at(optic)((p, c) => SetAction(p, SetOperand.IfNotExists(p, c.encoder(v))))
+        at(optic) { (p, c) =>
+          val av = c.encoder(v)
+          if (DynamoDBCodec.isEmptySet(av)) Action.Failure(DdbExprInterpreter.emptySet(p))
+          else SetAction(p, SetOperand.IfNotExists(p, av))
+        }
       case DdbUpdateExpr.Remove(optic)            =>
         at(optic)((p, _) => RemoveAction(p))
       case DdbUpdateExpr.RemoveAt(optic, index)   =>
@@ -199,7 +210,8 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     val it                      = xs.iterator
     while (it.hasNext)
       DdbExprInterpreter.encode(c, p, it.next()) match {
-        case av: AttributeValue => encoded += av
+        case av: AttributeValue =>
+          if (DynamoDBCodec.isEmptySet(av)) problems = DdbExprInterpreter.emptySet(p) :: problems else encoded += av
         case problem            => problems = problem.asInstanceOf[Problem] :: problems
       }
     problems.reverse match {

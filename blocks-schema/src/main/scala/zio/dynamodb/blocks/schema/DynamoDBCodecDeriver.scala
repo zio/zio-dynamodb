@@ -598,11 +598,11 @@ class DynamoDBCodecDeriver private (
                 case DynamoDBCodec.objectType  =>
                   val v  = regs.getObject(offset)
                   val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(v)
-                  arr(idx) = av
+                  arr(idx) = DynamoDBCodec.notEmptySet(av)
                 case _                         =>
                   val v  = regs.getObject(offset)
                   val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(v)
-                  arr(idx) = av
+                  arr(idx) = DynamoDBCodec.notEmptySet(av)
               }
               idx += 1
             }
@@ -913,6 +913,7 @@ class DynamoDBCodecDeriver private (
                         ()
                       else {
                         val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
+                        if (!field.readsMissingAsEmpty && DynamoDBCodec.isEmptySet(av)) field.failEmptySet()
                         mapBuilder.addOne(avName, av)
                       }
 
@@ -1817,7 +1818,7 @@ class DynamoDBCodecDeriver private (
               while (it.hasNext) {
                 val el = it.next()
                 val av = elementCodec.asInstanceOf[DynamoDBCodec[Elem]].encoder(el)
-                avs(idx) = av
+                avs(idx) = DynamoDBCodec.notEmptySet(av)
                 idx += 1
               }
               AttributeValue.List(scala.collection.immutable.ArraySeq.unsafeWrapArray(avs))
@@ -1914,7 +1915,7 @@ class DynamoDBCodecDeriver private (
                   val key          = deconstructor.getKey(kv)
                   val value: Value = deconstructor.getValue(kv)
                   val keyVal       = keyEncoder.asInstanceOf[Key => AttributeValue.String](key)
-                  mapBuilder.addOne(keyVal, valueEncoder(value))
+                  mapBuilder.addOne(keyVal, DynamoDBCodec.notEmptySet(valueEncoder(value)))
                 }
                 AttributeValue.Map(mapBuilder.result)
               }
@@ -1956,8 +1957,8 @@ class DynamoDBCodecDeriver private (
                 val it  = deconstructor.deconstruct(m)
                 while (it.hasNext) {
                   val kv      = it.next()
-                  val keyAv   = keyEncoder(deconstructor.getKey(kv))
-                  val valueAv = valueEncoder(deconstructor.getValue(kv))
+                  val keyAv   = DynamoDBCodec.notEmptySet(keyEncoder(deconstructor.getKey(kv)))
+                  val valueAv = DynamoDBCodec.notEmptySet(valueEncoder(deconstructor.getValue(kv)))
                   val tupleAv = AttributeValue.List(
                     scala.collection.immutable.ArraySeq(keyAv, valueAv)
                   )
@@ -2473,6 +2474,14 @@ private final class FieldInfo(
       case Some(dv) => if (usesNullSentinel) MaybeSupport.isAbsent(dv.asInstanceOf[AnyRef]) else dv == None
       case _        => true
     })
+  // Whether a missing attribute reads back as an empty collection, or as `None`: only then can an empty set, which
+  // DynamoDB can't store, be left out of the item without changing what's read.
+  val readsMissingAsEmpty: Boolean                 =
+    readsMissingAsNone || ((emptyCollectionConstructor ne null) && (defaultValue match {
+      case Some(dv: Iterable[?]) => dv.isEmpty
+      case Some(_)               => false
+      case _                     => true
+    }))
   private[this] var name: String                   = null
   private[this] var nameKey: AttributeValue.String = null
   private[this] var codec: DynamoDBCodec[?]        = null
@@ -2489,6 +2498,11 @@ private final class FieldInfo(
   }
 
   def getName: String = name
+
+  def failEmptySet(): Nothing =
+    throw new IllegalArgumentException(
+      s"DynamoDB can't store an empty set, and field '$name' wouldn't read back as empty without one"
+    )
 
   def getNameKey: AttributeValue.String = nameKey
 
@@ -2582,6 +2596,7 @@ private object FieldCodecs {
           DynamoDBCodec.fieldCodecAt(
             fi.getName,
             fi.getCodec,
+            fi.readsMissingAsEmpty,
             omitsNone && fi.readsMissingAsNone,
             fi.readsMissingAsNone,
             fi.usesNullSentinel

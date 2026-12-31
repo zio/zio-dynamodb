@@ -27,11 +27,12 @@ import zio.dynamodb.blocks.schema.DynamoDBCodec
  */
 private[dynamodb] object CodecNavigator {
 
-  // `omitsNone` / `missingIsNone` / `nullSentinel`: as on `DynamoDBCodec.CodecAtSegment`, when the path ends exactly
-  // at a record field.
+  // As on `DynamoDBCodec.CodecAtSegment`: `missingIsEmpty` when the path ends at a record field or inside its value
+  // (e.g. `Some(...).value`), the other flags when it ends exactly at a record field.
   final class Resolved(
     val path: ProjectionExpression[_, _],
     val codec: DynamoDBCodec[Any],
+    val missingIsEmpty: Boolean,
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
     val nullSentinel: Boolean
@@ -42,6 +43,7 @@ private[dynamodb] object CodecNavigator {
     var current: DynamoDBCodec[Any]      = codec.asInstanceOf[DynamoDBCodec[Any]]
     val nodes                            = optic.nodes
     var error: String                    = null
+    var missingIsEmpty                   = false
     var omitsNone                        = false
     var missingIsNone                    = false
     var nullSentinel                     = false
@@ -59,11 +61,13 @@ private[dynamodb] object CodecNavigator {
             atSegment.segment match {
               case DynamoDBCodec.Segment.Name(name)   =>
                 path = ProjectionExpression.MapElement(path, name)
+                missingIsEmpty = atSegment.missingIsEmpty
                 omitsNone = atSegment.omitsNone
                 missingIsNone = atSegment.missingIsNone
                 nullSentinel = atSegment.nullSentinel
               case DynamoDBCodec.Segment.Index(index) =>
                 path = ProjectionExpression.ListElement(path, index)
+                missingIsEmpty = false
                 omitsNone = false
                 missingIsNone = false
                 nullSentinel = false
@@ -78,6 +82,7 @@ private[dynamodb] object CodecNavigator {
         }
       idx += 1
     }
-    if (error ne null) Left(error) else Right(new Resolved(path, current, omitsNone, missingIsNone, nullSentinel))
+    if (error ne null) Left(error)
+    else Right(new Resolved(path, current, missingIsEmpty, omitsNone, missingIsNone, nullSentinel))
   }
 }
