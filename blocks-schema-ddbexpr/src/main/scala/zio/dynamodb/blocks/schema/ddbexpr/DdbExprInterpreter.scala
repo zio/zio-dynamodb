@@ -80,23 +80,32 @@ private[dynamodb] object DdbExprInterpreter {
           encodeAll(r, rawValues) match {
             case failure: ConditionExpression[_] => failure.asInstanceOf[ConditionExpression[S]]
             case encoded                         =>
-              val values = encoded.asInstanceOf[Set[AttributeValue]]
-              val path   = r.path.asInstanceOf[ProjectionExpression[S, Any]]
+              val values  = encoded.asInstanceOf[Set[AttributeValue]]
+              val path    = r.path.asInstanceOf[ProjectionExpression[S, Any]]
+              val present =
+                if (values.exists(DynamoDBCodec.isEmptySet)) values.filterNot(DynamoDBCodec.isEmptySet) else values
               // Decided by the values themselves, not their encoding: a nested `Some(None)` also encodes to NULL but is
               // stored as NULL, and a field's own codec may write its empty value as something other than NULL.
-              val empty  = if (r.missingIsNone) emptyOptionalIn(rawValues, r) else null
-              if (empty eq null)
-                ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), values)
-              else {
+              val empty   = if (r.missingIsNone) emptyOptionalIn(rawValues, r) else null
+              if (empty ne null) {
                 val emptyAv = r.codec.encoder(empty)
-                val others  = values - emptyAv
+                val others  = present - emptyAv
+                // A `None` also matches a missing attribute, which is how an empty set is stored.
                 if (others.isEmpty) isNone(path, emptyAv)
                 else
                   ConditionExpression.Or(
                     ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), others),
                     isNone(path, emptyAv)
                   )
-              }
+              } else if (present eq values)
+                ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), values)
+              else if (!r.missingIsEmpty) ConditionExpression.Failure(emptySet(path))
+              else if (present.isEmpty) ConditionExpression.AttributeNotExists(path)
+              else
+                ConditionExpression.Or(
+                  ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path), present),
+                  ConditionExpression.AttributeNotExists(path)
+                )
           }
         }
 
@@ -137,7 +146,9 @@ private[dynamodb] object DdbExprInterpreter {
           r     <- at(ctx, elem.optic)
           codec <- path(ctx.elementCodec(r))
         } yield encode(codec, r.path, elem.element) match {
-          case av: AttributeValue => ConditionExpression.Contains(r.path.asInstanceOf[ProjectionExpression[S, Any]], av)
+          case av: AttributeValue =>
+            if (DynamoDBCodec.isEmptySet(av)) ConditionExpression.Failure(emptySet(r.path))
+            else ConditionExpression.Contains(r.path.asInstanceOf[ProjectionExpression[S, Any]], av)
           case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
         }
     }
@@ -220,6 +231,9 @@ private[dynamodb] object DdbExprInterpreter {
         "would give wrong results for negative values"
     )
 
+  private[ddbexpr] def emptySet(path: ProjectionExpression[_, _]): Problem =
+    new UnencodableValue(s"an empty set can't be used here for '$path': DynamoDB has no empty sets")
+
   // Both bounds are encoded before either is checked, so a range where both fail reports both.
   private def between[S](r: CodecNavigator.Resolved, lo: AnyRef, hi: AnyRef): ConditionExpression[S] =
     lo match {
@@ -263,14 +277,19 @@ private[dynamodb] object DdbExprInterpreter {
       }
     else
       encodeLiteral(dynValue, schema, r) match {
-        case av: AttributeValue =>
+        case av: AttributeValue if DynamoDBCodec.isEmptySet(av) =>
+          val path = r.path.asInstanceOf[ProjectionExpression[A, Any]]
+          if (!r.missingIsEmpty || isOrdering(op)) ConditionExpression.Failure(emptySet(path))
+          else if (op == DynamicSchemaExpr.RelationalOperator.Equal) ConditionExpression.AttributeNotExists(path)
+          else ConditionExpression.AttributeExists(path)
+        case av: AttributeValue                                 =>
           toRelational[A](
             ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]]),
             ConditionExpression.Operand.ValueOperand[A](av),
             op
           )
-        case problem            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        case problem                                            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
       }
 
   // For a record field where a missing attribute reads back as `None`, a `None` is stored either way: left out, or as

@@ -337,6 +337,23 @@ matches an attribute that's present and not `NULL`. For an `Option` field with n
 key, such as `Order.customerId.attributeExists`. A list element or map value that is itself an `Option` is always
 stored as `NULL` when it's `None`.
 
+DynamoDB can't store an empty set, so a `Set` field that's empty is left out of the item and reads back as empty.
+`set(Set.empty)` removes the attribute, `=== Set.empty` (and an `in` that lists one) matches a missing attribute, and
+`!= Set.empty` matches one that's present. `size === 0` never matches, since a missing attribute has no size. An
+`Option` field holding `Some(Set.empty)` is left out too, so it reads back as `None`.
+
+An empty set fails with an `UnencodableValue` problem, in a `put` as well as in conditions and updates, where leaving it
+out would change what's read back:
+
+- **inside a list, map or tuple**;
+- **in a field whose missing attribute doesn't read as empty**: one with a non-empty default, or, unless its default is
+  empty, one of a wrapper type over a `Set` or any under `withRequiredCollectionFields(true)`.
+
+`addSet`, `deleteFromSet` and `setIfNotExists` don't accept an empty set for any field.
+
+`=== None` and `=== Set.empty` also hold when what contains the field is missing: the item itself, a record that's
+`None`, or a sum type holding another case.
+
 The other condition operators, for `.where` and `.filter`:
 
 | Operator | Applies to | Example |
