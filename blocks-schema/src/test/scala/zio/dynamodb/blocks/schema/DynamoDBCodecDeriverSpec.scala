@@ -188,7 +188,6 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   case class WithEncodeTransient(id: String, @Modifier.encodeTransient() score: Int = 0)
   object WithEncodeTransient { implicit val schema: Schema[WithEncodeTransient] = Schema.derived }
 
-  // transientDefaultValue: field with default is omitted from DDB map when value == default
   case class WithDefault(id: String, count: Int = 0, tag: String = "untagged")
   object WithDefault { implicit val schema: Schema[WithDefault] = Schema.derived }
 
@@ -200,7 +199,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   object WithDefaultField { implicit val schema: Schema[WithDefaultField] = Schema.derived }
 
   // covers every primitive register type's default-value handling
-  // (FieldInfo.defaultEqualsValue / setMissingValueOrDefault), not just Int/String
+  // (FieldInfo.setMissingValueOrDefault), not just Int/String
   case class WithPrimitiveDefaults(
     id: String,
     longVal: Long = 100L,
@@ -330,7 +329,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
     adtDiscriminatorAndCaseNamingSuite,
     enumCaseNamingSuite,
     encodeTransientSuite,
-    transientDefaultValueSuite,
+    defaultValueEncodeSuite,
     defaultValueDecodeSuite,
     primitiveDefaultsSuite,
     emptyCollectionSuite,
@@ -1262,39 +1261,12 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
       }
     )
 
-  // ---- transientDefaultValue ---------------------------------------------
+  // ---- fields equal to their default --------------------------------------
 
-  private val transientDefaultValueSuite =
-    suite("transientDefaultValue: fields at their default value are omitted")(
-      test("count at default (0) is omitted from encoded Map") {
-        val deriver = DynamoDBCodecDeriver.withTransientDefaultValue(transientDefaultValue = true)
-        val codec   = WithDefault.schema.deriving(deriver).derive
-        assert(codec.encoder(WithDefault("a", count = 0, tag = "custom")))(
-          isSubtype[AttributeValue.Map](hasField("value", _.value, !hasKey(AttributeValue.String("count"))))
-        )
-      },
-      test("tag at default ('untagged') is omitted from encoded Map") {
-        val deriver = DynamoDBCodecDeriver.withTransientDefaultValue(transientDefaultValue = true)
-        val codec   = WithDefault.schema.deriving(deriver).derive
-        assert(codec.encoder(WithDefault("a", count = 5, tag = "untagged")))(
-          isSubtype[AttributeValue.Map](hasField("value", _.value, !hasKey(AttributeValue.String("tag"))))
-        )
-      },
-      test("count NOT at default is still written") {
-        val deriver = DynamoDBCodecDeriver.withTransientDefaultValue(transientDefaultValue = true)
-        val codec   = WithDefault.schema.deriving(deriver).derive
-        assert(codec.encoder(WithDefault("a", count = 7, tag = "untagged")))(
-          isSubtype[AttributeValue.Map](
-            hasField[AttributeValue.Map, Option[AttributeValue]](
-              "value",
-              _.value.get(AttributeValue.String("count")),
-              isSome(equalTo(AttributeValue.Number(7)))
-            )
-          )
-        )
-      },
-      test("default false: all fields written even at default") {
-        val codec = codecFor[WithDefault] // transientDefaultValue = false by default
+  private val defaultValueEncodeSuite =
+    suite("a field equal to its schema default")(
+      test("is written, so conditions and updates can use it") {
+        val codec = codecFor[WithDefault]
         assert(codec.encoder(WithDefault("a")))(
           isSubtype[AttributeValue.Map](
             hasField("value", _.value.keys.map(_.value).toSet, equalTo(Set("id", "count", "tag")))
@@ -1333,32 +1305,10 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   // ---- default-value handling across every primitive register type --------
   //
   // The suites above only exercise Int/String defaults. FieldInfo dispatches
-  // on register type for both defaultEqualsValue (encode-side omission check)
-  // and setMissingValueOrDefault (decode-side fallback) with a case per
-  // primitive type, so cover Long/Boolean/Byte/Char/Short/Float/Double too.
+  // on register type in setMissingValueOrDefault (decode-side fallback) with a
+  // case per primitive type, so cover Long/Boolean/Byte/Char/Short/Float/Double too.
 
   private val primitiveDefaultsSuite = suite("default-value handling for every primitive type")(
-    test("all primitive-default fields are omitted when equal to their defaults") {
-      val deriver = DynamoDBCodecDeriver.withTransientDefaultValue(transientDefaultValue = true)
-      val codec   = WithPrimitiveDefaults.schema.deriving(deriver).derive
-      assert(codec.encoder(WithPrimitiveDefaults("a")))(
-        isSubtype[AttributeValue.Map](hasField("value", _.value.keys.map(_.value).toSet, equalTo(Set("id"))))
-      )
-    },
-    test("all primitive-default fields are written when not at their defaults") {
-      val deriver = DynamoDBCodecDeriver.withTransientDefaultValue(transientDefaultValue = true)
-      val codec   = WithPrimitiveDefaults.schema.deriving(deriver).derive
-      val value   = WithPrimitiveDefaults("a", 200L, false, 2, 'y', 20, 9.5f, 8.5)
-      assert(codec.encoder(value))(
-        isSubtype[AttributeValue.Map](
-          hasField(
-            "value",
-            _.value.keys.map(_.value).toSet,
-            equalTo(Set("id", "longVal", "boolVal", "byteVal", "charVal", "shortVal", "floatVal", "doubleVal"))
-          )
-        )
-      )
-    },
     test("decoding an item missing every primitive-default field uses each schema default") {
       val codec  = codecFor[WithPrimitiveDefaults]
       val stored = AttributeValue.Map(Map(AttributeValue.String("id") -> AttributeValue.String("a")))
