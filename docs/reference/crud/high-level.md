@@ -376,12 +376,19 @@ import zio.dynamodb.blocks.schema.ddbexpr.dsl.*
 
 case class Player(id: String, score: Int = 0) derives Schema
 object Player extends CompanionOptics[Player] {
+  val id: Lens[Player, String] = $(_.id)
   val score: Lens[Player, Int] = $(_.score)
 }
 
-val lowScore = Player.score.attributeNotExists || Player.score < 10
-val addPoint = Player.score.add(1) // a missing number counts as 0
+val lowScore         = Player.score.attributeNotExists || Player.score < 10
+val existingLowScore = Player.id.attributeExists && lowScore // for a write's `.where`
+val addPoint         = Player.score.add(1)                   // a missing number counts as 0
 ```
+
+- **In a write's `.where`, check the key too,** as `existingLowScore` does. `attributeNotExists` also holds when there's no
+  item at all, so an `update` with `lowScore` alone would create one.
+- **`add` counts a missing number as 0, not as the field's default,** so it's only right for a default of 0. For
+  `credits: Int = 100`, run an update with `setIfNotExists(100)` first, then a separate one with `increment(1)`.
 
 `put` writes every field that equals its default, so only items written without the field are affected.
 
