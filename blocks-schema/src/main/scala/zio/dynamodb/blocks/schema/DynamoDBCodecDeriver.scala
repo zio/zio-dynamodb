@@ -1290,6 +1290,13 @@ class DynamoDBCodecDeriver private (
                             Left(DecodingError.missingField(fieldName))
                         }
 
+                      case name: AttributeValue.String if enumValuesAsStrings =>
+                        CaseCodecs.decodeName(
+                          name,
+                          caseMap.get(name.value),
+                          AttributeValue.Map(JMapView.hash.single(discriminatorFieldName, name))
+                        )
+
                       case av =>
                         Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
@@ -1301,20 +1308,31 @@ class DynamoDBCodecDeriver private (
             case DiscriminatorKind.None =>
               Lazy {
                 val codecs = Array.newBuilder[DynamoDBCodec[?]]
+                val map    = new java.util.HashMap[String, CaseLeafInfo](cases.length)
 
                 def getInfos(cases: IndexedSeq[Term[F, A, ?]]): Array[CaseInfo] = {
                   val len   = cases.length
                   val infos = new Array[CaseInfo](len)
                   var idx   = 0
                   while (idx < len) {
-                    val caseReflect = cases(idx).value
+                    val case_       = cases(idx)
+                    val caseReflect = case_.value
                     infos(idx) = if (caseReflect.isVariant) {
                       val caseVariant = caseReflect.asVariant.get.asInstanceOf[Reflect.Variant[F, A]]
                       new CaseNodeInfo(discriminator(caseReflect), getInfos(caseVariant.cases))
                     } else {
-                      val codec = D.instance(caseReflect.metadata).force
+                      val codec        = D.instance(caseReflect.metadata).force
                       codecs.addOne(codec)
-                      new CaseLeafInfo(codec, Nil)
+                      val caseLeafInfo = new CaseLeafInfo(codec, Nil)
+                      var name: String = null
+                      case_.modifiers.foreach {
+                        case m: Modifier.rename => if (name eq null) name = m.name
+                        case m: Modifier.alias  => map.put(m.name, caseLeafInfo)
+                        case _                  =>
+                      }
+                      if (name eq null) name = resolvedCaseNameMapper(case_.name)
+                      map.put(name, caseLeafInfo)
+                      caseLeafInfo
                     }
                     idx += 1
                   }
@@ -1349,10 +1367,14 @@ class DynamoDBCodecDeriver private (
                         idx += 1
                       }
 
-                      if (rtrn eq null)
-                        Left(DecodingError.failure("matches none of the cases"))
+                      if (rtrn ne null) rtrn
                       else
-                        rtrn
+                        av match {
+                          case name: AttributeValue.String if enumValuesAsStrings && map.containsKey(name.value) =>
+                            CaseCodecs.decodeName(name, map.get(name.value), AttributeValue.Map.empty)
+                          case _                                                                                 =>
+                            Left(DecodingError.failure("matches none of the cases"))
+                        }
                     }
                 }
               }
@@ -1411,7 +1433,7 @@ class DynamoDBCodecDeriver private (
 
                   override def decoder: Decoder[A] = { (avKeyMap: AttributeValue) =>
                     avKeyMap match {
-                      case AttributeValue.Map(m) =>
+                      case AttributeValue.Map(m)                              =>
                         if (m.size == 1) {
                           val (key, avInner) = m.head
                           val caseLeafInfo   = caseMap.get(key.value)
@@ -1429,7 +1451,9 @@ class DynamoDBCodecDeriver private (
                               s"a variant is stored as a Map with one entry, found ${m.size} entries"
                             )
                           )
-                      case av                    =>
+                      case name: AttributeValue.String if enumValuesAsStrings =>
+                        CaseCodecs.decodeName(name, caseMap.get(name.value), AttributeValue.Map.empty)
+                      case av                                                 =>
                         Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
                   }.asInstanceOf[Decoder[A]]
@@ -2664,6 +2688,20 @@ private object FieldCodecs {
 // The codec at each case of a variant codec. Nested sealed traits are flattened into their leaf cases on
 // the wire, so naming one adds no segment; a leaf case adds `segment(leaf)`. Built once, as for records.
 private object CaseCodecs {
+  // While no case of a sealed trait had fields, a case was stored as its bare name. It holds no fields, so it's read as
+  // the case with none stored: a field added since then takes its default, or is reported as missing.
+  def decodeName[A](
+    name: AttributeValue.String,
+    leaf: CaseLeafInfo,
+    noFields: AttributeValue.Map
+  ): Either[DecodingError, A] =
+    if (leaf eq null) Left(DecodingError.failure(s"unknown case '${name.value}'"))
+    else
+      leaf.codec.asInstanceOf[DynamoDBCodec[A]].decoder(noFields) match {
+        case Left(e) => Left(e.atName(name.value))
+        case right   => right
+      }
+
   def index(
     caseMap: java.util.HashMap[String, CaseLeafInfo],
     self: DynamoDBCodec[_],
