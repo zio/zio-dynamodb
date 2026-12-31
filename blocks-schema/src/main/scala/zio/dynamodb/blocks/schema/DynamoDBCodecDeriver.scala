@@ -16,6 +16,7 @@
 
 package zio.dynamodb.blocks.schema
 
+import scala.util.control.NonFatal
 import zio.blocks.chunk.{ Chunk, ChunkBuilder }
 import zio.blocks.docs.Doc
 import zio.blocks.schema._
@@ -534,7 +535,7 @@ class DynamoDBCodecDeriver private (
             idx += 1
           }
         }
-        new DerivedCodec[A] {
+        new NonSetCodec[A] {
           private[this] val deconstructor    = recordBinding.deconstructor
           private[this] val constructor      = recordBinding.constructor
           private[this] val usedRegisters    = offset
@@ -818,7 +819,7 @@ class DynamoDBCodecDeriver private (
           }
           val rejectExtra                          = rejectExtraFields || modifiers.exists(_.isInstanceOf[Modifier.noExtraFields])
 
-          new DerivedCodec[A] {
+          new NonSetCodec[A] {
             override val recordFieldNames: Chunk[String]                                    =
               Chunk.fromArray(fieldInfos.filter(_.nonTransient).flatMap(fi => fi.getName +: fi.aliasNames))
             override val recordFieldNameMap: scala.collection.immutable.Map[String, String] =
@@ -913,7 +914,8 @@ class DynamoDBCodecDeriver private (
                         ()
                       else {
                         val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
-                        if (!field.readsMissingAsEmpty && DynamoDBCodec.isEmptySet(av)) field.failEmptySet()
+                        if (field.mayBeEmptySet && DynamoDBCodec.isEmptySet(av) && !field.readsMissingAsEmpty)
+                          field.failEmptySet()
                         mapBuilder.addOne(avName, av)
                       }
 
@@ -1481,7 +1483,7 @@ class DynamoDBCodecDeriver private (
               while (it.hasNext)
                 codec.encoder(it.next()) match {
                   case AttributeValue.String(s) => sb.addOne(s)
-                  case _                        =>
+                  case other                    => DynamoDBCodec.wrongSetElement("String", other)
                 }
               AttributeValue.StringSet(sb.result())
             }
@@ -1538,7 +1540,7 @@ class DynamoDBCodecDeriver private (
                 while (it.hasNext)
                   codec.encoder(it.next()) match {
                     case AttributeValue.Number(bd) => sb.addOne(bd)
-                    case _                         =>
+                    case other                     => DynamoDBCodec.wrongSetElement("Number", other)
                   }
                 AttributeValue.NumberSet(sb.result())
               }
@@ -1605,7 +1607,7 @@ class DynamoDBCodecDeriver private (
               while (it.hasNext)
                 codec.encoder(it.next()) match {
                   case AttributeValue.Number(bd) => sb.addOne(bd)
-                  case _                         =>
+                  case other                     => DynamoDBCodec.wrongSetElement("Number", other)
                 }
               AttributeValue.NumberSet(sb.result())
             }
@@ -1797,7 +1799,8 @@ class DynamoDBCodecDeriver private (
               }
           }
         } else {
-          new DerivedCodec[Col[Elem]] {
+          new NonSetCodec[Col[Elem]] {
+            private[this] val checkElements                 = elementCodec.mayWriteEmptySet
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, elementCodec)
             override private[dynamodb] def codecAt(
@@ -1818,7 +1821,7 @@ class DynamoDBCodecDeriver private (
               while (it.hasNext) {
                 val el = it.next()
                 val av = elementCodec.asInstanceOf[DynamoDBCodec[Elem]].encoder(el)
-                avs(idx) = DynamoDBCodec.notEmptySet(av)
+                avs(idx) = if (checkElements) DynamoDBCodec.notEmptySet(av) else av
                 idx += 1
               }
               AttributeValue.List(scala.collection.immutable.ArraySeq.unsafeWrapArray(avs))
@@ -1884,7 +1887,8 @@ class DynamoDBCodecDeriver private (
             false
 
         if (isNativeMap)
-          new DerivedCodec[Map[Key, Value]] {
+          new NonSetCodec[Map[Key, Value]]  {
+            private[this] val checkValues                   = valueCodec.mayWriteEmptySet
             private[this] lazy val valuesCodecAt            =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, valueCodec)
             override private[dynamodb] def codecAt(
@@ -1915,7 +1919,8 @@ class DynamoDBCodecDeriver private (
                   val key          = deconstructor.getKey(kv)
                   val value: Value = deconstructor.getValue(kv)
                   val keyVal       = keyEncoder.asInstanceOf[Key => AttributeValue.String](key)
-                  mapBuilder.addOne(keyVal, DynamoDBCodec.notEmptySet(valueEncoder(value)))
+                  val av           = valueEncoder(value)
+                  mapBuilder.addOne(keyVal, if (checkValues) DynamoDBCodec.notEmptySet(av) else av)
                 }
                 AttributeValue.Map(mapBuilder.result)
               }
@@ -2081,14 +2086,14 @@ class DynamoDBCodecDeriver private (
   }
 
   private[this] val stringCodec: DynamoDBCodec[String] =
-    new DerivedCodec[String] {
+    new NonSetCodec[String] {
       override def encoder: Encoder[String] =
         a => AttributeValue.String(a.toString)
 
       override def decoder: Decoder[String] = ValueDecoding.string(_)
     }
 
-  private[this] val intCodec: DynamoDBCodec[Int] = new DerivedCodec[Int] {
+  private[this] val intCodec: DynamoDBCodec[Int] = new NonSetCodec[Int] {
     override private[dynamodb] val valueType: Int = DynamoDBCodec.intType
     override def encoder: Encoder[Int]            =
       (a: Int) => AttributeValue.Number(BigDecimal.valueOf(a.toLong))
@@ -2096,7 +2101,7 @@ class DynamoDBCodecDeriver private (
     override def decoder: Decoder[Int] = ValueDecoding.int(_)
   }
 
-  private[this] val longCodec: DynamoDBCodec[Long] = new DerivedCodec[Long] {
+  private[this] val longCodec: DynamoDBCodec[Long] = new NonSetCodec[Long] {
     override private[dynamodb] val valueType: Int = DynamoDBCodec.longType
     override def encoder: Encoder[Long]           = { (a: Long) =>
       AttributeValue.Number(BigDecimal.valueOf(a))
@@ -2106,7 +2111,7 @@ class DynamoDBCodecDeriver private (
   }
 
   private[this] val unitCodec: DynamoDBCodec[Unit] =
-    new DerivedCodec[Unit] {
+    new NonSetCodec[Unit] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.unitType
       override def encoder: Encoder[Unit]           = _ => AttributeValue.Map.empty
       override def decoder: Decoder[Unit]           = {
@@ -2118,7 +2123,7 @@ class DynamoDBCodecDeriver private (
     }
 
   private[this] val booleanCodec: DynamoDBCodec[Boolean] =
-    new DerivedCodec[Boolean] {
+    new NonSetCodec[Boolean] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.booleanType
       override def encoder: Encoder[Boolean]        = b => AttributeValue.Bool(b)
       override def decoder: Decoder[Boolean]        = ValueDecoding.boolean(_)
@@ -2128,7 +2133,7 @@ class DynamoDBCodecDeriver private (
     schema1ByteCompat match {
       case Schema1Compat.ReadNewWriteNew =>
         // Default: encode as Number, decode Number only.
-        new DerivedCodec[Byte] {
+        new NonSetCodec[Byte] {
           override private[dynamodb] val valueType: Int = DynamoDBCodec.byteType
           override def encoder: Encoder[Byte]           = b => AttributeValue.Number(BigDecimal.valueOf(b.toLong))
           override def decoder: Decoder[Byte]           = {
@@ -2140,7 +2145,7 @@ class DynamoDBCodecDeriver private (
         // ReadBothWriteOld / ReadBothWriteNew — legacy stores a standalone Byte as a
         // single-byte AttributeValue.Binary (zio-schema 1.x's StandardType.ByteType mapping).
         val writeLegacy = schema1ByteCompat == Schema1Compat.ReadBothWriteOld
-        new DerivedCodec[Byte] {
+        new NonSetCodec[Byte] {
           override private[dynamodb] val valueType: Int                = DynamoDBCodec.byteType
           override private[dynamodb] def storesNumberAsBinary: Boolean = writeLegacy
           override def encoder: Encoder[Byte]                          =
@@ -2158,28 +2163,28 @@ class DynamoDBCodecDeriver private (
     }
 
   private[this] val shortCodec: DynamoDBCodec[Short] =
-    new DerivedCodec[Short] {
+    new NonSetCodec[Short] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.shortType
       override def encoder: Encoder[Short]          = s => AttributeValue.Number(BigDecimal.valueOf(s.toLong))
       override def decoder: Decoder[Short]          = ValueDecoding.short(_)
     }
 
   private[this] val floatCodec: DynamoDBCodec[Float] =
-    new DerivedCodec[Float] {
+    new NonSetCodec[Float] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.floatType
       override def encoder: Encoder[Float]          = f => AttributeValue.Number(DynamoDBCodecDeriver.finiteFloat(f))
       override def decoder: Decoder[Float]          = ValueDecoding.float(_)
     }
 
   private[this] val doubleCodec: DynamoDBCodec[Double] =
-    new DerivedCodec[Double] {
+    new NonSetCodec[Double] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.doubleType
       override def encoder: Encoder[Double]         = d => AttributeValue.Number(DynamoDBCodecDeriver.finiteDouble(d))
       override def decoder: Decoder[Double]         = ValueDecoding.double(_)
     }
 
   private[this] val charCodec: DynamoDBCodec[Char] =
-    new DerivedCodec[Char] {
+    new NonSetCodec[Char] {
       override private[dynamodb] val valueType: Int = DynamoDBCodec.charType
       override def encoder: Encoder[Char]           = c => AttributeValue.String(c.toString)
       override def decoder: Decoder[Char]           = {
@@ -2191,13 +2196,13 @@ class DynamoDBCodecDeriver private (
     }
 
   private[this] val bigIntCodec: DynamoDBCodec[BigInt] =
-    new DerivedCodec[BigInt] {
+    new NonSetCodec[BigInt] {
       override def encoder: Encoder[BigInt] = bi => AttributeValue.Number(BigDecimal(bi))
       override def decoder: Decoder[BigInt] = ValueDecoding.bigInt(_)
     }
 
   private[this] val bigDecimalCodec: DynamoDBCodec[BigDecimal] =
-    new DerivedCodec[BigDecimal] {
+    new NonSetCodec[BigDecimal] {
       override def encoder: Encoder[BigDecimal] = bd => AttributeValue.Number(bd)
       override def decoder: Decoder[BigDecimal] = ValueDecoding.bigDecimal(_)
     }
@@ -2207,7 +2212,7 @@ class DynamoDBCodecDeriver private (
     encode: A => String,
     decode: String => A
   ): DynamoDBCodec[A] =
-    new DerivedCodec[A] {
+    new NonSetCodec[A] {
       override def encoder: Encoder[A] = a => AttributeValue.String(encode(a))
       override def decoder: Decoder[A] = ValueDecoding.parsed(_, typeName, decode)
     }
@@ -2299,7 +2304,7 @@ class DynamoDBCodecDeriver private (
     schema1YearCompat match {
       case Schema1Compat.ReadNewWriteNew =>
         // Default: encode as Number, decode Number only.
-        new DerivedCodec[Year] {
+        new NonSetCodec[Year] {
           override def encoder: Encoder[Year] = y => AttributeValue.Number(BigDecimal.valueOf(y.getValue.toLong))
           override def decoder: Decoder[Year] = {
             case AttributeValue.Number(bd) => numberAsYear(bd)
@@ -2314,7 +2319,7 @@ class DynamoDBCodecDeriver private (
           .appendValue(ChronoField.YEAR, 4, 10, SignStyle.EXCEEDS_PAD)
           .toFormatter()
         val writeLegacy = schema1YearCompat == Schema1Compat.ReadBothWriteOld
-        new DerivedCodec[Year] {
+        new NonSetCodec[Year] {
           override def encoder: Encoder[Year] =
             if (writeLegacy) y => AttributeValue.String(fmt.format(y))
             else y => AttributeValue.Number(BigDecimal.valueOf(y.getValue.toLong))
@@ -2453,6 +2458,16 @@ class DynamoDBCodecDeriver private (
 private object FieldInfo {
   // A marker compared by reference, never decoded: nothing else holds this instance.
   val UnderSeveralNames: AttributeValue = AttributeValue.String("")
+
+  // Set while a field's default is being encoded to see whether it's an empty set.
+  private val encodingDefault: ThreadLocal[java.lang.Boolean] = new ThreadLocal
+
+  private def writesEmptySet(codec: DynamoDBCodec[Any], default: Any): Boolean = {
+    encodingDefault.set(java.lang.Boolean.TRUE)
+    try DynamoDBCodec.isEmptySet(codec.encoder(default))
+    catch { case NonFatal(_) => false }
+    finally encodingDefault.remove()
+  }
 }
 
 private final class FieldInfo(
@@ -2469,22 +2484,34 @@ private final class FieldInfo(
 
   // Whether a missing attribute reads back as `None`: an optional field with no default, or a default of `None`. Only
   // then can `None` be left out of the item; a field defaulting to `Some(...)` would read back as that default.
-  val readsMissingAsNone: Boolean                  =
+  val readsMissingAsNone: Boolean                     =
     isOptional && (defaultValue match {
       case Some(dv) => if (usesNullSentinel) MaybeSupport.isAbsent(dv.asInstanceOf[AnyRef]) else dv == None
       case _        => true
     })
-  // Whether a missing attribute reads back as an empty collection, or as `None`: only then can an empty set, which
-  // DynamoDB can't store, be left out of the item without changing what's read.
-  val readsMissingAsEmpty: Boolean                 =
-    readsMissingAsNone || ((emptyCollectionConstructor ne null) && (defaultValue match {
-      case Some(dv: Iterable[?]) => dv.isEmpty
-      case Some(_)               => false
-      case _                     => true
-    }))
-  private[this] var name: String                   = null
-  private[this] var nameKey: AttributeValue.String = null
-  private[this] var codec: DynamoDBCodec[?]        = null
+  // Whether a missing attribute reads back as an empty set would, or as `None`: only then can an empty set, which
+  // DynamoDB can't store, be left out of the item. A default is what's read, whatever the field's type, so it decides.
+  // A default can hold the record it belongs to, so encoding it can ask about the same field again, which a lazy val
+  // can't handle. That only happens inside a record, and a default that writes a record doesn't write a set, so the
+  // answer there is no, and isn't kept.
+  private[this] var missingAsEmpty: java.lang.Boolean = null
+  def readsMissingAsEmpty: Boolean                    = {
+    val known = missingAsEmpty // read once: threads can share a codec, and at worst each works the answer out
+    if (known ne null) known.booleanValue
+    else if (FieldInfo.encodingDefault.get ne null) false
+    else {
+      val answer = readsMissingAsNone || (defaultValue match {
+        case Some(dv) => FieldInfo.writesEmptySet(codec.asInstanceOf[DynamoDBCodec[Any]], dv)
+        case _        => emptyCollectionConstructor ne null
+      })
+      missingAsEmpty = answer
+      answer
+    }
+  }
+  private[this] var name: String                      = null
+  private[this] var nameKey: AttributeValue.String    = null
+  private[this] var codec: DynamoDBCodec[?]           = null
+  var mayBeEmptySet: Boolean                          = true
 
   // The key is built once here rather than on every encode and decode.
   def setName(name: String): Unit = {
@@ -2548,7 +2575,10 @@ private final class FieldInfo(
       .map(_.value)
       .mkString("stored under more than one of its names: '", "', '", "'")
 
-  def setCodec(codec: DynamoDBCodec[?]): Unit = this.codec = codec
+  def setCodec(codec: DynamoDBCodec[?]): Unit = {
+    this.codec = codec
+    this.mayBeEmptySet = codec.mayWriteEmptySet
+  }
 
   def getCodec: DynamoDBCodec[?] = codec
 

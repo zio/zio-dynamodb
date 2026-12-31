@@ -346,8 +346,8 @@ An empty set fails with an `UnencodableValue` problem, in a `put` as well as in 
 out would change what's read back:
 
 - **inside a list, map or tuple**;
-- **in a field whose missing attribute doesn't read as empty**: one with a non-empty default, one of a wrapper type over a
-  `Set`, or any under `withRequiredCollectionFields(true)`.
+- **in a field whose missing attribute doesn't read as empty**: one with a non-empty default, or, unless its default is
+  empty, one of a wrapper type over a `Set` or any under `withRequiredCollectionFields(true)`.
 
 `addSet`, `deleteFromSet` and `setIfNotExists` don't accept an empty set for any field.
 

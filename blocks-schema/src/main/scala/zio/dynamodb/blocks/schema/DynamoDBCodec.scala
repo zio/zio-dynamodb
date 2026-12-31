@@ -38,6 +38,9 @@ abstract class DynamoDBCodec[A] {
    */
   private[dynamodb] def storesNumberAsBinary: Boolean = false
 
+  // False only for a codec that always writes some other type, so the encoders around it can skip the empty-set check.
+  private[dynamodb] def mayWriteEmptySet: Boolean = true
+
   def encoder: Encoder[A]
   def decoder: Decoder[A]
 
@@ -86,6 +89,11 @@ abstract class DynamoDBCodec[A] {
 // Every codec `DynamoDBCodecDeriver` builds, so a `Table` can tell a derived codec, which can be navigated,
 // from a hand-written one, which can't.
 private[dynamodb] abstract class DerivedCodec[A] extends DynamoDBCodec[A]
+
+// A derived codec that never writes a DynamoDB set: a scalar, record, tuple, list or map.
+private[dynamodb] abstract class NonSetCodec[A] extends DerivedCodec[A] {
+  override private[dynamodb] def mayWriteEmptySet: Boolean = false
+}
 
 /** `valueType` tag constants used internally to dispatch on a field's primitive register type without boxing. */
 object DynamoDBCodec {
@@ -139,6 +147,11 @@ object DynamoDBCodec {
     if (isEmptySet(av))
       throw new IllegalArgumentException("DynamoDB can't store an empty set inside a list, map or tuple")
     else av
+
+  private[dynamodb] def wrongSetElement(expected: String, av: AttributeValue): Nothing =
+    throw new IllegalArgumentException(
+      s"a DynamoDB ${expected}Set can only hold ${expected}s, but its element codec wrote a ${av.typeName}"
+    )
 
   private[dynamodb] def codecAtSegment(segment: Segment, codec: DynamoDBCodec[_]): Either[String, CodecAtSegment] =
     Right(

@@ -16,8 +16,10 @@
 
 package zio.dynamodb
 
+import zio.{ durationInt, ZIO }
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ CompanionOptics, Lens, Optional, Schema }
+import zio.blocks.schema.json.DiscriminatorKind
 import zio.dynamodb.DynamoDBError.QueryBuilderError.UnencodableValue
 import zio.dynamodb.blocks.schema.{ DynamoDBCodec, DynamoDBCodecDeriver, Schema1Compat }
 import zio.dynamodb.blocks.schema.ddbexpr.{ DdbExpr, DdbExprInterpreter, DdbUpdateExpr, DdbUpdateExprInterpreter }
@@ -62,16 +64,76 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Tags] = Schema[Set[String]].transform[Tags](Tags(_), _.value)
   }
 
-  // Fields where a missing attribute doesn't read back as an empty set, and one (`groups`) where it does.
-  final case class User(id: String, wrapped: Tags, roles: Set[String] = Set("reader"), groups: Set[String] = Set.empty)
+  // Fields where a missing attribute doesn't read back as an empty set, and ones with an empty default, where it does.
+  final case class User(
+    id: String,
+    wrapped: Tags,
+    plain: Set[String],
+    roles: Set[String] = Set("reader"),
+    groups: Set[String] = Set.empty,
+    labels: Tags = Tags(Set.empty),
+    maybe: Option[Set[String]] = Some(Set.empty)
+  )
   object User extends CompanionOptics[User] {
-    implicit val schema: Schema[User]   = Schema.derived
-    val wrapped: Lens[User, Tags]       = $(_.wrapped)
-    val roles: Lens[User, Set[String]]  = $(_.roles)
-    val groups: Lens[User, Set[String]] = $(_.groups)
+    implicit val schema: Schema[User]          = Schema.derived
+    val wrapped: Lens[User, Tags]              = $(_.wrapped)
+    val plain: Lens[User, Set[String]]         = $(_.plain)
+    val labels: Lens[User, Tags]               = $(_.labels)
+    val maybe: Lens[User, Option[Set[String]]] = $(_.maybe)
+    val roles: Lens[User, Set[String]]         = $(_.roles)
+    val groups: Lens[User, Set[String]]        = $(_.groups)
   }
 
-  private val user = User("u1", Tags(Set("a")))
+  private val user = User("u1", Tags(Set("a")), Set("a"))
+
+  // An empty set, a wrapped one and Some(Set.empty), each the field's default: left out by `put`, and read back.
+  private def emptyDefaults(name: String, deriver: DynamoDBCodecDeriver) =
+    test(s"an empty default is fine $name") {
+      val users   = User.schema.deriving(deriver).derive
+      val stored  = users.toItem(user).map.filterNot { case (_, av) => DynamoDBCodec.isEmptySet(av) }
+      val updates = List(User.groups.set(none), User.labels.set(Tags(none)), User.maybe.set(Some(none)))
+      assert(users.fromItem(Item(stored)))(isRight(equalTo(user))) &&
+      assert(stored.keySet)(equalTo(Set("id", "wrapped", "plain", "roles"))) &&
+      assert(updates.map(DdbUpdateExprInterpreter.toAction(_, users)))(
+        forall(isSubtype[UpdateExpression.Action.RemoveAction[User]](anything))
+      )
+    }
+
+  final case class Codes(codes: Set[Int], names: Set[String])
+  object Codes {
+    implicit val schema: Schema[Codes] = Schema.derived
+  }
+
+  // A field whose default holds the same record, with the same field empty.
+  sealed trait Node
+  final case class Leaf(value: Set[String])                     extends Node
+  final case class Branch(node: Node = Branch(Leaf(Set.empty))) extends Node
+  object Leaf {
+    implicit val schema: Schema[Leaf] = Schema[Set[String]].transform[Leaf](Leaf(_), _.value)
+  }
+  object Node {
+    implicit val schema: Schema[Node] = Schema.derived
+  }
+
+  private val intAsString: DynamoDBCodec[Int]     = new DynamoDBCodec[Int] {
+    def encoder: Encoder[Int] = i => AttributeValue.String(i.toString)
+    def decoder: Decoder[Int] = _ => Right(0)
+  }
+  private val stringAsNull: DynamoDBCodec[String] = new DynamoDBCodec[String] {
+    def encoder: Encoder[String] = _ => AttributeValue.Null
+    def decoder: Decoder[String] = _ => Right("")
+  }
+
+  private def wrongElement(name: String, value: Codes) =
+    test(name) {
+      val codec   = Codes.schema
+        .deriving(DynamoDBCodecDeriver)
+        .instance(Schema[Int].reflect.typeId, intAsString)
+        .instance(Schema[String].reflect.typeId, stringAsNull)
+        .derive
+      val encoded = Try(codec.encoder(value)).toEither
+      assert(encoded)(isLeft(isSubtype[IllegalArgumentException](hasMessage(containsString("element codec wrote")))))
+    }
 
   private def refusedForUser(name: String, deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver)(
     update: DdbUpdateExpr[User],
@@ -179,24 +241,33 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
       refusedForUser(
         "under withRequiredCollectionFields(true)",
         DynamoDBCodecDeriver.withRequiredCollectionFields(true)
-      )(User.groups.set(none), User.groups === none),
+      )(User.plain.set(none), User.plain === none),
       encodeFails("put, with a non-empty default")(user.copy(roles = none)),
       encodeFails("put, of a wrapper type")(user.copy(wrapped = Tags(none))),
       encodeFails(
         "put, under withRequiredCollectionFields(true)",
         DynamoDBCodecDeriver.withRequiredCollectionFields(true)
-      )(user),
+      )(user.copy(plain = none)),
       encodeFails("put, in a nested record")(List(user.copy(roles = none))),
-      test("put, with an empty default, is fine") {
-        assert(Try(User.schema.deriving(DynamoDBCodecDeriver).derive.encoder(user)).toEither)(isRight(anything))
-      },
-      test("an empty default is fine") {
-        val users                                   = User.schema.deriving(DynamoDBCodecDeriver).derive
-        val expected: UpdateExpression.Action[User] = UpdateExpression.Action.RemoveAction(
-          ProjectionExpression.$("groups").asInstanceOf[ProjectionExpression[User, Any]]
-        )
-        assert(DdbUpdateExprInterpreter.toAction(User.groups.set(none), users))(equalTo(expected))
-      }
+      emptyDefaults("by default", DynamoDBCodecDeriver),
+      emptyDefaults(
+        "under withRequiredCollectionFields(true)",
+        DynamoDBCodecDeriver.withRequiredCollectionFields(true)
+      ),
+      test("a default that contains its own record still fails, rather than never finishing") {
+        val nodes = Node.schema.deriving(DynamoDBCodecDeriver.withDiscriminatorKind(DiscriminatorKind.None)).derive
+        ZIO
+          .attemptBlockingInterrupt(nodes.encoder(Branch(Leaf(none))))
+          .either
+          .timeout(10.seconds)
+          .map(encoded =>
+            assert(encoded)(isSome(isLeft(isSubtype[IllegalArgumentException](hasMessage(containsString("'node'"))))))
+          )
+      } @@ TestAspect.withLiveClock
+    ),
+    suite("a set whose element codec writes another type fails, instead of dropping elements")(
+      wrongElement("numbers", Codes(Set(1, 2), Set("a"))),
+      wrongElement("strings", Codes(Set.empty, Set("a")))
     ),
     suite("codec")(
       encodeFails("in a list")(List(Set("a"), none)),
