@@ -57,7 +57,6 @@ object DynamoDBCodecDeriver
       requireOptionFields = false,
       transientEmptyCollection = false,
       requireCollectionFields = false,
-      transientDefaultValue = false,
       requireDefaultValueFields = false,
       rejectExtraFields = false
     ) {
@@ -342,7 +341,6 @@ class DynamoDBCodecDeriver private (
   requireOptionFields: Boolean,
   transientEmptyCollection: Boolean,
   requireCollectionFields: Boolean, // Schema1 codecs assumes this is false
-  transientDefaultValue: Boolean,
   requireDefaultValueFields: Boolean,
   rejectExtraFields: Boolean
 ) extends Deriver[DynamoDBCodec] { self =>
@@ -366,8 +364,6 @@ class DynamoDBCodecDeriver private (
     copy(requireCollectionFields = requireCollectionFields)
   def withTransientEmptyCollection(transientEmptyCollection: Boolean): DynamoDBCodecDeriver   =
     copy(transientEmptyCollection = transientEmptyCollection)
-  def withTransientDefaultValue(transientDefaultValue: Boolean): DynamoDBCodecDeriver         =
-    copy(transientDefaultValue = transientDefaultValue)
   def withRequireDefaultValueFields(requireDefaultValueFields: Boolean): DynamoDBCodecDeriver =
     copy(requireDefaultValueFields = requireDefaultValueFields)
   def withRejectExtraFields(rejectExtraFields: Boolean): DynamoDBCodecDeriver                 =
@@ -407,7 +403,6 @@ class DynamoDBCodecDeriver private (
     requireOptionFields: Boolean = requireOptionFields,
     transientEmptyCollection: Boolean = transientEmptyCollection,
     requireCollectionFields: Boolean = requireCollectionFields,
-    transientDefaultValue: Boolean = transientDefaultValue,
     requireDefaultValueFields: Boolean = requireDefaultValueFields,
     rejectExtraFields: Boolean = rejectExtraFields
   ): DynamoDBCodecDeriver =
@@ -426,7 +421,6 @@ class DynamoDBCodecDeriver private (
       requireOptionFields,
       transientEmptyCollection,
       requireCollectionFields,
-      transientDefaultValue,
       requireDefaultValueFields,
       rejectExtraFields
     )
@@ -845,7 +839,6 @@ class DynamoDBCodecDeriver private (
               FieldCodecs.codecAt(node, fieldCodecs)
             private[this] val skipNone                                          = transientNone
             private[this] val skipEmptyCollection                               = transientEmptyCollection
-            private[this] val skipDefaultValue                                  = transientDefaultValue
             private[this] val discriminatorField                                = discriminatorFields.get.headOption.orNull
             private[this] val discriminatorKey                                  =
               if (discriminatorField eq null) null else AttributeValue.String(discriminatorField.name)
@@ -873,63 +866,61 @@ class DynamoDBCodecDeriver private (
                   val codec     = field.getCodec
                   val omitsNone = field.readsMissingAsNone
 
-                  if (skipDefaultValue && field.hasDefault && field.defaultEqualsValue(regs)) ()
-                  else
-                    field.getValueType match {
-                      case DynamoDBCodec.intType     =>
-                        val value = regs.getInt(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Int]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.longType    =>
-                        val value = regs.getLong(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Long]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.booleanType =>
-                        val value = regs.getBoolean(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Boolean]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.byteType    =>
-                        val value = regs.getByte(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Byte]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.charType    =>
-                        val value = regs.getChar(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Char]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.shortType   =>
-                        val value = regs.getShort(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Short]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.floatType   =>
-                        val value = regs.getFloat(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Float]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.doubleType  =>
-                        val value = regs.getDouble(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[Double]].encoder(value)
-                        mapBuilder.addOne(avName, av)
-                      case DynamoDBCodec.unitType    =>
-                        mapBuilder.addOne(avName, codec.asInstanceOf[DynamoDBCodec[Unit]].encoder(()))
-                      case DynamoDBCodec.objectType  =>
-                        val value = regs.getObject(offset)
+                  field.getValueType match {
+                    case DynamoDBCodec.intType     =>
+                      val value = regs.getInt(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Int]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.longType    =>
+                      val value = regs.getLong(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Long]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.booleanType =>
+                      val value = regs.getBoolean(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Boolean]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.byteType    =>
+                      val value = regs.getByte(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Byte]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.charType    =>
+                      val value = regs.getChar(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Char]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.shortType   =>
+                      val value = regs.getShort(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Short]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.floatType   =>
+                      val value = regs.getFloat(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Float]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.doubleType  =>
+                      val value = regs.getDouble(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[Double]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                    case DynamoDBCodec.unitType    =>
+                      mapBuilder.addOne(avName, codec.asInstanceOf[DynamoDBCodec[Unit]].encoder(()))
+                    case DynamoDBCodec.objectType  =>
+                      val value = regs.getObject(offset)
 
-                        if (
-                          omitsNone && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
-                                                    else value == None)
-                        )
-                          ()
-                        else if (field.isCollection && skipEmptyCollection && isCollectionEmpty(value))
-                          ()
-                        else {
-                          val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
-                          mapBuilder.addOne(avName, av)
-                        }
-
-                      case _ =>
-                        val value = regs.getObject(offset)
-                        val av    = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
+                      if (
+                        omitsNone && skipNone && (if (field.usesNullSentinel) MaybeSupport.isAbsent(value)
+                                                  else value == None)
+                      )
+                        ()
+                      else if (field.isCollection && skipEmptyCollection && isCollectionEmpty(value))
+                        ()
+                      else {
+                        val av = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
                         mapBuilder.addOne(avName, av)
-                    }
+                      }
+
+                    case _ =>
+                      val value = regs.getObject(offset)
+                      val av    = codec.asInstanceOf[DynamoDBCodec[AnyRef]].encoder(value)
+                      mapBuilder.addOne(avName, av)
+                  }
                 } // if nonTransient && nonEncodeTransient
                 idx += 1
               }
@@ -2549,26 +2540,7 @@ private final class FieldInfo(
 
   def getValueType: Int = valueType
 
-  def hasDefault: Boolean = defaultValue.isDefined
-
   def isCollection: Boolean = emptyCollectionConstructor ne null
-
-  def defaultEqualsValue(regs: Registers): Boolean =
-    defaultValue match {
-      case Some(dv) =>
-        getValueType match {
-          case DynamoDBCodec.intType     => dv.asInstanceOf[Int] == regs.getInt(offset)
-          case DynamoDBCodec.longType    => dv.asInstanceOf[Long] == regs.getLong(offset)
-          case DynamoDBCodec.booleanType => dv.asInstanceOf[Boolean] == regs.getBoolean(offset)
-          case DynamoDBCodec.byteType    => dv.asInstanceOf[Byte] == regs.getByte(offset)
-          case DynamoDBCodec.charType    => dv.asInstanceOf[Char] == regs.getChar(offset)
-          case DynamoDBCodec.shortType   => dv.asInstanceOf[Short] == regs.getShort(offset)
-          case DynamoDBCodec.floatType   => dv.asInstanceOf[Float] == regs.getFloat(offset)
-          case DynamoDBCodec.doubleType  => dv.asInstanceOf[Double] == regs.getDouble(offset)
-          case _                         => dv == regs.getObject(offset)
-        }
-      case None     => false
-    }
 
   def setMissingValueOrDefault(regs: Registers, accumulate: DecodingError => Unit): Unit =
     if (defaultValue.isDefined) {

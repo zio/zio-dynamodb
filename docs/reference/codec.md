@@ -53,10 +53,13 @@ val codec = Schema[Order].deriving(configured).derive
 | `withRequireOptionFields` | `false` | When `true`, an `Option` field is required: `None` is written as `AttributeValue.Null` and a missing key on decode is an error. When `false`, a missing key decodes as `None`. |
 | `withRequiredCollectionFields` | `false` | Whether a missing collection key on decode is an error (`true`) or treated as empty (`false`). |
 | `withTransientEmptyCollection` | `false` | Whether an empty collection is omitted from the encoded map (`true`) rather than written as an empty `List`/native empty set. |
-| `withTransientDefaultValue` | `false` | Whether a field whose value equals its declared default is omitted from the encoded map. |
-| `withRequireDefaultValueFields` | `false` | Whether a missing key for a field with a declared default is an error, rather than falling back to the default. |
+| `withRequireDefaultValueFields` | `false` | When `true`, declared defaults are ignored: a missing key is handled as if the field had no default, so it's an error, except that an `Option` field reads as `None` and a collection as empty (unless `withRequireOptionFields` / `withRequiredCollectionFields`). When `false`, a missing key reads as the default. A field equal to its default is always written; see [Fields missing from the stored item](crud/high-level.md#fields-missing-from-the-stored-item). |
 | `withRejectExtraFields` | `false` | Whether an unrecognized key in the decoded map is an error (`true`), overridden per-type by `@Modifier.noExtraFields`. |
 | `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` / `withSchema1InstantCompatibility` / `withSchema1NoneCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
+
+Unlike the ZIO Blocks JSON codec, there's no `withTransientDefaultValue` setting: a field equal to its default is always
+written. A JSON document is decoded whole, so the decoder can fill in a default that was left out, but DynamoDB runs
+conditions and updates on the stored item, where the field would be missing.
 
 `NameMapper.fromString` accepts `"identity"`, `"snake_case"`, `"camelCase"`, `"kebab-case"`,
 `"PascalCase"`.
