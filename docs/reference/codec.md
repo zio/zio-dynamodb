@@ -45,8 +45,8 @@ val codec = Schema[Order].deriving(configured).derive
 
 | Method | Default | Effect |
 |---|---|---|
-| `withEnumValuesAsStrings` | `true` | Field-less sealed-trait cases encode as bare `AttributeValue.String("CaseName")` when `true`; `{"CaseName": {}}` (Map-wrapped) when `false`. |
-| `withDiscriminatorKind` | `DiscriminatorKind.Key` | `Key` wraps a case's fields under its name (`{"CaseName": {...}}`); `Field(name)` flattens a discriminator field alongside the real fields (`{...fields, name: "CaseName"}`); `None` writes no case marker at all. |
+| `withEnumValuesAsStrings` | `true` | Field-less sealed-trait cases encode as bare `AttributeValue.String("CaseName")` when `true`; `{"CaseName": {}}` (Map-wrapped) when `false`. Applies only while no case has fields: see [below](#adding-the-first-field-to-an-enum). |
+| `withDiscriminatorKind` | `DiscriminatorKind.Key` | `Key` wraps a case's fields under its name (`{"CaseName": {...}}`); `Field(name)` flattens a discriminator field alongside the real fields (`{...fields, name: "CaseName"}`); `None` writes no case marker at all, so an item reads as the first case that decodes: avoid it when one case has a sealed-trait field and another a `String` field of the same name, as a string equal to one of the trait's case names fits both. |
 | `withFieldNameMapper` | `NameMapper.Identity` | Renaming strategy applied to every field name, unless overridden per-type by `@Modifier.fieldNaming`. |
 | `withCaseNameMapper` | `NameMapper.Identity` | Same, for sealed-trait case names; overridden per-type by `@Modifier.caseNaming`. |
 | `withTransientNone` | `true` | `None` fields are omitted from the encoded map when `true`, and an update setting one to `None` removes it; written as `AttributeValue.Null` when `false`. A field whose default isn't `None` is written as `AttributeValue.Null`, since a missing one would read back as the default (unless `withRequireDefaultValueFields(true)`, where defaults aren't used). |
@@ -63,6 +63,20 @@ conditions and updates on the stored item, where the field would be missing.
 
 `NameMapper.fromString` accepts `"identity"`, `"snake_case"`, `"camelCase"`, `"kebab-case"`,
 `"PascalCase"`.
+
+### Adding the first field to an enum
+
+While no case of an enum has fields, each value is stored as its name, `"Cash"`. Once any case has one, all of them are stored
+as `withDiscriminatorKind` says: by default, `Cash` becomes `{"Cash": {}}`. Items stored as a bare name still decode, and a field
+added to that case takes its default, or is reported as missing if it has none. But:
+
+- **Conditions compare the form written now:** `payment === Cash` misses an item still stored as `"Cash"`, until it's
+  rewritten with `put` or `set`.
+- **A service still on the older model can't read the new form,** so update every reader before anything writes it. The same goes
+  for removing the last field: items stored as `{"Cash": {}}` no longer decode.
+
+`withEnumValuesAsStrings(false)` from the start avoids the change of form, but don't combine it with `DiscriminatorKind.None`,
+which would store every case without fields as `{}`.
 
 ## Per-type and per-field `@Modifier` annotations
 
@@ -259,4 +273,6 @@ migratory — old and new data don't coexist in the same table field:
   different field *counts*), this can silently resolve to the wrong case where 2.x would
   have refused to guess. Structurally distinct cases (different field names, or the same
   name at a different type) aren't affected — the "wrong" candidate's decoder fails on its
-  own regardless of try order.
+  own regardless of try order. The exception is a sealed-trait field in one case and a `String` field of the same name in
+  another: the sealed trait also reads its case names as plain strings (see
+  [above](#adding-the-first-field-to-an-enum)), so it can match first.
