@@ -22,7 +22,7 @@ val zioPreludeVersion = "1.0.0-RC49"
 // newtypes get an opaque TypeId, so their record registers match Reflect.Record.registers), resolved from Central
 // Snapshots below. Temporary: RC1 must use the first zio-blocks release that includes them, since a release on Maven
 // Central can't depend on a snapshot.
-val zioBlocksVersion  = "0.0.58+28-4062b307-SNAPSHOT"
+val zioBlocksVersion  = "0.0.58+95-c024ed4c-SNAPSHOT"
 val awsSdkVersion     = "2.61.8"
 val catsEffectVersion = "3.7.2"
 val fs2Version        = "3.16.0"
