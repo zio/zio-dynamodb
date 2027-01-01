@@ -19,7 +19,7 @@ package zio.dynamodb.blocks.schema
 import zio.blocks.chunk.Chunk
 import zio.blocks.schema.{ DynamicOptic, DynamicValue, PrimitiveValue }
 import zio.dynamodb.DynamoDBError.DecodingError
-import zio.dynamodb.{ AttributeValue, Decoder, Encoder, FromAttributeValue, Item, ToAttributeValue }
+import zio.dynamodb.{ AttributeValue, Decoder, EmptySets, Encoder, FromAttributeValue, Item, ToAttributeValue }
 
 /**
  * Encodes/decodes between `A` and [[zio.dynamodb.AttributeValue]] — produced by
@@ -136,12 +136,7 @@ object DynamoDBCodec {
 
   // DynamoDB can't store an empty set: a record field holding one is left out of the item instead.
   private[dynamodb] def isEmptySet(av: AttributeValue): Boolean =
-    av match {
-      case s: AttributeValue.StringSet => s.value.isEmpty
-      case s: AttributeValue.NumberSet => s.value.isEmpty
-      case s: AttributeValue.BinarySet => s.value.isEmpty
-      case _                           => false
-    }
+    EmptySets.isEmptySet(av)
 
   // For a value inside a list, map or tuple, where leaving an empty set out would lose an element or key.
   private[dynamodb] def notEmptySet(av: AttributeValue): AttributeValue =

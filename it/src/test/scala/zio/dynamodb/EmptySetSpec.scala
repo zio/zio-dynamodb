@@ -42,6 +42,16 @@ object EmptySetSpec extends DynamoDBLocalSpec {
     implicit val schema: Schema[User] = Schema.derived
   }
 
+  final case class Inner(tags: Set[String])
+  object Inner {
+    implicit val schema: Schema[Inner] = Schema.derived
+  }
+  final case class Outer(id: String, inner: Inner, inners: List[Inner])
+  object Outer extends CompanionOptics[Outer] {
+    implicit val schema: Schema[Outer] = Schema.derived
+    val id: Lens[Outer, String]        = $(_.id)
+  }
+
   private val envLayer: URLayer[DynamoDbAsyncClient, DynamoDBEnv] =
     ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
 
@@ -63,6 +73,17 @@ object EmptySetSpec extends DynamoDBLocalSpec {
       }
     }
 
+  private val failsUnencodable: Assertion[Exit[Any, Any]] =
+    fails(
+      isSubtype[QueryBuilderError](
+        hasField[QueryBuilderError, List[Any]](
+          "problems",
+          _.problems.toList,
+          hasSize[Any](equalTo(1)) && forall(isSubtype[UnencodableValue](anything))
+        )
+      )
+    )
+
   private def putFails[A: Schema](name: String, value: A) =
     test(name) {
       withSingleIdKeyTable { (tableName, interp) =>
@@ -70,17 +91,19 @@ object EmptySetSpec extends DynamoDBLocalSpec {
         for {
           exit   <- interp.run(query).exit
           stored <- interp.run(DynamoDBQuery.scan(tableName, 10)).map(_.items)
-        } yield assert(exit)(
-          fails(
-            isSubtype[QueryBuilderError](
-              hasField[QueryBuilderError, List[Any]](
-                "problems",
-                _.problems.toList,
-                hasSize[Any](equalTo(1)) && forall(isSubtype[UnencodableValue](anything))
-              )
-            )
-          )
-        ) && assertTrue(stored.isEmpty)
+        } yield assert(exit)(failsUnencodable) && assertTrue(stored.isEmpty)
+      }
+    }
+
+  private def lowLevelFails(name: String)(query: String => DynamoDBQuery[Any, _]) =
+    test(s"$name, changing nothing") {
+      withSingleIdKeyTable { (tableName, interp) =>
+        val existing = Item("id" -> "d1", "tags" -> Set("a"), "l" -> List(Set("a")))
+        for {
+          _      <- interp.run(DynamoDBQuery.putItem(tableName, existing))
+          exit   <- interp.run(query(tableName)).exit
+          stored <- interp.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "d1")))
+        } yield assert(exit)(failsUnencodable) && assertTrue(stored.contains(existing))
       }
     }
 
@@ -104,6 +127,38 @@ object EmptySetSpec extends DynamoDBLocalSpec {
         "put fails, storing nothing, for an empty set in a map",
         empty.copy(byKey = Map("leeds" -> Set.empty[Int]))
       ),
-      putFails("put fails, storing nothing, where it would read back as the default", User("u1", none))
+      putFails("put fails, storing nothing, where it would read back as the default", User("u1", none)),
+      test("put leaves one out of a nested record, which reads back as empty") {
+        withSingleIdKeyTable { (tableName, interp) =>
+          val outers = DdbExprApi.Table[Outer](tableName)
+          val outer  = Outer("d1", Inner(none), List(Inner(Set("a")), Inner(none)))
+          for {
+            _    <- interp.run(DdbExprApi.put(outers, outer))
+            back <- interp.run(DdbExprApi.get(outers)(Outer.id.partitionKey === "d1"))
+          } yield assertTrue(back.contains(Right(outer)))
+        }
+      },
+      suite("the Low-Level API")(
+        test("leaves one held by an attribute out of the item") {
+          withSingleIdKeyTable { (tableName, interp) =>
+            for {
+              _      <- interp.run(DynamoDBQuery.putItem(tableName, Item("id" -> "d1", "tags" -> none)))
+              stored <- interp.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "d1")))
+            } yield assertTrue(stored.contains(Item("id" -> "d1")))
+          }
+        },
+        lowLevelFails("fails a put with one in a list")(
+          DynamoDBQuery.putItem(_, Item("id" -> "d1", "l" -> List(Set("a"), none)))
+        ),
+        lowLevelFails("fails an update")(
+          DynamoDBQuery.updateItem(_, PrimaryKey("id" -> "d1"))(ProjectionExpression.$("tags").set(none))
+        ),
+        lowLevelFails("fails a condition")(
+          DynamoDBQuery.deleteItem(_, PrimaryKey("id" -> "d1")).where(ProjectionExpression.$("tags") === none)
+        ),
+        lowLevelFails("fails a query's key condition")(
+          DynamoDBQuery.query(_, 10).whereKey(ProjectionExpression.$("id").partitionKey === none)
+        )
+      )
     ).provideSome[DynamoDbAsyncClient](envLayer)
 }

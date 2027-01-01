@@ -148,6 +148,11 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
       )
     }
 
+  final case class Roles(id: String, roles: Set[String] = Set("reader"))
+  object Roles {
+    implicit val schema: Schema[Roles] = Schema.derived
+  }
+
   private val none                      = Set.empty[String]
   private val codec: DynamoDBCodec[Doc] = Doc.schema.deriving(DynamoDBCodecDeriver).derive
 
@@ -278,9 +283,15 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
         ("a", 1, none)
       ),
       encodeFails("in an optional list element")(List(Option(none))),
-      test("a field holding one is still encoded, at any depth of records") {
-        val inner = Schema[List[Inner]].deriving(DynamoDBCodecDeriver).derive
-        assert(Try(inner.encoder(List(Inner(Set.empty)))).toEither)(isRight(anything))
+      test("a field with a non-empty default reads as empty when missing under withRequireDefaultValueFields(true)") {
+        val codec = Schema[Roles].deriving(DynamoDBCodecDeriver.withRequireDefaultValueFields(true)).derive
+        val saved = Roles("u1", none)
+        assertTrue(codec.decoder(codec.encoder(saved)) == Right(saved))
+      },
+      test("a field holding one is left out, at any depth of records") {
+        val inner                    = Schema[List[Inner]].deriving(DynamoDBCodecDeriver).derive
+        val expected: AttributeValue = AttributeValue.List(Chunk(AttributeValue.Map.empty))
+        assertTrue(inner.encoder(List(Inner(Set.empty))) == expected)
       }
     )
   )

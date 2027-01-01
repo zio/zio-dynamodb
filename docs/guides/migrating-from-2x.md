@@ -184,6 +184,7 @@ Most Low-Level code ports unchanged: `Item(...)`, `PrimaryKey(...)`, `getItem`, 
 | `item.getOptional[A](field)` | `item.find[A](field)`: `Either[DecodingError, Option[A]]`, or `item.getOrElse(field, default)` |
 | `getItem` / `getOptionalItem` / `getIterableItem` with a function | `get` / `find` with a function, or `FromAttributeValue.fromItem` |
 | Reading a set as `Iterable[A]` | Read it as `Set[A]` |
+| An empty set inside a list or map was dropped without an error, losing the element or entry | The write fails with an `UnencodableValue` problem. An attribute holding an empty set is still left out of the item |
 | `NaN` or an infinite `Double` / `Float` threw `NumberFormatException` | Throws `IllegalArgumentException` where the value is built |
 | Types with a zio-schema `Schema`, such as `UUID`, `LocalDate` or a case class, could be passed directly | They don't compile: pass the stored form yourself, for example `uuid.toString` |
 
@@ -217,6 +218,14 @@ Results changed too:
 `NULL`, so it missed most `None`s. In 3.x, `set(None)` removes the attribute (section 3 has the setting that keeps
 2.x's `NULL`), and `=== None` matches a missing attribute or `NULL`, while `!= None` matches only a field that's present
 and not `NULL`. Code that worked around this with `attributeNotExists` still works.
+
+Empty sets changed as well, because DynamoDB can't store one. 2.x dropped an empty set inside a list or map without an
+error, losing the element or entry; in 3.x the `put` fails with an `UnencodableValue` problem. Look for models such as
+`List[Set[A]]` and `Map[String, Set[A]]`, and leave the empty sets out before writing. An empty `Set` field is still left
+out of the item and reads back as empty, unless its default isn't empty. 2.x ignored that default and read a missing set
+as empty; 3.x reads it as the default, so items 2.x wrote with an empty set there read back differently, and a `put` of
+an empty set in such a field fails. Give the field an empty default, or use `withRequireDefaultValueFields(true)`, which
+ignores defaults for the whole codec.
 
 The [High-Level API](../reference/crud/high-level.md) page covers every operation and expression.
 

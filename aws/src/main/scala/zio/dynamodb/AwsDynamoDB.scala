@@ -140,24 +140,37 @@ private[dynamodb] object AwsCodecs {
       case AttributeValue.Binary(v)                  => Some(AwsAttrValue.builder().b(SdkBytes.fromByteArray(v)).build())
       case AttributeValue.BinarySet(v) if v.nonEmpty =>
         Some(AwsAttrValue.builder().bs(v.map(bytes => SdkBytes.fromByteArray(bytes.toArray)).toList.asJava).build())
-      case AttributeValue.StringSet(v) if v.nonEmpty =>
-        Some(AwsAttrValue.builder().ss(v.asJava).build())
+      case AttributeValue.StringSet(v) if v.nonEmpty => Some(AwsAttrValue.builder().ss(v.asJava).build())
       case AttributeValue.NumberSet(v) if v.nonEmpty =>
         Some(AwsAttrValue.builder().ns(v.map(_.toString).asJava).build())
-      case AttributeValue.List(v)                    =>
-        Some(AwsAttrValue.builder().l(v.flatMap(toAwsAttrValue).toList.asJava).build())
-      case AttributeValue.Map(v)                     =>
-        // v: ScalaMap[AttributeValue.String, AttributeValue] — use .value to get Predef.String key
-        Some(
-          AwsAttrValue
-            .builder()
-            .m(
-              v.flatMap { case (k, v2) => toAwsAttrValue(v2).map(k.value -> _) }.asJava
-            )
-            .build()
-        )
+      case l: AttributeValue.List                    => Some(toAwsList(l))
+      case m: AttributeValue.Map                     => Some(toAwsMap(m))
       case _                                         => None // empty sets
     }
+
+  // These run for every nested value sent, so they fill Java collections directly.
+  private def toAwsList(list: AttributeValue.List): AwsAttrValue = {
+    val out = new java.util.ArrayList[AwsAttrValue]
+    val it  = list.value.iterator
+    while (it.hasNext)
+      toAwsAttrValue(it.next()) match {
+        case Some(value) => out.add(value)
+        case None        => ()
+      }
+    AwsAttrValue.builder().l(out).build()
+  }
+
+  private def toAwsMap(map: AttributeValue.Map): AwsAttrValue = {
+    val out = new JHashMap[String, AwsAttrValue]
+    // The keys are AttributeValue.String: .value gives the Predef.String one.
+    map.value.foreachEntry { (k, v) =>
+      toAwsAttrValue(v) match {
+        case Some(value) => out.put(k.value, value)
+        case None        => ()
+      }
+    }
+    AwsAttrValue.builder().m(out).build()
+  }
 
   // AttributeValue: AWS → domain
   def fromAwsAttrValue(av: AwsAttrValue): Option[AttributeValue] =

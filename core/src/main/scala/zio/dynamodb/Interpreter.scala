@@ -521,46 +521,46 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
       case other                       => Right(other)
     }
 
-  private def runAny(query: DynamoDBQuery[_, _]): F[Any] = runChecked(query, InvalidPaths(query))
+  private def runAny(query: DynamoDBQuery[_, _]): F[Any] = runChecked(query, InvalidPaths(query) ::: EmptySets(query))
 
-  // Works on Any to sidestep Scala 2 GADT limitations; safe by construction. `pathProblems` are the
-  // invalid `$` paths and keys in this operation; every other check on it runs too, so it fails with all of them.
-  private def runChecked(query: DynamoDBQuery[_, _], pathProblems: List[Problem]): F[Any] =
+  // Works on Any to sidestep Scala 2 GADT limitations; safe by construction. `partProblems` are the
+  // invalid `$` paths and keys, and the empty sets, in this operation; every other check on it runs too, so it fails with all of them.
+  private def runChecked(query: DynamoDBQuery[_, _], partProblems: List[Problem]): F[Any] =
     query match {
       case q: DynamoDBQuery.GetItem            =>
         val meta = DynamoDBRetryMetadata.GetItem(q.tableName, CorrelationContext(Some(q.key)))
-        failOrRun(pathProblems)(withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runGetItem(q)).asInstanceOf[F[Any]])
+        failOrRun(partProblems)(withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runGetItem(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.PutItem            =>
         val meta = DynamoDBRetryMetadata.PutItem(q.tableName, q.item)
-        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
+        failOrRun(partProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
           withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runPutItem(q)).asInstanceOf[F[Any]]
         )
       case q: DynamoDBQuery.UpdateItem         =>
         val meta = DynamoDBRetryMetadata.UpdateItem(q.tableName, CorrelationContext(Some(q.key)))
         failOrRun(
-          pathProblems ::: UpdateExpression.collectFailures(q.updateExpression.action) :::
+          partProblems ::: UpdateExpression.collectFailures(q.updateExpression.action) :::
             ConditionExpression.collectFailures(q.conditionExpression)
         )(withExplicitRetryOnly(q.retryPolicy, onRetryFor(meta))(runUpdateItem(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.DeleteItem         =>
         val meta = DynamoDBRetryMetadata.DeleteItem(q.tableName, CorrelationContext(Some(q.key)))
-        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
+        failOrRun(partProblems ::: ConditionExpression.collectFailures(q.conditionExpression))(
           withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runDeleteItem(q)).asInstanceOf[F[Any]]
         )
       case q: DynamoDBQuery.Query              =>
         val meta = DynamoDBRetryMetadata.Query(q.tableName)
         failOrRun(
-          pathProblems ::: validateKCE(q.keyConditionExpr) ::: ConditionExpression.collectFailures(q.filterExpression)
+          partProblems ::: validateKCE(q.keyConditionExpr) ::: ConditionExpression.collectFailures(q.filterExpression)
         )(withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runQuery(q)).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.Scan               =>
         val meta = DynamoDBRetryMetadata.Scan(q.tableName)
-        failOrRun(pathProblems ::: ConditionExpression.collectFailures(q.filterExpression) ::: validateScanSegment(q))(
+        failOrRun(partProblems ::: ConditionExpression.collectFailures(q.filterExpression) ::: validateScanSegment(q))(
           withOptionalRetry(q.retryPolicy, onRetryFor(meta))(runScan(q)).asInstanceOf[F[Any]]
         )
       case q: DynamoDBQuery.CreateTable        => runCreateTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.DeleteTable        => runDeleteTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.DescribeTable      => runDescribeTable(q).asInstanceOf[F[Any]]
       case q: DynamoDBQuery.BatchGetItem       =>
-        withProblems(q.itemError, pathProblems ::: validateBatchGetSize(q)) match {
+        withProblems(q.itemError, partProblems ::: validateBatchGetSize(q)) match {
           case Some(err)                      => fail(err)
           // DynamoDB rejects a batch with no requests; with nothing to read, the batch is complete.
           case None if q.requestItems.isEmpty => pure(Batch.CompleteEmptyGet)
@@ -570,7 +570,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
             ).asInstanceOf[F[Any]]
         }
       case q: DynamoDBQuery.BatchWriteItem     =>
-        withProblems(q.itemError, pathProblems ::: validateBatchWriteSize(q)) match {
+        withProblems(q.itemError, partProblems ::: validateBatchWriteSize(q)) match {
           case Some(err)                      => fail(err)
           // As for gets: DynamoDB rejects an empty batch, and with nothing to write it's complete.
           case None if q.requestItems.isEmpty => pure(Batch.CompleteWrite)
@@ -581,7 +581,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
         }
       case q: DynamoDBQuery.TransactGetItems   =>
         failOrRun(
-          pathProblems ::: validateTransactionSize(q.getItems.length) ::: validateTransactItemParameters(q.getItems)
+          partProblems ::: validateTransactionSize(q.getItems.length) ::: validateTransactItemParameters(q.getItems)
         )(runTransactGetItems(q).asInstanceOf[F[Any]])
       case q: DynamoDBQuery.TransactWriteItems =>
         // Items are independent, so every item that failed while building is reported, with the
@@ -595,7 +595,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
           }
         }
         val problems                               =
-          pathProblems ::: validateTransactionSize(q.writeItems.length) ::: validateTransactWriteItems(leaves) :::
+          partProblems ::: validateTransactionSize(q.writeItems.length) ::: validateTransactWriteItems(leaves) :::
             validateTransactWriteReturnValues(leaves) ::: validateTransactItemParameters(leaves) :::
             validateTransactWriteItemsFailures(leaves)
         withProblems(failed, problems) match {
@@ -611,7 +611,7 @@ abstract class AbstractInterpreter[F[_]] extends Interpreter[F] {
               new QueryBuilderError.InvalidTransaction(
                 "ConditionCheck cannot be executed as a standalone query; use transactWriteItems"
               ),
-              pathProblems ::: ConditionExpression.collectFailures(c.conditionExpression)
+              partProblems ::: ConditionExpression.collectFailures(c.conditionExpression)
             )
           )
         )
