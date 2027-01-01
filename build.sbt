@@ -28,6 +28,10 @@ inThisBuild(
       ScmInfo(url("https://github.com/zio/zio-dynamodb"), "scm:git:git@github.com:zio/zio-dynamodb.git")
     ),
     ciEnabledBranches := Seq("series/2.x"),
+    // Label pull requests with the modules they change. The labels must exist in the repository
+    // (`sbt ciPrintLabelCommands` prints the commands), and the organization's Actions policy must
+    // allow labeler.yml to run on `pull_request_target`.
+    ciEnableLabeler := true,
     // Draft the next release candidate of 1.0.0 (v1.0.0-RC28 after v1.0.0-RC27). Remove this setting
     // when 1.0.0 itself is ready to be released.
     ciReleaseDrafterCandidateOf := Some("1.0.0"),
