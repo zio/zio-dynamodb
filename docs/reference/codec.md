@@ -170,6 +170,22 @@ The sharing applies whenever the bytes are stored as a `Binary`. Under
 per-byte `List` format, so encoding copies; decoding a `Binary` still shares, and decoding a
 legacy `List` builds a new array.
 
+## How sets and maps are stored
+
+| Type | Stored as |
+|---|---|
+| `Set` of `String`, a number type, or a byte sequence such as `Chunk[Byte]` | `StringSet`, `NumberSet` or `BinarySet` |
+| `Set` of any other type | `List` |
+| `Map` with `String` keys | `Map` |
+| `Map` with any other key type | `List` of `[key, value]` lists |
+
+A wrapper type whose schema uses `transform` is an "other type", even over a `String`, so `Set[UserId]` is stored as a
+`List` and `Map[UserId, Int]` as a list of pairs. 2.x stores them the same way. They read back as you'd expect, but
+`addSet` and `deleteFromSet` need a native set: on a `Set` of wrapper classes they don't compile, and on one of Scala 3
+opaque types or ZIO Prelude newtypes they compile, but the update fails with an `UnsupportedOperation` problem before
+anything is sent. To get a native DynamoDB set or map, declare the field with `String` or number elements, or `String`
+keys.
+
 ## `Schema1Compat`: migrating from 2.x
 
 These types encode differently by default in 3.x than they did in 2.x's `zio-schema`-based
