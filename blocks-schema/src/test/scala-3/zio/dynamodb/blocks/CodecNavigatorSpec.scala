@@ -280,7 +280,7 @@ object CodecNavigatorSpec extends ZIOSpecDefault {
         val blob   = Blob("b-1", zio.blocks.chunk.Chunk[Byte](7, 8, 9))
         assertTrue(
           CodecNavigator.resolve(legacy, second).map(r => (r.path.toString, r.codec.encoder(8.toByte))) ==
-            Right(("data[1]", AttributeValue.Number(BigDecimal(8)))),
+            Right(("data[1]", AttributeValue.Binary(Array[Byte](8)))),
           CodecNavigator.resolve(binary, second).isLeft
         ) && assert(legacy.toItem(blob).map.get("data"))(
           Assertion.isSome(Assertion.isSubtype[AttributeValue.List](Assertion.anything))

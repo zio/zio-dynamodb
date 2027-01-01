@@ -147,6 +147,8 @@ object WriteSeries2Items extends ZIOAppDefault {
     sample("vector")(Vector("a", "b")),
     sample("list-of-instants")(List(Instant.parse("2026-01-02T03:04:05Z"))),
     sample("bytes")(Chunk[Byte](1, 2, 3)),
+    sample("list-of-bytes")(List(Chunk[Byte](1, 2), Chunk[Byte](-3))),
+    sample("set-of-chunks")(Set(Chunk[Byte](1, 2), Chunk[Byte](-3))),
     sample("set-of-strings")(Set("a", "b")),
     sample("set-of-ints")(Set(1, 2)),
     sample("set-of-bytes")(Set[Byte](1, 2)),

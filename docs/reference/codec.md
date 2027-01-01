@@ -199,7 +199,8 @@ codec (`Byte` and `Set[Byte]` share one knob):
 
 | Type | 2.x wire format | 3.x default wire format | Knob |
 |---|---|---|---|
-| Byte-sequence collections (`Chunk[Byte]`, `Array[Byte]`) | `List` of per-byte `Number` | `Binary` (zero-copy for `Array[Byte]`) | `withSchema1ByteSequenceCompatibility` |
+| Byte-sequence collections (`Chunk[Byte]`, `Array[Byte]`) | `List` of one-byte `Binary` values | `Binary` (zero-copy for `Array[Byte]`) | `withSchema1ByteSequenceCompatibility` |
+| `Set` of byte sequences | `List` of those `List`s | `BinarySet` | `withSchema1ByteSequenceCompatibility` |
 | Tuples (arity ≥ 2) | Right-folded nested pairs — `List(List(List(a,b),c),d)` | Flat positional list — `List(a,b,c,d)` | `withSchema1TupleCompatibility` |
 | `Year` | Zero-padded 4-digit `String` | `Number` | `withSchema1YearCompatibility` |
 | `Instant` | ISO `String` with 0, 3, 6 or 9 fraction digits | ISO `String`, always 9 fraction digits | `withSchema1InstantCompatibility` ([check your keys](#instant-in-an-existing-table)) |

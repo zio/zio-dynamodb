@@ -36,6 +36,8 @@ list-empty	{"id":{"S":"list-empty"},"value":{"L":[]}}
 vector	{"id":{"S":"vector"},"value":{"L":[{"S":"a"},{"S":"b"}]}}
 list-of-instants	{"id":{"S":"list-of-instants"},"value":{"L":[{"S":"2026-01-02T03:04:05Z"}]}}
 bytes	{"id":{"S":"bytes"},"value":{"L":[{"B":"AQ=="},{"B":"Ag=="},{"B":"Aw=="}]}}
+list-of-bytes	{"id":{"S":"list-of-bytes"},"value":{"L":[{"L":[{"B":"AQ=="},{"B":"Ag=="}]},{"L":[{"B":"/Q=="}]}]}}
+set-of-chunks	{"id":{"S":"set-of-chunks"},"value":{"L":[{"L":[{"B":"AQ=="},{"B":"Ag=="}]},{"L":[{"B":"/Q=="}]}]}}
 set-of-strings	{"id":{"S":"set-of-strings"},"value":{"SS":["a","b"]}}
 set-of-ints	{"id":{"S":"set-of-ints"},"value":{"NS":["1","2"]}}
 set-of-bytes	{"id":{"S":"set-of-bytes"},"value":{"L":[{"B":"AQ=="},{"B":"Ag=="}]}}

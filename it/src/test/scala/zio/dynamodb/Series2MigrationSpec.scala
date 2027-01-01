@@ -217,6 +217,9 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
     sample("list-empty")(List.empty[Int]),
     sample("vector")(Vector("a", "b")),
     sample("list-of-instants")(List(Instant.parse("2026-01-02T03:04:05Z"))),
+    sample("bytes")(Chunk[Byte](1, 2, 3)),
+    sample("list-of-bytes")(List(Chunk[Byte](1, 2), Chunk[Byte](-3))),
+    sample("set-of-chunks")(Set(Chunk[Byte](1, 2), Chunk[Byte](-3))),
     sample("set-of-strings")(Set("a", "b")),
     sample("set-of-ints")(Set(1, 2)),
     sample("set-of-bytes")(Set[Byte](1, 2)),
@@ -252,7 +255,6 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
 
   // No setting handles these in full. Move a sample to `working` once one does.
   private val gaps: List[Sample] = List(
-    sample("bytes")(Chunk[Byte](1, 2, 3)),
     sample("either-left")(Left("a"): Either[String, Int]),
     sample("either-right")(Right(1): Either[String, Int]),
     sample("size", discriminator(DiscriminatorKind.Field("discriminator")))(Size.Large: Size),
@@ -322,6 +324,8 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
           "byte",
           "set-of-bytes",
           "bytes",
+          "list-of-bytes",
+          "set-of-chunks",
           "year",
           "tuple3",
           "tuple4",
