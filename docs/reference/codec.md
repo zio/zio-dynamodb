@@ -183,8 +183,8 @@ A wrapper type whose schema uses `transform` is an "other type", even over a `St
 `List` and `Map[UserId, Int]` as a list of pairs. 2.x stores them the same way. They read back as you'd expect, but
 `addSet` and `deleteFromSet` need a native set: on a `Set` of wrapper classes they don't compile, and on one of Scala 3
 opaque types or ZIO Prelude newtypes they compile, but the update fails with an `UnsupportedOperation` problem before
-anything is sent. To get a native DynamoDB set or map, declare the field with `String` or number elements, or `String`
-keys.
+anything is sent. To get a native DynamoDB set, declare the field with `String`, number or byte-sequence elements; to get
+a native map, use `String` keys.
 
 ## `Schema1Compat`: migrating from 2.x
 
