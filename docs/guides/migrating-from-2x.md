@@ -18,8 +18,8 @@ this: by default 3.x reads and writes only its own formats. For a table 2.x wrot
 
 | Option | What you set | AWS cost | When to choose it |
 |---|---|---|---|
-| **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies, plus `withEnumValuesAsStrings(false)` if your enums relied on 2.x's default. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | Recommended for tables 2.x wrote. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
-| **B. Write the new format from now on** | `ReadBothWriteNew` for each `Schema1Compat` setting that applies, once no service on 2.x writes to the table. Enums: keep `withEnumValuesAsStrings(false)`. No setting reads both forms, so enums stay in the 2.x form; moving them needs option C's rewrite, with every reader switched at the same time | None up front | Use with caution as the table will hold both formats, which may affect key, condition and filter results (see below) |
+| **A. Keep the 2.x format** | High-Level: `ReadBothWriteOld` for each `Schema1Compat` setting that applies. Low-Level: `import zio.dynamodb.Schema1Formats._` | None | Recommended for tables 2.x wrote. Rolling deploys and services still on 2.x keep working, since both versions write the same form. You can stay here for good |
+| **B. Write the new format from now on** | `ReadBothWriteNew` for each `Schema1Compat` setting that applies, once no service on 2.x writes to the table. Keep `withSchema1EnumCompatibility` at `ReadBothWriteOld` with `DiscriminatorKind.None` (see [section 3](#3-stored-format-changes)) | None up front | Use with caution as the table will hold both formats, which may affect key, condition and filter results (see below) |
 | **C. Rewrite the data** | Rewrite every affected item, then drop the settings: `ReadNewWriteNew` is the library's default | A read and a write for every item, plus throttling risk on provisioned tables | Only to drop the compatibility settings |
 
 The 2.x formats are supported for the whole 3.x line, so option A is a permanent choice, not a stage of a migration.
@@ -80,7 +80,19 @@ These fail with a `DecodingError` when an item 2.x wrote is read, so your tests 
 | Byte sequences (`Chunk[Byte]`, `Array[Byte]`) | `List` of per-byte `Number`s | `Binary` | `withSchema1ByteSequenceCompatibility` |
 | Tuples | Nested pairs | One flat list | `withSchema1TupleCompatibility` |
 | `Year` | Zero-padded 4-digit string | `Number` | `withSchema1YearCompatibility` |
-| Sealed trait of case objects, no annotation | `{"CaseName": {}}` | The bare string `"CaseName"` | `withEnumValuesAsStrings(false)` |
+| A case without fields, in a sealed trait where another case has some, no annotation | `{"CaseName": NULL}` | `{"CaseName": {}}` | `withSchema1EnumCompatibility` |
+
+With `@noDiscriminator`, 2.x stored such a case as `"CaseName"`. `DiscriminatorKind.None` reads that, but writes `{}`, which
+2.x can't read, so set `withSchema1EnumCompatibility(ReadBothWriteOld)` there too, and stay on it. `{}` also fits any other
+case with no fields, or whose fields can all be left out, and reads back as whichever is declared first.
+
+A sealed trait where no case has fields is stored as the bare name, `"CaseName"`, by both versions. Leave
+`withEnumValuesAsStrings` at its default for 2.x data: with `false`, those names can't be read unless
+`withSchema1EnumCompatibility` is set too.
+
+**Sealed traits nested in another sealed trait, written by 2.x on Scala 3, can't be read yet.** With no annotation, 2.x built
+with Scala 3 stored the nested trait's name as well, `{"Crypto": {"Coin": {...}}}`, where 3.x expects `{"Coin": {...}}` and
+fails with `unknown case 'Crypto'`. 2.x built with Scala 2.13 stored the form 3.x expects.
 
 [`Schema1Compat`](../reference/codec.md#schema1compat-migrating-from-2x) has the details of each setting. Coming from
 Scanamo instead: it stores an `Instant` as an epoch-millisecond `Number`, which the default codec doesn't read, so give

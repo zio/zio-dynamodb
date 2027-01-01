@@ -50,6 +50,7 @@ object DynamoDBCodecDeriver
       schema1YearCompat = Schema1Compat.ReadNewWriteNew,
       schema1InstantCompat = Schema1Compat.ReadNewWriteNew,
       schema1NoneCompat = Schema1Compat.ReadNewWriteNew,
+      schema1EnumCompat = Schema1Compat.ReadNewWriteNew,
       discriminatorKind = DiscriminatorKind.Key,
       enumValuesAsStrings = true,
       fieldNameMapper = NameMapper.Identity,
@@ -333,6 +334,7 @@ class DynamoDBCodecDeriver private (
   schema1YearCompat: Schema1Compat,
   schema1InstantCompat: Schema1Compat,
   schema1NoneCompat: Schema1Compat,
+  schema1EnumCompat: Schema1Compat,
   discriminatorKind: DiscriminatorKind,
   enumValuesAsStrings: Boolean,
   fieldNameMapper: NameMapper,
@@ -385,6 +387,17 @@ class DynamoDBCodecDeriver private (
   def withSchema1NoneCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
     copy(schema1NoneCompat = v)
 
+  /**
+   * How a case without fields is stored when other cases of its sealed trait have some: `{"Cash": {}}`, where 2.x wrote
+   * `{"Cash": NULL}`. With `DiscriminatorKind.None` it's `{}`, where 2.x wrote `"Cash"`. Conditions match only the form
+   * written, so use `ReadBothWriteOld` for a table 2.x wrote. `DiscriminatorKind.Field` stores it as 2.x did.
+   *
+   * With `DiscriminatorKind.None`, don't move on to `ReadBothWriteNew` if another case can be written as `{}` too, by
+   * having no fields or only ones that can be left out: `{}` then reads back as whichever is declared first.
+   */
+  def withSchema1EnumCompatibility(v: Schema1Compat): DynamoDBCodecDeriver =
+    copy(schema1EnumCompat = v)
+
   private def copy(
     schema1TupleCompat: Schema1Compat = schema1TupleCompat,
     schema1ByteSequenceCompat: Schema1Compat = schema1ByteSequenceCompat,
@@ -392,6 +405,7 @@ class DynamoDBCodecDeriver private (
     schema1YearCompat: Schema1Compat = schema1YearCompat,
     schema1InstantCompat: Schema1Compat = schema1InstantCompat,
     schema1NoneCompat: Schema1Compat = schema1NoneCompat,
+    schema1EnumCompat: Schema1Compat = schema1EnumCompat,
     discriminatorKind: DiscriminatorKind = discriminatorKind,
     enumValuesAsStrings: Boolean = enumValuesAsStrings,
     fieldNameMapper: NameMapper = fieldNameMapper,
@@ -409,6 +423,7 @@ class DynamoDBCodecDeriver private (
       schema1YearCompat,
       schema1InstantCompat,
       schema1NoneCompat,
+      schema1EnumCompat,
       discriminatorKind,
       enumValuesAsStrings,
       fieldNameMapper,
@@ -1197,16 +1212,35 @@ class DynamoDBCodecDeriver private (
                 AttributeValue.String(leafInfo.name)
               }
 
+            private[this] val readsMaps = schema1EnumCompat != Schema1Compat.ReadNewWriteNew
+
+            private[this] def construct(name: String): Either[DecodingError, A] = {
+              val constructor = constructorMap.get(name)
+              if (constructor eq null)
+                Left(DecodingError.failure(s"unknown enum value '$name'"))
+              else {
+                val a: A = constructor.construct(null, 0).asInstanceOf[A]
+                Right(a)
+              }
+            }
+
+            // The form withEnumValuesAsStrings(false) writes, {"Red": {}} or {"kind": "Red"}.
+            private[this] def decodeMap(av: AttributeValue.Map): Either[DecodingError, A] =
+              resolvedDiscriminatorKind match {
+                case DiscriminatorKind.Field(fieldName)          =>
+                  av.value.get(AttributeValue.String(fieldName)) match {
+                    case Some(AttributeValue.String(name)) => construct(name)
+                    case Some(other)                       => Left(DecodingError.typeMismatch("String", other.typeName).atName(fieldName))
+                    case None                              => Left(DecodingError.missingField(fieldName))
+                  }
+                case DiscriminatorKind.Key if av.value.size == 1 => construct(av.value.head._1.value)
+                case _                                           => Left(DecodingError.typeMismatch("String", av.typeName))
+              }
+
             override def decoder: Decoder[A] = {
-              case AttributeValue.String(name) =>
-                val constructor = constructorMap.get(name)
-                if (constructor eq null)
-                  Left(DecodingError.failure(s"unknown enum value '$name'"))
-                else {
-                  val a: A = constructor.construct(null, 0).asInstanceOf[A]
-                  Right(a)
-                }
-              case av                          =>
+              case AttributeValue.String(name)         => construct(name)
+              case av: AttributeValue.Map if readsMaps => decodeMap(av)
+              case av                                  =>
                 Left(DecodingError.typeMismatch("String", av.typeName))
             }
           }
@@ -1281,7 +1315,7 @@ class DynamoDBCodecDeriver private (
                             Left(DecodingError.missingField(fieldName))
                         }
 
-                      case name: AttributeValue.String if enumValuesAsStrings =>
+                      case name: AttributeValue.String if readsCaseNames =>
                         CaseCodecs.decodeName(
                           name,
                           caseMap.get(name.value),
@@ -1298,8 +1332,9 @@ class DynamoDBCodecDeriver private (
 
             case DiscriminatorKind.None =>
               Lazy {
-                val codecs = Array.newBuilder[DynamoDBCodec[?]]
-                val map    = new java.util.HashMap[String, CaseLeafInfo](cases.length)
+                val codecs     = Array.newBuilder[DynamoDBCodec[?]]
+                val withFields = Array.newBuilder[DynamoDBCodec[?]]
+                val map        = new java.util.HashMap[String, CaseLeafInfo](cases.length)
 
                 def getInfos(cases: IndexedSeq[Term[F, A, ?]]): Array[CaseInfo] = {
                   val len   = cases.length
@@ -1323,6 +1358,11 @@ class DynamoDBCodecDeriver private (
                       }
                       if (name eq null) name = resolvedCaseNameMapper(case_.name)
                       map.put(name, caseLeafInfo)
+                      if (codec.isInstanceOf[DerivedCodec[?]] && caseReflect.asRecord.exists(_.fields.isEmpty)) {
+                        caseLeafInfo.withoutFields = true
+                        if (schema1EnumCompat == Schema1Compat.ReadBothWriteOld)
+                          caseLeafInfo.codec = Schema1CaseCodec(codec, AttributeValue.String(name))
+                      } else withFields.addOne(codec)
                       caseLeafInfo
                     }
                     idx += 1
@@ -1331,8 +1371,14 @@ class DynamoDBCodecDeriver private (
                 }
 
                 new DerivedCodec[A] {
-                  private[this] val root           = new CaseNodeInfo(discr, getInfos(cases))
-                  private[this] val caseLeafCodecs = codecs.result()
+                  private[this] val root            = new CaseNodeInfo(discr, getInfos(cases))
+                  // A case without fields would read any Map, so it's tried only for an empty one, the form it's written in.
+                  // ReadBothWriteOld writes its name instead, so there an empty Map is first tried as a case with fields.
+                  private[this] val withFieldCodecs = withFields.result()
+                  private[this] val emptyMapCodecs  =
+                    if (schema1EnumCompat == Schema1Compat.ReadBothWriteOld) withFieldCodecs ++ codecs.result()
+                    else codecs.result()
+                  private[this] val namesFirst      = schema1EnumCompat != Schema1Compat.ReadNewWriteNew
 
                   override private[dynamodb] def codecAt(
                     node: DynamicOptic.Node
@@ -1348,8 +1394,22 @@ class DynamoDBCodecDeriver private (
 
                   override def decoder: Decoder[A] =
                     (av: AttributeValue) => {
+                      val caseLeafCodecs                 = av match {
+                        case m: AttributeValue.Map if m.value.isEmpty => emptyMapCodecs
+                        case _                                        => withFieldCodecs
+                      }
                       var idx                            = 0
-                      var rtrn: Either[DecodingError, A] = null
+                      var rtrn: Either[DecodingError, A] =
+                        // As 2.x did: a case whose own codec reads any String would otherwise take the name.
+                        if (namesFirst) av match {
+                          case name: AttributeValue.String =>
+                            val leaf = map.get(name.value)
+                            if ((leaf ne null) && leaf.withoutFields)
+                              CaseCodecs.decodeName(name, leaf, AttributeValue.Map.empty)
+                            else null
+                          case _                           => null
+                        }
+                        else null
                       while (idx < caseLeafCodecs.length && (rtrn eq null)) {
                         val codec = caseLeafCodecs(idx).asInstanceOf[DynamoDBCodec[A]]
                         val x     = codec.decoder(av)
@@ -1361,9 +1421,9 @@ class DynamoDBCodecDeriver private (
                       if (rtrn ne null) rtrn
                       else
                         av match {
-                          case name: AttributeValue.String if enumValuesAsStrings && map.containsKey(name.value) =>
+                          case name: AttributeValue.String if readsCaseNames && map.containsKey(name.value) =>
                             CaseCodecs.decodeName(name, map.get(name.value), AttributeValue.Map.empty)
-                          case _                                                                                 =>
+                          case _                                                                            =>
                             Left(DecodingError.failure("matches none of the cases"))
                         }
                     }
@@ -1397,6 +1457,15 @@ class DynamoDBCodecDeriver private (
                       if (name eq null) name = resolvedCaseNameMapper(case_.name)
                       map.put(name, caseLeafInfo)
                       caseLeafInfo.setName(name)
+                      if (schema1EnumCompat != Schema1Compat.ReadNewWriteNew && caseReflect.isRecord)
+                        caseLeafInfo.codec = Schema1CaseCodec(
+                          caseLeafInfo.codec,
+                          if (
+                            schema1EnumCompat == Schema1Compat.ReadBothWriteOld &&
+                            caseReflect.asRecord.exists(_.fields.isEmpty)
+                          ) AttributeValue.Null
+                          else null
+                        )
                       caseLeafInfo
                     }
                     idx += 1
@@ -1424,7 +1493,7 @@ class DynamoDBCodecDeriver private (
 
                   override def decoder: Decoder[A] = { (avKeyMap: AttributeValue) =>
                     avKeyMap match {
-                      case AttributeValue.Map(m)                              =>
+                      case AttributeValue.Map(m)                         =>
                         if (m.size == 1) {
                           val (key, avInner) = m.head
                           val caseLeafInfo   = caseMap.get(key.value)
@@ -1442,9 +1511,9 @@ class DynamoDBCodecDeriver private (
                               s"a variant is stored as a Map with one entry, found ${m.size} entries"
                             )
                           )
-                      case name: AttributeValue.String if enumValuesAsStrings =>
+                      case name: AttributeValue.String if readsCaseNames =>
                         CaseCodecs.decodeName(name, caseMap.get(name.value), AttributeValue.Map.empty)
-                      case av                                                 =>
+                      case av                                            =>
                         Left(DecodingError.typeMismatch("Map", av.typeName))
                     }
                   }.asInstanceOf[Decoder[A]]
@@ -2384,8 +2453,13 @@ class DynamoDBCodecDeriver private (
       typeId.isMaybe
     }
 
+  // 2.x always stored a sealed trait where no case has fields as the bare name.
+  private[this] def readsCaseNames: Boolean  = enumValuesAsStrings || schema1EnumCompat != Schema1Compat.ReadNewWriteNew
+  private[this] def writesCaseNames: Boolean =
+    enumValuesAsStrings || schema1EnumCompat == Schema1Compat.ReadBothWriteOld
+
   private[this] def isEnumeration[F[_, _], A](cases: IndexedSeq[Term[F, A, ?]]): Boolean =
-    enumValuesAsStrings && cases.forall { case_ =>
+    writesCaseNames && cases.forall { case_ =>
       val caseReflect = case_.value
       caseReflect.asRecord.exists(_.fields.isEmpty) ||
       caseReflect.isVariant && caseReflect.asVariant.map(_.cases).forall(isEnumeration)
@@ -2709,6 +2783,31 @@ private object CaseCodecs {
     }
 }
 
+// Reads NULL, as 2.x stored a case without fields, as the case with none stored: a field added to it since takes its
+// default, or is reported as missing. `writtenAs` is the form 2.x wrote, or null to write the case's own.
+private class Schema1CaseCodec[A](underlying: DerivedCodec[A], writtenAs: AttributeValue) extends DerivedCodec[A] {
+  override private[dynamodb] def storesNumberAsBinary: Boolean = underlying.storesNumberAsBinary
+  override private[dynamodb] def mayWriteEmptySet: Boolean     = underlying.mayWriteEmptySet
+
+  override private[dynamodb] def codecAt(
+    node: DynamicOptic.Node
+  ): Either[String, DynamoDBCodec.CodecAtSegment] = underlying.codecAt(node)
+
+  override def encoder: Encoder[A] = if (writtenAs ne null) _ => writtenAs else underlying.encoder
+
+  override def decoder: Decoder[A] =
+    av => underlying.decoder(if (av eq AttributeValue.Null) AttributeValue.Map.empty else av)
+}
+
+private object Schema1CaseCodec {
+  // A case with a codec of its own keeps the form that codec writes.
+  def apply(codec: DynamoDBCodec[?], writtenAs: AttributeValue): DynamoDBCodec[?] =
+    codec match {
+      case derived: DerivedCodec[a] => new Schema1CaseCodec[a](derived, writtenAs)
+      case own                      => own
+    }
+}
+
 private case class DiscriminatorFieldInfo(name: String, value: String)
 
 private sealed trait CaseInfo
@@ -2719,6 +2818,9 @@ private class CaseLeafInfo(
 ) extends CaseInfo {
   private[this] var name: String                   = null
   private[this] var nameKey: AttributeValue.String = null
+
+  // Set with DiscriminatorKind.None only.
+  var withoutFields: Boolean = false
 
   def setName(name: String): Unit = {
     this.name = name
