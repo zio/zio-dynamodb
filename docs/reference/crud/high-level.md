@@ -422,8 +422,8 @@ DynamoDB on one attribute name, so on an item not yet rewritten:
   updating the aliased field on an item holding that other case would remove its field.
 - **`setIfNotExists`, `add`, `addSet` and `deleteFromSet` fail before anything is sent,** for as long as the field has an
   alias. They'd ignore the value under the old name.
-- **`increment`, `appendList`, `prependList` and updates inside the field** (a list element, or a field of a renamed record)
-  use the new name only, and DynamoDB rejects them.
+- **`increment`, `appendList`, `prependList`, updates inside the field** (a list element, or a field of a renamed record)
+  **and copying from it** (`total.set(score)`) use the new name only, so DynamoDB rejects them and the item is unchanged.
 - **Conditions and filters use the new name only:** `score === 5` misses the item, and `attributeNotExists` and `=== None`
   match it even when the old name holds a value.
 

@@ -41,6 +41,7 @@ object AliasedFieldSpec extends DynamoDBLocalSpec {
     @Modifier.alias("nick") name: Option[String],
     @Modifier.alias("nums") numbers: List[Int],
     address: Address,
+    @Modifier.alias("site") place: Address,
     other: Int
   )
   object Doc extends CompanionOptics[Doc] {
@@ -53,6 +54,7 @@ object AliasedFieldSpec extends DynamoDBLocalSpec {
     val numbers: Lens[Doc, List[Int]]        = $(_.numbers)
     def numberAt(i: Int): Optional[Doc, Int] = $(_.numbers.at(i))
     val city: Lens[Doc, String]              = $(_.address.city)
+    val placeCity: Lens[Doc, String]         = $(_.place.city)
     val other: Lens[Doc, Int]                = $(_.other)
   }
 
@@ -60,7 +62,7 @@ object AliasedFieldSpec extends DynamoDBLocalSpec {
     ZLayer(ZIO.serviceWith[DynamoDbAsyncClient](client => DynamoDBEnv(client, ZioInterpreter.fromAsyncClient(client))))
 
   private val key = Doc.id.partitionKey === "d1"
-  private val doc = Doc("d1", Set("a"), 5, Some("bob"), List(1), Address("leeds"), 7)
+  private val doc = Doc("d1", Set("a"), 5, Some("bob"), List(1), Address("leeds"), Address("york"), 7)
   private val old = Item(
     "id"      -> "d1",
     "labels"  -> Set("a"),
@@ -68,6 +70,7 @@ object AliasedFieldSpec extends DynamoDBLocalSpec {
     "nick"    -> "bob",
     "nums"    -> List(1),
     "address" -> Item("town" -> "leeds"),
+    "site"    -> Item("town" -> "york"),
     "other"   -> 7
   )
 
@@ -139,6 +142,9 @@ object AliasedFieldSpec extends DynamoDBLocalSpec {
       leavesOldItemAlone("increment fails", Doc.score.increment(1))(anything),
       leavesOldItemAlone("appendList fails", Doc.numbers.appendList(List(2)))(anything),
       leavesOldItemAlone("set of a list element fails", Doc.numberAt(0).set(2))(anything),
-      leavesOldItemAlone("remove of a list element fails", Doc.numbers.remove(0))(anything)
+      leavesOldItemAlone("remove of a list element fails", Doc.numbers.remove(0))(anything),
+      leavesOldItemAlone("copying from it fails", Doc.other.set(Doc.score))(anything),
+      leavesOldItemAlone("set inside a renamed record fails", Doc.placeCity.set("bath"))(anything),
+      leavesOldItemAlone("remove inside a renamed record fails", Doc.placeCity.remove)(anything)
     ).provideSome[DynamoDbAsyncClient](envLayer)
 }
