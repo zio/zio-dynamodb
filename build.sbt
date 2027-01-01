@@ -28,6 +28,9 @@ inThisBuild(
       ScmInfo(url("https://github.com/zio/zio-dynamodb"), "scm:git:git@github.com:zio/zio-dynamodb.git")
     ),
     ciEnabledBranches := Seq("series/2.x"),
+    // Draft the next release candidate of 1.0.0 (v1.0.0-RC28 after v1.0.0-RC27). Remove this setting
+    // when 1.0.0 itself is ready to be released.
+    ciReleaseDrafterCandidateOf := Some("1.0.0"),
     ciDefaultJavaVersion := "17",
     ciTargetJavaVersions := Seq("17", "21", "25"),
     ciJvmOptions := Seq("-XX:+UseG1GC", "-Xmx6g", "-Xms6g", "-Xss16m"),
