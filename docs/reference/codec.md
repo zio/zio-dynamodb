@@ -45,7 +45,7 @@ val codec = Schema[Order].deriving(configured).derive
 
 | Method | Default | Effect |
 |---|---|---|
-| `withEnumValuesAsStrings` | `true` | Field-less sealed-trait cases encode as bare `AttributeValue.String("CaseName")` when `true`; `{"CaseName": {}}` (Map-wrapped) when `false`. Applies only while no case has fields: see [below](#adding-the-first-field-to-an-enum). |
+| `withEnumValuesAsStrings` | `true` | Field-less sealed-trait cases encode as bare `AttributeValue.String("CaseName")` when `true`; `{"CaseName": {}}` (Map-wrapped) when `false`. Applies only while no case has fields: see [below](#adding-the-first-field-to-an-enum). `withSchema1EnumCompatibility(ReadBothWriteOld)` overrides `false`. |
 | `withDiscriminatorKind` | `DiscriminatorKind.Key` | `Key` wraps a case's fields under its name (`{"CaseName": {...}}`); `Field(name)` flattens a discriminator field alongside the real fields (`{...fields, name: "CaseName"}`); `None` writes no case marker at all, so an item reads as the first case that decodes: avoid it when one case has a sealed-trait field and another a `String` field of the same name, as a string equal to one of the trait's case names fits both. |
 | `withFieldNameMapper` | `NameMapper.Identity` | Renaming strategy applied to every field name, unless overridden per-type by `@Modifier.fieldNaming`. |
 | `withCaseNameMapper` | `NameMapper.Identity` | Same, for sealed-trait case names; overridden per-type by `@Modifier.caseNaming`. |
@@ -54,7 +54,13 @@ val codec = Schema[Order].deriving(configured).derive
 | `withRequiredCollectionFields` | `false` | Whether a missing collection key on decode is an error (`true`) or treated as empty (`false`). |
 | `withRequireDefaultValueFields` | `false` | When `true`, declared defaults are ignored: a missing key is handled as if the field had no default, so it's an error, except that an `Option` field reads as `None` and a collection as empty (unless `withRequireOptionFields` / `withRequiredCollectionFields`). When `false`, a missing key reads as the default. A field equal to its default is always written; see [Fields missing from the stored item](crud/high-level.md#fields-missing-from-the-stored-item). |
 | `withRejectExtraFields` | `false` | Whether an unrecognized key in the decoded map is an error (`true`), overridden per-type by `@Modifier.noExtraFields`. |
-| `withSchema1TupleCompatibility` / `withSchema1ByteSequenceCompatibility` / `withSchema1ByteCompatibility` / `withSchema1YearCompatibility` / `withSchema1InstantCompatibility` / `withSchema1NoneCompatibility` | see [Schema1Compat](#schema1compat-migrating-from-2x) below | 2.x wire-format migration knobs. |
+| `withSchema1TupleCompatibility` | `ReadNewWriteNew` | How tuples are stored. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1ByteSequenceCompatibility` | `ReadNewWriteNew` | How byte sequences such as `Chunk[Byte]` and `Array[Byte]` are stored. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1ByteCompatibility` | `ReadNewWriteNew` | How a standalone `Byte` and a `Set[Byte]` are stored. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1YearCompatibility` | `ReadNewWriteNew` | How `Year` is stored. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1InstantCompatibility` | `ReadNewWriteNew` | How `Instant` is stored. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1NoneCompatibility` | `ReadNewWriteNew` | What an update that sets an `Option` field to `None` does. See [Schema1Compat](#schema1compat-migrating-from-2x). |
+| `withSchema1EnumCompatibility` | `ReadNewWriteNew` | How a case without fields is stored when another case of its sealed trait has some. See [Schema1Compat](#schema1compat-migrating-from-2x). |
 
 Unlike the ZIO Blocks JSON codec, there are no `withTransientDefaultValue` and `withTransientEmptyCollection` settings: a
 field equal to its default is always written, and so is an empty list or map (DynamoDB can't store an
@@ -200,6 +206,8 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | Standalone `Byte` (not in a collection) | `Binary` of length 1 | `Number` | `withSchema1ByteCompatibility` |
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
 | An `Option` field set to `None` by an update | `NULL` | Attribute removed, as `put` leaves it out | `withSchema1NoneCompatibility` (both forms are always read, so only `ReadBothWriteOld` changes anything) |
+| A case without fields, in a sealed trait where another case has some (`DiscriminatorKind.Key`) | `{"CaseName": NULL}` | `{"CaseName": {}}` | `withSchema1EnumCompatibility` |
+| The same with `DiscriminatorKind.None` | `"CaseName"` | `{}` (the name is read in every mode) | `withSchema1EnumCompatibility` |
 
 Each row's knob takes a `Schema1Compat` value saying which format to write and which to read:
 
@@ -279,12 +287,8 @@ val events = Table(
 
 ### Defaults without a knob
 
-Two more defaults changed without a compatibility knob, since both are additive rather than
-migratory — old and new data don't coexist in the same table field:
+One more default changed without a compatibility knob:
 
-- **`enumValuesAsStrings` defaults to `true`.** A 2.x sealed trait of case objects with no
-  annotations produced `{"CaseName": {}}`; the 3.x default produces bare `"CaseName"`
-  instead. `withEnumValuesAsStrings(false)` restores the 2.x shape.
 - **`DiscriminatorKind.None`'s ambiguity handling differs from 2.x's `@noDiscriminator`.**
   2.x tries every candidate case's decoder and raises a hard error if more than one
   succeeds; 3.x tries each case in declaration order and returns the first success, with no
@@ -295,3 +299,6 @@ migratory — old and new data don't coexist in the same table field:
   own regardless of try order. The exception is a sealed-trait field in one case and a `String` field of the same name in
   another: the sealed trait also reads its case names as plain strings (see
   [above](#adding-the-first-field-to-an-enum)), so it can match first.
+  A case whose fields can all be missing (each is optional, a collection or has a default) fits any Map, so declare it last.
+  A case without fields reads only an empty Map, so if a case loses its last field, items stored with that field no longer
+  decode.
