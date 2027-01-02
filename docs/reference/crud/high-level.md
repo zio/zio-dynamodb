@@ -342,14 +342,26 @@ DynamoDB can't store an empty set, so a `Set` field that's empty is left out of 
 `!= Set.empty` matches one that's present. `size === 0` never matches, since a missing attribute has no size. An
 `Option` field holding `Some(Set.empty)` is left out too, so it reads back as `None`.
 
-An empty set fails with an `UnencodableValue` problem, in a `put` as well as in conditions and updates, where leaving it
-out would change what's read back:
+Inside a list, map, tuple or `Either`, where leaving it out would lose the element, an empty set is stored as `NULL`, and
+reads back as empty: `List(Set("a"), Set.empty)` is stored as `[{"a"}, NULL]`. Conditions, `set` and `appendList` use the
+same form. To add to such a set, `set` the whole element, as DynamoDB rejects `addSet` on a `NULL`. And when
+`deleteFromSet` removes the last value of a set there, DynamoDB drops the element itself, so later ones in a list move up.
+Copying such a set to a field (`tags.set(sets.at(0))`) fails before it's sent, as the field couldn't be read if it held
+`NULL`.
 
-- **inside a list, map, tuple or `Either`**;
+An empty set fails with an `UnencodableValue` problem, in a `put` as well as in conditions and updates, where what's read
+back would differ:
+
+- **in an `Option` inside a list, map, tuple or `Either`**, such as `List[Option[Set[A]]]`, where `NULL` is `None`;
 - **in a field whose missing attribute doesn't read as empty**: one with a non-empty default, or, unless its default is
   empty, one of a wrapper type over a `Set` or any under `withRequiredCollectionFields(true)`.
 
-`addSet`, `deleteFromSet` and `setIfNotExists` don't accept an empty set for any field.
+`addSet` and `deleteFromSet` don't accept an empty set, and nor does `setIfNotExists` for a field.
+
+To tell an empty set from `None`, put the set in a record of its own, such as `case class Tags(values: Set[String])`:
+an `Option[Tags]` stores `Some(Tags(Set.empty))` as `{}`, in a field, a list or a map. An `Option[List[A]]` works too,
+storing `Some(Nil)` as `[]`, but has no `addSet`. Changing the type of a field that's in use changes its
+stored form, so rewrite existing items.
 
 `=== None` and `=== Set.empty` also hold when what contains the field is missing: the item itself, a record that's
 `None`, or a sum type holding another case.

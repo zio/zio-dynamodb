@@ -115,8 +115,15 @@ object EitherCodecSpec extends ZIOSpecDefault {
         message[E](str("a")).contains("expected Map, found String")
       )
     },
-    test("an empty set, which DynamoDB can't store, is refused rather than lost") {
-      assertTrue(scala.util.Try(codec[Either[Set[String], Int]]().encoder(Left(Set.empty))).isFailure)
+    test("an empty set, which DynamoDB can't store, is stored as NULL") {
+      type S = Either[Set[String], Int]
+      val stored = map("Left" -> AttributeValue.Null)
+      val path   = DynamicOptic(IndexedSeq(DynamicOptic.Node.Case("Left"), DynamicOptic.Node.Field("value")))
+      assertTrue(
+        codec[S]().encoder(Left(Set.empty)) == stored,
+        codec[S]().decoder(stored) == Right(Left(Set.empty): S),
+        CodecNavigator.resolve(codec[S](), path).map(_.codec.encoder(Set.empty)) == Right(AttributeValue.Null)
+      )
     }
   )
 }

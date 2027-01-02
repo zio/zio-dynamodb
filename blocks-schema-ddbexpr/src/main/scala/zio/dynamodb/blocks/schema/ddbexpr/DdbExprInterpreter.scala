@@ -198,6 +198,10 @@ private[dynamodb] object DdbExprInterpreter {
               ConditionExpression.Failure(numberStoredAsBinary(lr.path))
             else if (isOrdering(op) && rr.codec.storesNumberAsBinary)
               ConditionExpression.Failure(numberStoredAsBinary(rr.path))
+            else if (!isOrdering(op) && emptySetsDiffer(lr, rr)) orBothEmpty[A](lr.path, rr.path, op)
+            else if (!isOrdering(op) && emptySetsDiffer(rr, lr)) orBothEmpty[A](rr.path, lr.path, op)
+            else if (!isOrdering(op) && nullsDiffer(lr, rr)) negatedFor(op)(equalExceptNull[A](lOpd, rOpd))
+            else if (!isOrdering(op) && nullsDiffer(rr, lr)) negatedFor(op)(equalExceptNull[A](rOpd, lOpd))
             else toRelational[A](lOpd, rOpd, op)
           case (Left(l), Left(r))     =>
             ConditionExpression.And(
@@ -222,6 +226,49 @@ private[dynamodb] object DdbExprInterpreter {
       case other =>
         ConditionExpression.Failure(new UnsupportedOperation(s"unexpected DynamicSchemaExpr: $other"))
     }
+
+  private def emptySetsDiffer(field: CodecNavigator.Resolved, nested: CodecNavigator.Resolved): Boolean =
+    field.missingIsEmpty && DynamoDBCodec.mayStoreEmptySetAsNull(nested.codec) &&
+      !DynamoDBCodec.mayStoreEmptySetAsNull(field.codec)
+
+  // An empty set is a missing attribute as a field, but NULL inside a list, map, tuple or `Either`.
+  private def orBothEmpty[A](
+    field: ProjectionExpression[_, _],
+    nested: ProjectionExpression[_, _],
+    op: DynamicSchemaExpr.RelationalOperator
+  ): ConditionExpression[A] = {
+    val fieldPath = field.asInstanceOf[ProjectionExpression[A, Any]]
+    val nestedOpd =
+      ConditionExpression.Operand.ProjectionExpressionOperand[A](nested.asInstanceOf[ProjectionExpression[A, Any]])
+    negatedFor(op)(
+      ConditionExpression.Or(
+        // An `Option` field can hold NULL too, for `None`.
+        equalExceptNull[A](ConditionExpression.Operand.ProjectionExpressionOperand[A](fieldPath), nestedOpd),
+        ConditionExpression.And(
+          ConditionExpression.AttributeNotExists(fieldPath),
+          ConditionExpression.Equals(nestedOpd, ConditionExpression.Operand.ValueOperand[A](AttributeValue.Null))
+        )
+      )
+    )
+  }
+
+  // NULL is `None` on one side and an empty set on the other, so it isn't equal to itself.
+  private def nullsDiffer(optional: CodecNavigator.Resolved, nested: CodecNavigator.Resolved): Boolean =
+    optional.noneIsNull && !nested.inOption && DynamoDBCodec.mayStoreEmptySetAsNull(nested.codec)
+
+  private def equalExceptNull[A](
+    optional: ConditionExpression.Operand[A, _],
+    nested: ConditionExpression.Operand[A, _]
+  ): ConditionExpression[A] =
+    ConditionExpression.And(
+      ConditionExpression.Equals(optional, nested),
+      ConditionExpression.NotEqual(nested, ConditionExpression.Operand.ValueOperand[A](AttributeValue.Null))
+    )
+
+  private def negatedFor[A](op: DynamicSchemaExpr.RelationalOperator)(
+    equal: ConditionExpression[A]
+  ): ConditionExpression[A] =
+    if (op == DynamicSchemaExpr.RelationalOperator.NotEqual) ConditionExpression.Not(equal) else equal
 
   // DynamoDB orders a Binary as unsigned bytes: right for a byte sequence, wrong for a number stored as Binary (a Byte
   // under 2.x byte compatibility), where negative values would compare as large ones. Equality is unaffected.
@@ -277,19 +324,21 @@ private[dynamodb] object DdbExprInterpreter {
       }
     else
       encodeLiteral(dynValue, schema, r) match {
-        case av: AttributeValue if DynamoDBCodec.isEmptySet(av) =>
+        case AttributeValue.Null if isOrdering(op) && DynamoDBCodec.mayStoreEmptySetAsNull(r.codec) =>
+          ConditionExpression.Failure(emptySet(r.path))
+        case av: AttributeValue if DynamoDBCodec.isEmptySet(av)                                     =>
           val path = r.path.asInstanceOf[ProjectionExpression[A, Any]]
           if (!r.missingIsEmpty || isOrdering(op)) ConditionExpression.Failure(emptySet(path))
           else if (op == DynamicSchemaExpr.RelationalOperator.Equal) ConditionExpression.AttributeNotExists(path)
           else ConditionExpression.AttributeExists(path)
-        case av: AttributeValue                                 =>
+        case av: AttributeValue                                                                     =>
           toRelational[A](
             ConditionExpression.Operand
               .ProjectionExpressionOperand[A](r.path.asInstanceOf[ProjectionExpression[A, Any]]),
             ConditionExpression.Operand.ValueOperand[A](av),
             op
           )
-        case problem                                            => ConditionExpression.Failure(problem.asInstanceOf[Problem])
+        case problem                                                                                => ConditionExpression.Failure(problem.asInstanceOf[Problem])
       }
 
   // For a record field where a missing attribute reads back as `None`, a `None` is stored either way: left out, or as

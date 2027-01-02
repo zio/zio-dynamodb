@@ -41,6 +41,13 @@ abstract class DynamoDBCodec[A] {
   // False only for a codec that always writes some other type, so the encoders around it can skip the empty-set check.
   private[dynamodb] def mayWriteEmptySet: Boolean = true
 
+  // The empty set that NULL stands for where leaving one out would lose an element: null unless this codec writes a set
+  // and NULL means nothing else to it, as it does to an `Option`.
+  private[dynamodb] def emptySetForNull: AttributeValue = null
+
+  // True for an `Option`, which reads NULL as `None`.
+  private[dynamodb] def nullIsNone: Boolean = false
+
   def encoder: Encoder[A]
   def decoder: Decoder[A]
 
@@ -90,9 +97,30 @@ abstract class DynamoDBCodec[A] {
 // from a hand-written one, which can't.
 private[dynamodb] abstract class DerivedCodec[A] extends DynamoDBCodec[A]
 
-// A derived codec that never writes a DynamoDB set: a scalar, record, tuple, list or map.
+// A derived codec that never writes an empty set: a scalar, record, tuple, list or map.
 private[dynamodb] abstract class NonSetCodec[A] extends DerivedCodec[A] {
   override private[dynamodb] def mayWriteEmptySet: Boolean = false
+}
+
+private[dynamodb] abstract class SetCodec[A](emptySet: AttributeValue) extends DerivedCodec[A] {
+  override private[dynamodb] def emptySetForNull: AttributeValue = emptySet
+}
+
+// A set inside a list, map, tuple or `Either`: DynamoDB can't store an empty one, so it's stored as NULL.
+private[dynamodb] final class NestedSetCodec[A](underlying: DynamoDBCodec[A]) extends NonSetCodec[A] {
+  override private[dynamodb] val valueType: Int                  = underlying.valueType
+  override private[dynamodb] val emptySetForNull: AttributeValue = underlying.emptySetForNull
+
+  override private[dynamodb] def codecAt(node: DynamicOptic.Node): Either[String, DynamoDBCodec.CodecAtSegment] =
+    underlying.codecAt(node)
+
+  override def encoder: Encoder[A] = { a =>
+    val av = underlying.encoder(a)
+    if (DynamoDBCodec.isEmptySet(av)) AttributeValue.Null else av
+  }
+
+  override def decoder: Decoder[A] =
+    av => underlying.decoder(if (av eq AttributeValue.Null) emptySetForNull else av)
 }
 
 /** `valueType` tag constants used internally to dispatch on a field's primitive register type without boxing. */
@@ -140,10 +168,19 @@ object DynamoDBCodec {
   private[dynamodb] def isEmptySet(av: AttributeValue): Boolean =
     EmptySets.isEmptySet(av)
 
-  // For a value inside a list, map, tuple or `Either`, where leaving an empty set out would lose an element or key.
+  private[dynamodb] def nested[A](codec: DynamoDBCodec[A]): DynamoDBCodec[A] =
+    if (codec.emptySetForNull eq null) codec else new NestedSetCodec(codec)
+
+  // Also true under a setting that writes 2.x's List form of a set: NULL may come from a codec without that setting.
+  private[dynamodb] def mayStoreEmptySetAsNull(codec: DynamoDBCodec[_]): Boolean = codec.isInstanceOf[NestedSetCodec[_]]
+
+  // For a value inside a list, map, tuple or `Either` whose codec isn't a `NestedSetCodec`: an `Option`, or a hand-written one.
   private[dynamodb] def notEmptySet(av: AttributeValue): AttributeValue =
     if (isEmptySet(av))
-      throw new IllegalArgumentException("DynamoDB can't store an empty set inside a list, map, tuple or Either")
+      throw new IllegalArgumentException(
+        "DynamoDB can't store an empty set, and this one can't be stored as NULL, which an Option reads as None: put the " +
+          "set in a record of its own"
+      )
     else av
 
   private[dynamodb] def wrongSetElement(expected: String, av: AttributeValue): Nothing =

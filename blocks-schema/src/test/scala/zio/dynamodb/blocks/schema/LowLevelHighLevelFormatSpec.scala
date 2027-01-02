@@ -90,7 +90,16 @@ object LowLevelHighLevelFormatSpec extends ZIOSpecDefault {
     sameFormatReadAs[List[String], Iterable[String]]("List[String]")(List("a", "b"))(identity),
     sameFormatReadAs[List[Int], Iterable[Int]]("List[Int]")(List(1, 2))(identity),
     sameFormat[Map[String, Int]]("Map[String, Int]")(Map("a" -> 1)),
-    sameFormat[Option[Int]]("Option[Int]")(Some(1), None)
+    sameFormat[Option[Int]]("Option[Int]")(Some(1), None),
+    test("an empty set in a list or map, which a default codec writes as NULL, is read as a None") {
+      val list = Schema[List[Set[String]]].deriving(DynamoDBCodecDeriver).derive.encoder(List(Set("a"), Set.empty))
+      val map  = Schema[Map[String, Set[Int]]].deriving(DynamoDBCodecDeriver).derive.encoder(Map("k" -> Set.empty))
+      assertTrue(
+        FromAttributeValue[Iterable[Option[Set[String]]]].fromAttributeValue(list).map(_.toList) ==
+          Right(List(Some(Set("a")), None)),
+        FromAttributeValue[Map[String, Option[Set[Int]]]].fromAttributeValue(map) == Right(Map("k" -> None))
+      )
+    }
   )
 
   private val errorSuite = suite("report a value they can't read with the same error")(

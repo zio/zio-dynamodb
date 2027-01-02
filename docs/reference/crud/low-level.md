@@ -290,7 +290,8 @@ sub-operation (code, optional message, and the conflicting item if
 By default both APIs store a value in the same format, so either can find and read what the other wrote. Pass the value
 itself, not a string you format: an `Instant`, for example, is stored with nine fraction digits, which its `toString`
 often leaves out. Read a value as the type it's stored as: a set as a `Set`, such as `get[Set[Int]]`, and a list
-as an `Iterable`.
+as an `Iterable`. The High-Level API stores an empty set inside a list or map as `NULL`, so read those as an `Option`, such
+as `get[Iterable[Option[Set[Int]]]]`, where `None` is the empty set.
 
 ```scala mdoc:compile-only
 import java.time.Instant

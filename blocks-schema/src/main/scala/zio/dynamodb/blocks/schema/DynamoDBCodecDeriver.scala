@@ -528,7 +528,7 @@ class DynamoDBCodecDeriver private (
               valueType = registerValueType(registers(idx)),
               isOptional = isOptional(fieldReflect)
             )
-            fieldInfo.setCodec(codec)
+            fieldInfo.setCodec(DynamoDBCodec.nested(codec))
             fieldInfos(idx) = fieldInfo
             var name: String = null
             field.modifiers.foreach {
@@ -1081,6 +1081,8 @@ class DynamoDBCodecDeriver private (
             private[this] val valueCodec                                 = codec.asInstanceOf[DynamoDBCodec[Any]]
             override private[dynamodb] def storesNumberAsBinary: Boolean = valueCodec.storesNumberAsBinary
 
+            override private[dynamodb] def nullIsNone: Boolean = true
+
             // An Option is transparent on the wire: `Some` and its `value` add no path segment.
             private[this] lazy val someCodecAt  = DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, this)
             private[this] lazy val valueCodecAt =
@@ -1118,6 +1120,8 @@ class DynamoDBCodecDeriver private (
           new DerivedCodec[AnyRef] {
             private[this] val valueCodec                                 = codec.asInstanceOf[DynamoDBCodec[AnyRef]]
             override private[dynamodb] def storesNumberAsBinary: Boolean = valueCodec.storesNumberAsBinary
+
+            override private[dynamodb] def nullIsNone: Boolean = true
 
             // Like Option, a Maybe is transparent on the wire: `Present` and its `value` add no path segment.
             private[this] lazy val presentCodecAt =
@@ -1568,7 +1572,7 @@ class DynamoDBCodecDeriver private (
         ) {
           // Set[String] → AttributeValue.StringSet
           val codec = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
-          new DerivedCodec[Col[Elem]] {
+          new SetCodec[Col[Elem]](AttributeValue.StringSet(Set.empty)) {
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
             override private[dynamodb] def codecAt(
@@ -1616,7 +1620,7 @@ class DynamoDBCodecDeriver private (
           // codec is the compatibility Byte codec, which reads a Number or a single-byte Binary.
           val codec       = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
           val writeLegacy = schema1ByteCompat == Schema1Compat.ReadBothWriteOld
-          new DerivedCodec[Col[Elem]] {
+          new SetCodec[Col[Elem]](AttributeValue.NumberSet(Set.empty)) {
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
             override private[dynamodb] def codecAt(
@@ -1692,7 +1696,7 @@ class DynamoDBCodecDeriver private (
           }
         ) {
           val codec = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
-          new DerivedCodec[Col[Elem]] {
+          new SetCodec[Col[Elem]](AttributeValue.NumberSet(Set.empty)) {
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
             override private[dynamodb] def codecAt(
@@ -1743,7 +1747,7 @@ class DynamoDBCodecDeriver private (
           val codec       = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
           val readLegacy  = schema1ByteSequenceCompat != Schema1Compat.ReadNewWriteNew
           val writeLegacy = schema1ByteSequenceCompat == Schema1Compat.ReadBothWriteOld
-          new DerivedCodec[Col[Elem]] {
+          new SetCodec[Col[Elem]](AttributeValue.BinarySet(Nil)) {
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
             override private[dynamodb] def codecAt(
@@ -1919,16 +1923,17 @@ class DynamoDBCodecDeriver private (
               }
           }
         } else {
+          val nestedCodec = DynamoDBCodec.nested(elementCodec.asInstanceOf[DynamoDBCodec[Elem]])
           new NonSetCodec[Col[Elem]] {
-            private[this] val checkElements                 = elementCodec.mayWriteEmptySet
+            private[this] val checkElements                 = nestedCodec.mayWriteEmptySet
             private[this] lazy val elementsCodecAt          =
-              DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, elementCodec)
+              DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, nestedCodec)
             override private[dynamodb] def codecAt(
               node: DynamicOptic.Node
             ): Either[String, DynamoDBCodec.CodecAtSegment] =
               node match {
                 case DynamicOptic.Node.AtIndex(i) =>
-                  DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Index(i), elementCodec)
+                  DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Index(i), nestedCodec)
                 case DynamicOptic.Node.Elements   => elementsCodecAt
                 case other                        => DynamoDBCodec.notNavigable(other)
               }
@@ -1940,7 +1945,7 @@ class DynamoDBCodecDeriver private (
               val it  = deconstructor.deconstruct(col)
               while (it.hasNext) {
                 val el = it.next()
-                val av = elementCodec.asInstanceOf[DynamoDBCodec[Elem]].encoder(el)
+                val av = nestedCodec.encoder(el)
                 avs(idx) = if (checkElements) DynamoDBCodec.notEmptySet(av) else av
                 idx += 1
               }
@@ -1957,7 +1962,7 @@ class DynamoDBCodecDeriver private (
                   val it                              = items.iterator
                   var index                           = 0
                   while (it.hasNext) {
-                    elementCodec.decoder(it.next()) match {
+                    nestedCodec.decoder(it.next()) match {
                       case Right(a)  => if (errors eq null) constructor.add(builder, a.asInstanceOf[Elem])
                       case Left(err) =>
                         if (errors eq null) errors = new DecodingError.Collector
@@ -1994,10 +1999,10 @@ class DynamoDBCodecDeriver private (
       D.instance(key.metadata).zip(D.instance(value.metadata)).map { case (codec1, codec2) =>
         val constructor   = mapBinding.constructor
         val deconstructor = mapBinding.deconstructor
-        val keyCodec      = codec1.asInstanceOf[DynamoDBCodec[Key]]
+        val keyCodec      = DynamoDBCodec.nested(codec1.asInstanceOf[DynamoDBCodec[Key]])
         val keyEncoder    = keyCodec.encoder
         val keyDecoder    = keyCodec.decoder.asInstanceOf[Any => Either[DecodingError, Key]]
-        val valueCodec    = codec2.asInstanceOf[DynamoDBCodec[Value]]
+        val valueCodec    = DynamoDBCodec.nested(codec2.asInstanceOf[DynamoDBCodec[Value]])
         val valueEncoder  = valueCodec.encoder
         val valueDecoder  = valueCodec.decoder
         val isNativeMap   =
@@ -2172,11 +2177,13 @@ class DynamoDBCodecDeriver private (
           )(0)
         )
         new DerivedCodec[A] {
-          override private[dynamodb] val valueType: Int                = fieldValueType
-          private[this] val unwrap                                     = wrapperBinding.unwrap
-          private[this] val wrap                                       = wrapperBinding.wrap
-          private[this] val wrappedCodec: DynamoDBCodec[Wrapped]       = codec.asInstanceOf[DynamoDBCodec[Wrapped]]
-          override private[dynamodb] def storesNumberAsBinary: Boolean = wrappedCodec.storesNumberAsBinary
+          override private[dynamodb] val valueType: Int                  = fieldValueType
+          private[this] val unwrap                                       = wrapperBinding.unwrap
+          private[this] val wrap                                         = wrapperBinding.wrap
+          private[this] val wrappedCodec: DynamoDBCodec[Wrapped]         = codec.asInstanceOf[DynamoDBCodec[Wrapped]]
+          override private[dynamodb] def storesNumberAsBinary: Boolean   = wrappedCodec.storesNumberAsBinary
+          override private[dynamodb] def emptySetForNull: AttributeValue = wrappedCodec.emptySetForNull
+          override private[dynamodb] def nullIsNone: Boolean             = wrappedCodec.nullIsNone
 
           override private[dynamodb] def codecAt(
             node: DynamicOptic.Node
@@ -2879,8 +2886,9 @@ private class EitherCodec(left: EitherCodec.Side, right: EitherCodec.Side) exten
 }
 
 private object EitherCodec {
-  final class Side(val name: String, valueCodec: DynamoDBCodec[Any]) {
+  final class Side(val name: String, sideCodec: DynamoDBCodec[Any]) {
     val key: AttributeValue.String = AttributeValue.String(name)
+    private[this] val valueCodec   = DynamoDBCodec.nested(sideCodec)
 
     def encode(value: Any): AttributeValue =
       AttributeValue.Map(JMapView.hash.single(key, DynamoDBCodec.notEmptySet(valueCodec.encoder(value))))
