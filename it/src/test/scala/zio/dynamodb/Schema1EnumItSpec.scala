@@ -76,14 +76,14 @@ object Schema1EnumItSpec extends DynamoDBLocalSpec {
         )
       }
     },
-    test("so does a path narrowed to the case") {
+    test("a path narrowed to the case matches that form, and setting the whole field writes it") {
       withSingleIdKeyTable { (tableName, interp) =>
         val table = orders(tableName, Schema1Compat.ReadBothWriteOld)
         val key   = Order.id.partitionKey === "o1"
         for {
           _       <- interp.run(DynamoDBQuery.putItem(tableName, written2x("o1")))
           found   <- interp.run(DdbExprApi.scan(table, 10).filter(Order.cash === Cash)).map(_.items.size)
-          _       <- interp.run(DdbExprApi.update(table)(key)(Order.cash.set(Cash)))
+          _       <- interp.run(DdbExprApi.update(table)(key)(Order.payment.set(Cash: Payment)))
           written <- interp.run(DynamoDBQuery.getItem(tableName, PrimaryKey("id" -> "o1")))
         } yield assertTrue(found == 1, written.flatMap(_.map.get("payment")).contains(old))
       }

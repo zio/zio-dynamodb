@@ -2813,7 +2813,11 @@ private object CaseCodecs {
     val it     = caseMap.values.iterator
     while (it.hasNext) {
       val leaf = it.next()
-      codecs.put(leaf.spans.head.name, DynamoDBCodec.codecAtSegment(segment(leaf), leaf.codec))
+      val at   = segment(leaf)
+      codecs.put(
+        leaf.spans.head.name,
+        DynamoDBCodec.codecAtSegment(at, leaf.codec, oneOfCases = at.isInstanceOf[DynamoDBCodec.Segment.Name])
+      )
       leaf.spans.tail.foreach(span => codecs.putIfAbsent(span.name, toSelf))
     }
     codecs
@@ -2900,7 +2904,7 @@ private object EitherCodec {
       DynamoDBCodec.codecAtSegment(
         DynamoDBCodec.Segment.Name(name),
         new SideCodec(name == "Left", valueCodec),
-        eitherSide = true
+        oneOfCases = true
       )
   }
 

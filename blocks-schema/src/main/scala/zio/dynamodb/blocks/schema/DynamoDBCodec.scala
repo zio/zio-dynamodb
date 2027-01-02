@@ -139,8 +139,8 @@ object DynamoDBCodec {
   // For a record field: `missingIsEmpty`, a missing attribute reads back as an empty collection (or as `None`, for an
   // optional one), so an empty set can be left out; `missingIsNone`, it reads back as `None` (an optional field with no
   // default, or a default of `None`); `omitsNone`, an update setting it to `None` removes the attribute, as `put`
-  // leaves it out; `aliases`, the older names (`@Modifier.alias`) the field is also read from. For a side of an `Either`:
-  // `eitherSide`, its parent map holds this entry or the other side's, never both or neither.
+  // leaves it out; `aliases`, the older names (`@Modifier.alias`) the field is also read from. For a sealed trait's case
+  // stored under its name, or a side of an `Either`: `oneOfCases`, its parent map holds exactly one such entry.
   private[dynamodb] final class CodecAtSegment(
     val segment: Segment,
     val codec: DynamoDBCodec[Any],
@@ -149,7 +149,7 @@ object DynamoDBCodec {
     val missingIsNone: Boolean,
     val nullSentinel: Boolean,
     val aliases: List[String],
-    val eitherSide: Boolean = false
+    val oneOfCases: Boolean = false
   )
 
   private[dynamodb] sealed trait Segment
@@ -191,7 +191,7 @@ object DynamoDBCodec {
   private[dynamodb] def codecAtSegment(
     segment: Segment,
     codec: DynamoDBCodec[_],
-    eitherSide: Boolean = false
+    oneOfCases: Boolean = false
   ): Either[String, CodecAtSegment] =
     Right(
       new CodecAtSegment(
@@ -202,7 +202,7 @@ object DynamoDBCodec {
         missingIsNone = false,
         nullSentinel = false,
         aliases = Nil,
-        eitherSide = eitherSide
+        oneOfCases = oneOfCases
       )
     )
 

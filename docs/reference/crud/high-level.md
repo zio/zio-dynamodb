@@ -170,6 +170,14 @@ def example(implicit interp: Interpreter[zio.Task]): zio.Task[Unit] =
 The compiler checks the field and the value being set together — `Order.status.set(129.99)`
 wouldn't compile.
 
+**Sealed traits**: to change which case is stored, `set` the whole field, as in `Order.payment.set(Card("1234"))`. `set`,
+`setIfNotExists` and `remove` through a path that ends at a case, such as `$(_.payment.when[Card])`, fail before anything is
+sent: on an item holding another case they could leave two cases or none, which can't be read. A path to a field inside a
+case, such as `$(_.payment.when[Card].number)`, can be updated, and DynamoDB rejects the update if the item holds another
+case. With a discriminator field (`DiscriminatorKind.Field`) a path to a case can be updated too, as it replaces the whole
+value, but an update of a field inside a case isn't rejected: every case's fields share one map, so it's applied to
+whichever case is stored. One side of an `Either` [works the same way](../codec.md#how-an-either-is-stored).
+
 **Retries**: `.set`/`.remove`/`.deleteFromSet` are idempotent, but `.add`/`.increment`/
 `.decrement`/`.appendList`/`.prependList` apply a delta — retrying one after an ambiguous-outcome
 failure can double-apply it. `update` never retries automatically for this reason; see
@@ -347,7 +355,8 @@ reads back as empty: `List(Set("a"), Set.empty)` is stored as `[{"a"}, NULL]`. C
 same form. To add to such a set, `set` the whole element, as DynamoDB rejects `addSet` on a `NULL`. And when
 `deleteFromSet` removes the last value of a set there, DynamoDB drops the element itself, so later ones in a list move up.
 Copying such a set to a field (`tags.set(sets.at(0))`) fails before it's sent, as the field couldn't be read if it held
-`NULL`.
+`NULL`. So does copying the value inside an optional list element or map value, of any type, to anything but another
+`Option` (`count.set(maybes.at(0).when[Some[Int]].value)`), as it's `NULL` for `None`.
 
 An empty set fails with an `UnencodableValue` problem, in a `put` as well as in conditions and updates, where what's read
 back would differ:
