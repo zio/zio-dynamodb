@@ -345,7 +345,7 @@ DynamoDB can't store an empty set, so a `Set` field that's empty is left out of 
 An empty set fails with an `UnencodableValue` problem, in a `put` as well as in conditions and updates, where leaving it
 out would change what's read back:
 
-- **inside a list, map or tuple**;
+- **inside a list, map, tuple or `Either`**;
 - **in a field whose missing attribute doesn't read as empty**: one with a non-empty default, or, unless its default is
   empty, one of a wrapper type over a `Set` or any under `withRequiredCollectionFields(true)`.
 

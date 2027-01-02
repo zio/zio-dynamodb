@@ -29,7 +29,7 @@ private[dynamodb] object CodecNavigator {
 
   // As on `DynamoDBCodec.CodecAtSegment`: `missingIsEmpty` and `aliasPaths` (the same attribute under its older names)
   // when the path ends at a record field or inside its value (e.g. `Some(...).value`), the other flags when it ends
-  // exactly at a record field.
+  // exactly at a record field. `eitherSide` when it ends at a side of an `Either` or inside its value.
   final class Resolved(
     val path: ProjectionExpression[_, _],
     val codec: DynamoDBCodec[Any],
@@ -37,7 +37,8 @@ private[dynamodb] object CodecNavigator {
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
     val nullSentinel: Boolean,
-    val aliasPaths: List[ProjectionExpression[_, _]]
+    val aliasPaths: List[ProjectionExpression[_, _]],
+    val eitherSide: Boolean
   )
 
   def resolve(codec: DynamoDBCodec[_], optic: DynamicOptic): Either[String, Resolved] = {
@@ -50,6 +51,7 @@ private[dynamodb] object CodecNavigator {
     var missingIsNone                    = false
     var nullSentinel                     = false
     var aliasPaths                       = List.empty[ProjectionExpression[_, _]]
+    var eitherSide                       = false
     var idx                              = 0
     while (idx < nodes.length && (error eq null)) {
       val node = nodes(idx)
@@ -70,9 +72,11 @@ private[dynamodb] object CodecNavigator {
                 omitsNone = atSegment.omitsNone
                 missingIsNone = atSegment.missingIsNone
                 nullSentinel = atSegment.nullSentinel
+                eitherSide = atSegment.eitherSide
               case DynamoDBCodec.Segment.Index(index) =>
                 path = ProjectionExpression.ListElement(path, index)
                 aliasPaths = Nil
+                eitherSide = false
                 missingIsEmpty = false
                 omitsNone = false
                 missingIsNone = false
@@ -89,6 +93,7 @@ private[dynamodb] object CodecNavigator {
       idx += 1
     }
     if (error ne null) Left(error)
-    else Right(new Resolved(path, current, missingIsEmpty, omitsNone, missingIsNone, nullSentinel, aliasPaths))
+    else
+      Right(new Resolved(path, current, missingIsEmpty, omitsNone, missingIsNone, nullSentinel, aliasPaths, eitherSide))
   }
 }

@@ -111,7 +111,8 @@ object DynamoDBCodec {
   // For a record field: `missingIsEmpty`, a missing attribute reads back as an empty collection (or as `None`, for an
   // optional one), so an empty set can be left out; `missingIsNone`, it reads back as `None` (an optional field with no
   // default, or a default of `None`); `omitsNone`, an update setting it to `None` removes the attribute, as `put`
-  // leaves it out; `aliases`, the older names (`@Modifier.alias`) the field is also read from.
+  // leaves it out; `aliases`, the older names (`@Modifier.alias`) the field is also read from. For a side of an `Either`:
+  // `eitherSide`, its parent map holds this entry or the other side's, never both or neither.
   private[dynamodb] final class CodecAtSegment(
     val segment: Segment,
     val codec: DynamoDBCodec[Any],
@@ -119,7 +120,8 @@ object DynamoDBCodec {
     val omitsNone: Boolean,
     val missingIsNone: Boolean,
     val nullSentinel: Boolean,
-    val aliases: List[String]
+    val aliases: List[String],
+    val eitherSide: Boolean = false
   )
 
   private[dynamodb] sealed trait Segment
@@ -138,10 +140,10 @@ object DynamoDBCodec {
   private[dynamodb] def isEmptySet(av: AttributeValue): Boolean =
     EmptySets.isEmptySet(av)
 
-  // For a value inside a list, map or tuple, where leaving an empty set out would lose an element or key.
+  // For a value inside a list, map, tuple or `Either`, where leaving an empty set out would lose an element or key.
   private[dynamodb] def notEmptySet(av: AttributeValue): AttributeValue =
     if (isEmptySet(av))
-      throw new IllegalArgumentException("DynamoDB can't store an empty set inside a list, map or tuple")
+      throw new IllegalArgumentException("DynamoDB can't store an empty set inside a list, map, tuple or Either")
     else av
 
   private[dynamodb] def wrongSetElement(expected: String, av: AttributeValue): Nothing =
@@ -149,7 +151,11 @@ object DynamoDBCodec {
       s"a DynamoDB ${expected}Set can only hold ${expected}s, but its element codec wrote a ${av.typeName}"
     )
 
-  private[dynamodb] def codecAtSegment(segment: Segment, codec: DynamoDBCodec[_]): Either[String, CodecAtSegment] =
+  private[dynamodb] def codecAtSegment(
+    segment: Segment,
+    codec: DynamoDBCodec[_],
+    eitherSide: Boolean = false
+  ): Either[String, CodecAtSegment] =
     Right(
       new CodecAtSegment(
         segment,
@@ -158,7 +164,8 @@ object DynamoDBCodec {
         omitsNone = false,
         missingIsNone = false,
         nullSentinel = false,
-        aliases = Nil
+        aliases = Nil,
+        eitherSide = eitherSide
       )
     )
 

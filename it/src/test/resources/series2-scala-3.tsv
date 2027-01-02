@@ -53,6 +53,11 @@ tuple3	{"id":{"S":"tuple3"},"value":{"L":[{"L":[{"N":"1"},{"S":"a"}]},{"BOOL":tr
 tuple4	{"id":{"S":"tuple4"},"value":{"L":[{"L":[{"L":[{"N":"1"},{"S":"a"}]},{"BOOL":true}]},{"N":"2"}]}}
 either-left	{"id":{"S":"either-left"},"value":{"M":{"Left":{"S":"a"}}}}
 either-right	{"id":{"S":"either-right"},"value":{"M":{"Right":{"N":"1"}}}}
+either-right-unit	{"id":{"S":"either-right-unit"},"value":{"M":{"Right":{"NULL":true}}}}
+either-left-no-fields	{"id":{"S":"either-left-no-fields"},"value":{"M":{"Left":{"NULL":true}}}}
+either-left-map	{"id":{"S":"either-left-map"},"value":{"M":{"Left":{"M":{"value":{"N":"1"}}}}}}
+unit	{"id":{"S":"unit"},"value":{"NULL":true}}
+no-fields	{"id":{"S":"no-fields"},"value":{"NULL":true}}
 wrapper	{"id":{"S":"wrapper"},"value":{"S":"u1"}}
 record	{"id":{"S":"record"},"value":{"M":{"post_code":{"S":"N1"},"street":{"S":"High St"}}}}
 list-of-records	{"id":{"S":"list-of-records"},"value":{"L":[{"M":{"flat":{"N":"2"},"post_code":{"S":"N1"},"street":{"S":"High St"}}}]}}

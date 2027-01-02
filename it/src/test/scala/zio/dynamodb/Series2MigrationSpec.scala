@@ -40,6 +40,7 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
 
   // The derived schema of a generic class can't hold a primitive, so each of these needs its own.
   private implicit val booleanRow: Schema[Row[Boolean]] = Schema.derived
+  private implicit val unitRow: Schema[Row[Unit]]       = Schema.derived
   private implicit val charRow: Schema[Row[Char]]       = Schema.derived
   private implicit val byteRow: Schema[Row[Byte]]       = Schema.derived
   private implicit val shortRow: Schema[Row[Short]]     = Schema.derived
@@ -59,6 +60,9 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
 
   final case class Address(street: String, @Modifier.rename("post_code") postcode: String, flat: Option[Int])
   object Address { implicit val schema: Schema[Address] = Schema.derived }
+
+  final case class NoFields()
+  object NoFields { implicit val schema: Schema[NoFields] = Schema.derived }
 
   final case class UserId(value: String)
   object UserId { implicit val schema: Schema[UserId] = Schema[String].transform(UserId(_), _.value) }
@@ -220,6 +224,17 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
     sample("bytes")(Chunk[Byte](1, 2, 3)),
     sample("list-of-bytes")(List(Chunk[Byte](1, 2), Chunk[Byte](-3))),
     sample("set-of-chunks")(Set(Chunk[Byte](1, 2), Chunk[Byte](-3))),
+    sample(
+      "size",
+      _.withDiscriminatorKind(DiscriminatorKind.Field("discriminator"))
+        .withEnumValuesAsStrings(false)
+        .withSchema1EnumCompatibility(Schema1Compat.ReadNewWriteNew)
+    )(Size.Large: Size),
+    sample("either-left")(Left("a"): Either[String, Int]),
+    sample("either-right")(Right(1): Either[String, Int]),
+    sample("either-right-unit")(Right(()): Either[String, Unit]),
+    sample("either-left-no-fields")(Left(NoFields()): Either[NoFields, Int]),
+    sample("either-left-map")(Left(Map("value" -> 1)): Either[Map[String, Int], Int]),
     sample("set-of-strings")(Set("a", "b")),
     sample("set-of-ints")(Set(1, 2)),
     sample("set-of-bytes")(Set[Byte](1, 2)),
@@ -255,9 +270,8 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
 
   // No setting handles these in full. Move a sample to `working` once one does.
   private val gaps: List[Sample] = List(
-    sample("either-left")(Left("a"): Either[String, Int]),
-    sample("either-right")(Right(1): Either[String, Int]),
-    sample("size", discriminator(DiscriminatorKind.Field("discriminator")))(Size.Large: Size),
+    sample("unit")(()),
+    sample("no-fields")(NoFields()),
     nested
   )
 
@@ -334,9 +348,7 @@ object Series2MigrationSpec extends DynamoDBLocalSpec {
           "list-of-payments",
           "asset-case-object",
           "asset-nested",
-          "either-left",
-          "either-right",
-          "size"
+          "no-fields"
         )
       )
     },
