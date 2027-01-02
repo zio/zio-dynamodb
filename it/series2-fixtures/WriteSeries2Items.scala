@@ -48,6 +48,9 @@ object Sample { implicit def schema[A: Schema]: Schema[Sample[A]] = DeriveSchema
 final case class Address(street: String, @fieldName("post_code") postcode: String, flat: Option[Int])
 object Address { implicit val schema: Schema[Address] = DeriveSchema.gen[Address] }
 
+final case class NoFields()
+object NoFields { implicit val schema: Schema[NoFields] = DeriveSchema.gen[NoFields] }
+
 final case class UserId(value: String)
 object UserId { implicit val schema: Schema[UserId] = Schema[String].transform(UserId(_), _.value) }
 
@@ -164,6 +167,11 @@ object WriteSeries2Items extends ZIOAppDefault {
     sample("tuple4")((1, "a", true, 2L)),
     sample("either-left")(Left("a"): Either[String, Int]),
     sample("either-right")(Right(1): Either[String, Int]),
+    sample("either-right-unit")(Right(()): Either[String, Unit]),
+    sample("either-left-no-fields")(Left(NoFields()): Either[NoFields, Int]),
+    sample("either-left-map")(Left(Map("value" -> 1)): Either[Map[String, Int], Int]),
+    sample("unit")(()),
+    sample("no-fields")(NoFields()),
     sample("wrapper")(UserId("u1")),
     sample("record")(Address("High St", "N1", None)),
     sample("list-of-records")(List(Address("High St", "N1", Some(2)))),

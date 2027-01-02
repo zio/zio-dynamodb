@@ -94,6 +94,16 @@ A sealed trait where no case has fields is stored as the bare name, `"CaseName"`
 with Scala 3 stored the nested trait's name as well, `{"Crypto": {"Coin": {...}}}`, where 3.x expects `{"Coin": {...}}` and
 fails with `unknown case 'Crypto'`. 2.x built with Scala 2.13 stored the form 3.x expects.
 
+**A field whose class has no fields can't be read yet, and a `Unit` field can't be matched.** 2.x stored both as `NULL`,
+where 3.x stores an empty Map. As one side of an `Either`, both are read without a setting, and
+`withSchema1EnumCompatibility(ReadBothWriteOld)` writes `NULL`, so that they match. If the class has gained fields since,
+reading its old `NULL` needs that setting too (either `ReadBoth` mode): the new fields take their defaults.
+
+**A sealed trait annotated with `@simpleEnum` but not `@simpleEnum(true)`** was stored by 2.x as `{"discriminator": "CaseName"}`.
+`withDiscriminatorKind(DiscriminatorKind.Field("discriminator")).withEnumValuesAsStrings(false)` reads, writes and matches
+that form, with `withSchema1EnumCompatibility` left at its default. If your other types need different settings, derive that
+trait's codec on its own and use it as the instance for the type, as shown in section 4.
+
 [`Schema1Compat`](../reference/codec.md#schema1compat-migrating-from-2x) has the details of each setting. Coming from
 Scanamo instead: it stores an `Instant` as an epoch-millisecond `Number`, which the default codec doesn't read, so give
 that field its own codec.

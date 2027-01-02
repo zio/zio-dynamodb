@@ -1150,7 +1150,25 @@ class DynamoDBCodecDeriver private (
             }
           }
         }
-      } else {
+      } else if (typeId.isEither) Lazy {
+        def side(idx: Int): EitherCodec.Side = {
+          val value   = cases(idx).value.asRecord.get.fields(0).value
+          val codec   = D.instance(value.metadata).force
+          val isEmpty =
+            value.asRecord.exists(_.fields.isEmpty) || value.asPrimitive.exists(_.primitiveType == PrimitiveType.Unit)
+          // 2.x stored a Unit, and a class without fields, as NULL. A class with fields may have gained them since, but for
+          // it NULL could also be left from another type, so it's read only for a table said to hold 2.x's data.
+          val compat  =
+            if (!isEmpty && !(value.isRecord && schema1EnumCompat != Schema1Compat.ReadNewWriteNew)) codec
+            else {
+              val writesNull = isEmpty && schema1EnumCompat == Schema1Compat.ReadBothWriteOld
+              Schema1CaseCodec(codec, if (writesNull) AttributeValue.Null else null)
+            }
+          new EitherCodec.Side(cases(idx).name, compat.asInstanceOf[DynamoDBCodec[Any]])
+        }
+        new EitherCodec(side(0), side(1))
+      }
+      else {
         val discr                                        = binding.asInstanceOf[Binding.Variant[A]].discriminator
         var resolvedCaseNameMapper: NameMapper           = null
         var resolvedDiscriminatorKind: DiscriminatorKind = null
@@ -2829,6 +2847,74 @@ private object Schema1CaseCodec {
       case derived: DerivedCodec[a] => new Schema1CaseCodec[a](derived, writtenAs)
       case own                      => own
     }
+}
+
+// Stored as {"Left": value} or {"Right": value}, whatever the discriminator. Unlike a sealed trait's case, a side always
+// has exactly one field, so that field's name isn't stored.
+private class EitherCodec(left: EitherCodec.Side, right: EitherCodec.Side) extends NonSetCodec[Either[Any, Any]] {
+  override private[dynamodb] def codecAt(
+    node: DynamicOptic.Node
+  ): Either[String, DynamoDBCodec.CodecAtSegment] =
+    node match {
+      case DynamicOptic.Node.Case(left.name)  => left.codecAtCase
+      case DynamicOptic.Node.Case(right.name) => right.codecAtCase
+      case other                              => DynamoDBCodec.notNavigable(other)
+    }
+
+  override def encoder: Encoder[Either[Any, Any]] = {
+    case Left(value)  => left.encode(value)
+    case Right(value) => right.encode(value)
+  }
+
+  override def decoder: Decoder[Either[Any, Any]] = {
+    case AttributeValue.Map(m) if m.size == 1 =>
+      val (key, av) = m.head
+      if (key == left.key) left.decode(av).map(Left(_))
+      else if (key == right.key) right.decode(av).map(Right(_))
+      else Left(DecodingError.failure(s"an Either is stored under 'Left' or 'Right', found '${key.value}'"))
+    case AttributeValue.Map(m)                =>
+      Left(DecodingError.failure(s"an Either is stored as a Map with one entry, found ${m.size} entries"))
+    case av                                   => Left(DecodingError.typeMismatch("Map", av.typeName))
+  }
+}
+
+private object EitherCodec {
+  final class Side(val name: String, valueCodec: DynamoDBCodec[Any]) {
+    val key: AttributeValue.String = AttributeValue.String(name)
+
+    def encode(value: Any): AttributeValue =
+      AttributeValue.Map(JMapView.hash.single(key, DynamoDBCodec.notEmptySet(valueCodec.encoder(value))))
+
+    def decode(av: AttributeValue): Either[DecodingError, Any] =
+      valueCodec.decoder(av).left.map(_.atName(name))
+
+    lazy val codecAtCase: Either[String, DynamoDBCodec.CodecAtSegment] =
+      DynamoDBCodec.codecAtSegment(
+        DynamoDBCodec.Segment.Name(name),
+        new SideCodec(name == "Left", valueCodec),
+        eitherSide = true
+      )
+  }
+
+  // What's stored under a side's name is the value itself, so its `value` field adds no path segment.
+  private class SideCodec(isLeft: Boolean, valueCodec: DynamoDBCodec[Any]) extends DerivedCodec[Either[Any, Any]] {
+    private[this] val valueCodecAt = DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, valueCodec)
+
+    override private[dynamodb] def storesNumberAsBinary: Boolean = valueCodec.storesNumberAsBinary
+    override private[dynamodb] def mayWriteEmptySet: Boolean     = valueCodec.mayWriteEmptySet
+
+    override private[dynamodb] def codecAt(
+      node: DynamicOptic.Node
+    ): Either[String, DynamoDBCodec.CodecAtSegment] =
+      node match {
+        case DynamicOptic.Node.Field("value") => valueCodecAt
+        case other                            => DynamoDBCodec.notNavigable(other)
+      }
+
+    override def encoder: Encoder[Either[Any, Any]] = either => valueCodec.encoder(either.merge)
+    override def decoder: Decoder[Either[Any, Any]] =
+      av => valueCodec.decoder(av).map(value => if (isLeft) Left(value) else Right(value))
+  }
 }
 
 private case class DiscriminatorFieldInfo(name: String, value: String)

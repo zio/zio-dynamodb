@@ -192,6 +192,14 @@ opaque types or ZIO Prelude newtypes they compile, but the update fails with an 
 anything is sent. To get a native DynamoDB set, declare the field with `String`, number or byte-sequence elements; to get
 a native map, use `String` keys.
 
+## How an `Either` is stored
+
+An `Either` is stored as `{"Left": value}` or `{"Right": value}`, as in 2.x. `withDiscriminatorKind` and the name mappers
+don't apply to it. A path to the value, such as `$(_.outcome.when[Left[String, Int]].value)`, is `outcome.Left`, for use in
+conditions and filters. To change which side is stored, or its value, `set` the whole `Either`: through that path, `set`,
+`setIfNotExists`, `remove`, `add`, `addSet` and `deleteFromSet` fail before anything is sent, as they could leave the item with
+both sides or neither. An empty set on either side can't be stored, so it fails too.
+
 ## `Schema1Compat`: migrating from 2.x
 
 These types encode differently by default in 3.x than they did in 2.x's `zio-schema`-based
@@ -208,7 +216,8 @@ codec (`Byte` and `Set[Byte]` share one knob):
 | `Set[Byte]` | `List` of single-byte `Binary` | `NumberSet` | `withSchema1ByteCompatibility` |
 | An `Option` field set to `None` by an update | `NULL` | Attribute removed, as `put` leaves it out | `withSchema1NoneCompatibility` (both forms are always read, so only `ReadBothWriteOld` changes anything) |
 | A case without fields, in a sealed trait where another case has some (`DiscriminatorKind.Key`) | `{"CaseName": NULL}` | `{"CaseName": {}}` | `withSchema1EnumCompatibility` |
-| The same with `DiscriminatorKind.None` | `"CaseName"` | `{}` (the name is read in every mode) | `withSchema1EnumCompatibility` |
+| A `Unit`, or a class without fields, as one side of an `Either` | `{"Left": NULL}` | `{"Left": {}}` (`NULL` is read in every mode) | `withSchema1EnumCompatibility` |
+| A case without fields, with `DiscriminatorKind.None` | `"CaseName"` | `{}` (the name is read in every mode) | `withSchema1EnumCompatibility` |
 
 Each row's knob takes a `Schema1Compat` value saying which format to write and which to read:
 

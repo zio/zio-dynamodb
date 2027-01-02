@@ -69,6 +69,14 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       acc + RemoveAction(p.asInstanceOf[ProjectionExpression[From, Any]])
     )
 
+  // On an item holding the other side, DynamoDB would store both, and removing the side that's stored leaves neither:
+  // the item couldn't be read again.
+  private def eitherSide(path: ProjectionExpression[_, _], operation: String): Problem =
+    new UnsupportedOperation(
+      s"'$path' is one side of an Either, and $operation could leave the item with both sides or neither - `set` the " +
+        "whole Either instead"
+    )
+
   private def flatten[From](e: DdbUpdateExpr[From]): List[DdbUpdateExpr[From]] =
     e match {
       case DdbUpdateExpr.Combine(l, r) => flatten(l) ::: flatten(r)
@@ -86,6 +94,8 @@ private[dynamodb] object DdbUpdateExprInterpreter {
       readsStored: String = null
     )(f: (ProjectionExpression[From, A], DynamoDBCodec[Any]) => UpdateExpression.RenderableAction[From]) =
       ctx.at(optic) match {
+        case Right(r) if (readsStored ne null) && r.eitherSide          =>
+          Action.Failure[From](eitherSide(r.path, readsStored))
         case Right(r) if (readsStored ne null) && r.aliasPaths.nonEmpty =>
           Action.Failure[From](
             new UnsupportedOperation(
@@ -145,7 +155,8 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     e match {
       case DdbUpdateExpr.SetValue(optic, value)   =>
         ctx.at(optic) match {
-          case Right(r)  =>
+          case Right(r) if r.eitherSide => Action.Failure[From](eitherSide(r.path, "set"))
+          case Right(r)                 =>
             val p = r.path.asInstanceOf[ProjectionExpression[From, Any]]
             // `put` leaves such a field out when it's empty, without calling its codec, so the update removes it the
             // same way. Only the empty value itself: a `Some(None)` also encodes to NULL, but `put` stores that as NULL.
@@ -161,11 +172,14 @@ private[dynamodb] object DdbUpdateExprInterpreter {
                 else if (r.missingIsEmpty) replacing(RemoveAction(p), r.aliasPaths)
                 else Action.Failure[From](DdbExprInterpreter.emptySet(p))
               } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
-          case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+          case Left(msg)                => Action.Failure[From](new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
-          case (Right(p), Right(op))        =>
+          case (Right(p), source) if p.eitherSide =>
+            val target = eitherSide(p.path, "set")
+            Action.Failure[From](::(target, source.left.toOption.map(new InvalidPath(_)).toList))
+          case (Right(p), Right(op))              =>
             replacing(
               SetAction(
                 p.path.asInstanceOf[ProjectionExpression[From, Any]],
@@ -173,10 +187,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
               ),
               p.aliasPaths
             )
-          case (Left(target), Left(source)) =>
+          case (Left(target), Left(source))       =>
             Action.Failure[From](::(new InvalidPath(target), new InvalidPath(source) :: Nil))
-          case (Left(msg), _)               => Action.Failure(new InvalidPath(msg))
-          case (_, Left(msg))               => Action.Failure(new InvalidPath(msg))
+          case (Left(msg), _)                     => Action.Failure(new InvalidPath(msg))
+          case (_, Left(msg))                     => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic, "setIfNotExists") { (p, c) =>
@@ -186,8 +200,9 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         }
       case DdbUpdateExpr.Remove(optic)            =>
         ctx.at(optic) match {
-          case Right(r)  => replacing(RemoveAction(r.path.asInstanceOf[ProjectionExpression[From, Any]]), r.aliasPaths)
-          case Left(msg) => Action.Failure[From](new InvalidPath(msg))
+          case Right(r) if r.eitherSide => Action.Failure[From](eitherSide(r.path, "remove"))
+          case Right(r)                 => replacing(RemoveAction(r.path.asInstanceOf[ProjectionExpression[From, Any]]), r.aliasPaths)
+          case Left(msg)                => Action.Failure[From](new InvalidPath(msg))
         }
       case DdbUpdateExpr.RemoveAt(optic, index)   =>
         // `path[index]` only exists if the field's codec stores a list (a hand-written codec may not); asking
