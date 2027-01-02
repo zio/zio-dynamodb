@@ -29,7 +29,7 @@ private[dynamodb] object CodecNavigator {
 
   // As on `DynamoDBCodec.CodecAtSegment`: `missingIsEmpty` and `aliasPaths` (the same attribute under its older names)
   // when the path ends at a record field or inside its value (e.g. `Some(...).value`), the other flags when it ends
-  // exactly at a record field. `eitherSide` when it ends at a side of an `Either` or inside its value. `inOption` when it
+  // exactly at a record field. `oneOfCases` when it ends at a sealed trait's case or a side of an `Either`, or inside its value. `inOption` when it
   // ends inside an `Option`'s value, and `noneIsNull` if the attribute then holds NULL for `None`, rather than being absent.
   final class Resolved(
     val path: ProjectionExpression[_, _],
@@ -39,7 +39,7 @@ private[dynamodb] object CodecNavigator {
     val missingIsNone: Boolean,
     val nullSentinel: Boolean,
     val aliasPaths: List[ProjectionExpression[_, _]],
-    val eitherSide: Boolean,
+    val oneOfCases: Boolean,
     val inOption: Boolean,
     val noneIsNull: Boolean
   )
@@ -54,7 +54,7 @@ private[dynamodb] object CodecNavigator {
     var missingIsNone                    = false
     var nullSentinel                     = false
     var aliasPaths                       = List.empty[ProjectionExpression[_, _]]
-    var eitherSide                       = false
+    var oneOfCases                       = false
     var inOption                         = false
     var leavesOutNone                    = false
     var idx                              = 0
@@ -79,11 +79,11 @@ private[dynamodb] object CodecNavigator {
                 inOption = false
                 missingIsNone = atSegment.missingIsNone
                 nullSentinel = atSegment.nullSentinel
-                eitherSide = atSegment.eitherSide
+                oneOfCases = atSegment.oneOfCases
               case DynamoDBCodec.Segment.Index(index) =>
                 path = ProjectionExpression.ListElement(path, index)
                 aliasPaths = Nil
-                eitherSide = false
+                oneOfCases = false
                 inOption = false
                 leavesOutNone = false
                 missingIsEmpty = false
@@ -117,7 +117,7 @@ private[dynamodb] object CodecNavigator {
           missingIsNone,
           nullSentinel,
           aliasPaths,
-          eitherSide,
+          oneOfCases,
           inOption,
           noneIsNull = inOption && !leavesOutNone
         )
