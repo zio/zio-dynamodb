@@ -86,12 +86,18 @@ object EitherCodecSpec extends ZIOSpecDefault {
       }
       assertTrue(results == List.fill(6)(true))
     },
-    test("fields added to a class since 2.x stored it as NULL take their defaults, or are reported as missing") {
+    test("NULL for a class with fields is an error by default, as it may not stand for that class") {
+      assertTrue(message[Either[Opts, Int]](map("Left" -> AttributeValue.Null)).contains("expected Map, found Null"))
+    },
+    test(
+      "with the 2.x setting, fields added to a class since it was stored as NULL take their defaults or are missing"
+    ) {
       val leftNull = map("Left" -> AttributeValue.Null)
-      assertTrue(
-        codec[Either[Opts, Int]]().decoder(leftNull) == Right(Left(Opts())),
-        message[Either[Tree, Int]](leftNull).contains("Left.id")
-      )
+      assertTrue(List(ReadBothWriteNew, ReadBothWriteOld).forall { mode =>
+        val deriver = DynamoDBCodecDeriver.withSchema1EnumCompatibility(mode)
+        codec[Either[Opts, Int]](deriver).decoder(leftNull) == Right(Left(Opts())) &&
+        codec[Either[Tree, Int]](deriver).decoder(leftNull).left.exists(_.message.contains("Left.id"))
+      })
     },
     test("a path to the value has no segment for the value field") {
       val path = DynamicOptic(IndexedSeq(DynamicOptic.Node.Case("Left"), DynamicOptic.Node.Field("value")))

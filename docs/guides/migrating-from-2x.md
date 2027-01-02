@@ -96,7 +96,8 @@ fails with `unknown case 'Crypto'`. 2.x built with Scala 2.13 stored the form 3.
 
 **A field whose class has no fields can't be read yet, and a `Unit` field can't be matched.** 2.x stored both as `NULL`,
 where 3.x stores an empty Map. As one side of an `Either`, both are read without a setting, and
-`withSchema1EnumCompatibility(ReadBothWriteOld)` writes `NULL`, so that they match.
+`withSchema1EnumCompatibility(ReadBothWriteOld)` writes `NULL`, so that they match. If the class has gained fields since,
+reading its old `NULL` needs that setting too (either `ReadBoth` mode): the new fields take their defaults.
 
 **A sealed trait annotated with `@simpleEnum` but not `@simpleEnum(true)`** was stored by 2.x as `{"discriminator": "CaseName"}`.
 `withDiscriminatorKind(DiscriminatorKind.Field("discriminator")).withEnumValuesAsStrings(false)` reads, writes and matches
