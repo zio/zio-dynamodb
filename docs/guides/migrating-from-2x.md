@@ -77,7 +77,7 @@ These fail with a `DecodingError` when an item 2.x wrote is read, so your tests 
 
 | Type | 2.x stored | 3.x stores by default | Keep the 2.x form with |
 |---|---|---|---|
-| Byte sequences (`Chunk[Byte]`, `Array[Byte]`) | `List` of per-byte `Number`s | `Binary` | `withSchema1ByteSequenceCompatibility` |
+| Byte sequences (`Chunk[Byte]`, `Array[Byte]`), and a `Set` of them | `List` of one-byte `Binary` values, and a `List` of those | `Binary`, and a `BinarySet` | `withSchema1ByteSequenceCompatibility` |
 | Tuples | Nested pairs | One flat list | `withSchema1TupleCompatibility` |
 | `Year` | Zero-padded 4-digit string | `Number` | `withSchema1YearCompatibility` |
 | A case without fields, in a sealed trait where another case has some, no annotation | `{"CaseName": NULL}` | `{"CaseName": {}}` | `withSchema1EnumCompatibility` |

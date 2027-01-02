@@ -1716,12 +1716,15 @@ class DynamoDBCodecDeriver private (
         } else if (
           isSet && element.isSequence && element.asSequenceUnknown.exists { u =>
             // Set[C[Byte]] where C is any byte-sequence collection (Chunk, Array, List, …)
-            // → AttributeValue.BinarySet. The element codec must already produce Binary.
+            // → AttributeValue.BinarySet
             val inner = u.sequence.element
             inner.isPrimitive && inner.asPrimitive.exists(_.primitiveType.isInstanceOf[PrimitiveType.Byte])
           }
         ) {
-          val codec = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
+          // 2.x had no native set of byte sequences: it wrote a List of them, each in its own legacy form.
+          val codec       = elementCodec.asInstanceOf[DynamoDBCodec[Elem]]
+          val readLegacy  = schema1ByteSequenceCompat != Schema1Compat.ReadNewWriteNew
+          val writeLegacy = schema1ByteSequenceCompat == Schema1Compat.ReadBothWriteOld
           new DerivedCodec[Col[Elem]] {
             private[this] lazy val elementsCodecAt          =
               DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, codec)
@@ -1734,30 +1737,29 @@ class DynamoDBCodecDeriver private (
               }
 
             override def encoder: Encoder[Col[Elem]] = { col =>
-              val it  = deconstructor.deconstruct(col)
-              val buf = new ArrayBuffer[Iterable[Byte]](8)
-              while (it.hasNext)
-                codec.encoder(it.next()) match {
-                  case AttributeValue.Binary(bytes) =>
-                    buf.addOne(scala.collection.immutable.ArraySeq.unsafeWrapArray(bytes))
-                  case other                        =>
-                    // DynamoDB's BinarySet (BS) can only hold raw binary values — there's no
-                    // "BinarySet of List[Number]" wire representation. withSchema1ByteSequenceCompatibility
-                    // (ReadBothWriteOld) makes the element codec encode to AttributeValue.List instead of
-                    // Binary; silently dropping those elements here would corrupt the set rather than
-                    // surface the incompatibility, so fail loudly instead.
-                    throw new IllegalStateException(
-                      s"Cannot encode a Set of byte-sequences to BinarySet: element codec produced " +
-                        s"${other.showType} instead of Binary. This combination isn't supported — " +
-                        s"check withSchema1ByteSequenceCompatibility(ReadBothWriteOld), which changes " +
-                        s"individual byte-sequences to encode as AttributeValue.List, not Binary."
-                    )
+              val it = deconstructor.deconstruct(col)
+              if (writeLegacy) {
+                val avs = new Array[AttributeValue](deconstructor.size(col))
+                var idx = 0
+                while (it.hasNext) {
+                  avs(idx) = codec.encoder(it.next())
+                  idx += 1
                 }
-              AttributeValue.BinarySet(buf)
+                AttributeValue.List(scala.collection.immutable.ArraySeq.unsafeWrapArray(avs))
+              } else {
+                val buf = new ArrayBuffer[Iterable[Byte]](8)
+                while (it.hasNext)
+                  codec.encoder(it.next()) match {
+                    case AttributeValue.Binary(bytes) =>
+                      buf.addOne(scala.collection.immutable.ArraySeq.unsafeWrapArray(bytes))
+                    case other                        => DynamoDBCodec.wrongSetElement("Binary", other)
+                  }
+                AttributeValue.BinarySet(buf)
+              }
             }
 
             override def decoder: Decoder[Col[Elem]] = {
-              case AttributeValue.BinarySet(binaryItems) =>
+              case AttributeValue.BinarySet(binaryItems)    =>
                 val builder                         = constructor.newBuilder[Elem](8)(elemClassTag)
                 var errors: DecodingError.Collector = null
                 val it                              = binaryItems.iterator
@@ -1769,15 +1771,32 @@ class DynamoDBCodecDeriver private (
                       errors.add(err) // a set element has no position to name
                   }
                 if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
-              case av                                    =>
-                Left(DecodingError.typeMismatch("BinarySet", av.typeName))
+              case AttributeValue.List(items) if readLegacy =>
+                val builder                         = constructor.newBuilder[Elem](items.size)(elemClassTag)
+                var errors: DecodingError.Collector = null
+                val it                              = items.iterator
+                var index                           = 0
+                while (it.hasNext) {
+                  codec.decoder(it.next()) match {
+                    case Right(v)  => if (errors eq null) constructor.add(builder, v)
+                    case Left(err) =>
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.addAtIndex(err, index)
+                  }
+                  index += 1
+                }
+                if (errors eq null) Right(constructor.result[Elem](builder)) else Left(errors.result())
+              case av                                       =>
+                Left(DecodingError.typeMismatch(if (readLegacy) "BinarySet or List" else "BinarySet", av.typeName))
             }
           }
         } else if (elementCodec.valueType == DynamoDBCodec.byteType) {
           // Byte-sequence path. Shape depends on schema1ByteSequenceCompat:
           //   ReadNewWriteNew  — encode Binary,      decode Binary only         (default)
-          //   ReadBothWriteNew — encode Binary,      decode Binary + List[Number] fallback
-          //   ReadBothWriteOld — encode List[Number], decode both               (schema1 format)
+          //   ReadBothWriteNew — encode Binary,      decode Binary or List
+          //   ReadBothWriteOld — encode List,        decode both                (schema1 format)
+          // The List holds a Binary of one byte for each byte, as 2.x wrote it. Number elements are read too, since
+          // 3.x snapshots wrote those.
           val elemClassTag      = element.typeId.classTag.asInstanceOf[ClassTag[Byte]]
           // TypeId[Array[_]].name == "Array"; used to take the zero-copy return path for Array[Byte].
           val isArrayByteTarget = typeId.name == "Array"
@@ -1814,17 +1833,16 @@ class DynamoDBCodecDeriver private (
             var index                           = 0
             while (it.hasNext) {
               it.next() match {
-                case AttributeValue.Number(bd) =>
-                  if (ValueDecoding.fitsIn(bd, Byte.MinValue, Byte.MaxValue)) {
-                    if (errors eq null)
-                      constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bd.byteValue)
-                  } else {
-                    if (errors eq null) errors = new DecodingError.Collector
-                    errors.addAtIndex(ValueDecoding.doesNotFit(bd, "Byte"), index)
+                case AttributeValue.Binary(bytes) if bytes.length == 1 =>
+                  if (errors eq null) constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], bytes(0))
+                case av                                                =>
+                  legacyByteCodec.decoder(av) match {
+                    case Right(b)  =>
+                      if (errors eq null) constructor.addByte(builder.asInstanceOf[constructor.Builder[Byte]], b)
+                    case Left(err) =>
+                      if (errors eq null) errors = new DecodingError.Collector
+                      errors.addAtIndex(err, index)
                   }
-                case av                        =>
-                  if (errors eq null) errors = new DecodingError.Collector
-                  errors.addAtIndex(DecodingError.typeMismatch("Number", av.typeName), index)
               }
               index += 1
             }
@@ -1851,15 +1869,15 @@ class DynamoDBCodecDeriver private (
               }
             case Schema1Compat.ReadBothWriteOld =>
               new DerivedCodec[Col[Elem]] {
-                // Written as a List of Numbers, so - unlike the Binary formats - its bytes have index paths.
+                // Written as a List, so - unlike the Binary formats - its bytes have index paths.
                 private[this] lazy val elementsCodecAt          =
-                  DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, elementCodec)
+                  DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Transparent, legacyByteCodec)
                 override private[dynamodb] def codecAt(
                   node: DynamicOptic.Node
                 ): Either[String, DynamoDBCodec.CodecAtSegment] =
                   node match {
                     case DynamicOptic.Node.AtIndex(i) =>
-                      DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Index(i), elementCodec)
+                      DynamoDBCodec.codecAtSegment(DynamoDBCodec.Segment.Index(i), legacyByteCodec)
                     case DynamicOptic.Node.Elements   => elementsCodecAt
                     case other                        => DynamoDBCodec.notNavigable(other)
                   }
@@ -1870,7 +1888,7 @@ class DynamoDBCodecDeriver private (
                   var idx = 0
                   val it  = deconstructor.deconstruct(col).asInstanceOf[Iterator[Byte]]
                   while (it.hasNext) {
-                    avs(idx) = AttributeValue.Number(BigDecimal.valueOf(it.next().toLong))
+                    avs(idx) = AttributeValue.Binary(Array(it.next()))
                     idx += 1
                   }
                   AttributeValue.List(scala.collection.immutable.ArraySeq.unsafeWrapArray(avs))
@@ -2213,8 +2231,13 @@ class DynamoDBCodecDeriver private (
       override def decoder: Decoder[Boolean]        = ValueDecoding.boolean(_)
     }
 
-  private[this] val byteCodec: DynamoDBCodec[Byte] =
-    schema1ByteCompat match {
+  private[this] val byteCodec: DynamoDBCodec[Byte] = byteCodecFor(schema1ByteCompat)
+
+  // The codec of one byte in 2.x's List form of a byte sequence, whatever schema1ByteCompat is.
+  private[this] val legacyByteCodec: DynamoDBCodec[Byte] = byteCodecFor(Schema1Compat.ReadBothWriteOld)
+
+  private[this] def byteCodecFor(compat: Schema1Compat): DynamoDBCodec[Byte] =
+    compat match {
       case Schema1Compat.ReadNewWriteNew =>
         // Default: encode as Number, decode Number only.
         new NonSetCodec[Byte] {
@@ -2228,7 +2251,7 @@ class DynamoDBCodecDeriver private (
       case _                             =>
         // ReadBothWriteOld / ReadBothWriteNew — legacy stores a standalone Byte as a
         // single-byte AttributeValue.Binary (zio-schema 1.x's StandardType.ByteType mapping).
-        val writeLegacy = schema1ByteCompat == Schema1Compat.ReadBothWriteOld
+        val writeLegacy = compat == Schema1Compat.ReadBothWriteOld
         new NonSetCodec[Byte] {
           override private[dynamodb] val valueType: Int                = DynamoDBCodec.byteType
           override private[dynamodb] def storesNumberAsBinary: Boolean = writeLegacy

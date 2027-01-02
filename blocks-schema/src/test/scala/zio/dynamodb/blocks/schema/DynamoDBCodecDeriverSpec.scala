@@ -1546,13 +1546,27 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         val codec = codecFor[Set[Chunk[Byte]]]
         assertTrue(codec.decoder(AttributeValue.String("not a set")).isLeft)
       },
-      test("encoding fails loudly rather than silently dropping elements under ReadBothWriteOld") {
-        // withSchema1ByteSequenceCompatibility(ReadBothWriteOld) makes the element codec encode
-        // byte-sequences as AttributeValue.List, not Binary — DynamoDB's BinarySet can't represent
-        // that, so this must fail rather than silently produce an incomplete/empty BinarySet.
-        val codec = compatCodecForOld[Set[Chunk[Byte]]]
-        val input = Set(Chunk[Byte](1, 2, 3), Chunk[Byte](4, 5, 6))
-        assertTrue(scala.util.Try(codec.encoder(input)).isFailure)
+      test("ReadBothWriteOld writes 2.x's List of byte Lists, and both modes read it and a BinarySet") {
+        val input          = Set(Chunk[Byte](1, 2), Chunk[Byte](-3))
+        val (older, newer) = (compatCodecForOld[Set[Chunk[Byte]]], compatCodecForNew[Set[Chunk[Byte]]])
+        val legacy         = AttributeValue.List(input.toList.map(legacyBytes))
+        val native         = codecFor[Set[Chunk[Byte]]].encoder(input)
+        assertTrue(
+          older.encoder(input) == legacy,
+          newer.encoder(input) == native,
+          List(older, newer).forall(c => c.decoder(legacy) == Right(input) && c.decoder(native) == Right(input)),
+          codecFor[Set[Chunk[Byte]]].decoder(legacy).isLeft
+        )
+      },
+      test("every unreadable byte in 2.x's List of byte Lists is reported with its place") {
+        val bad = AttributeValue.List(
+          List(legacyBytes(Chunk[Byte](1)), AttributeValue.List(List(AttributeValue.Bool(true))), AttributeValue.Null)
+        )
+        assertTrue(
+          compatCodecForNew[Set[Chunk[Byte]]].decoder(bad).left.exists { e =>
+            e.getMessage.contains("[1][0]") && e.getMessage.contains("[2]")
+          }
+        )
       }
     )
   )
@@ -2218,6 +2232,9 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   private val readBothWriteNewDeriver =
     DynamoDBCodecDeriver.withSchema1ByteSequenceCompatibility(Schema1Compat.ReadBothWriteNew)
 
+  private def legacyBytes(bytes: Chunk[Byte]): AttributeValue =
+    AttributeValue.List(bytes.toList.map(b => AttributeValue.Binary(Array(b))))
+
   private def compatCodecForOld[A](implicit s: Schema[A]): DynamoDBCodec[A] =
     s.deriving(readBothWriteOldDeriver).derive
   private def compatCodecForNew[A](implicit s: Schema[A]): DynamoDBCodec[A] =
@@ -2344,25 +2361,11 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
   )
 
   private val byteSequenceCompatSuite = suite("Schema1Compat byte-sequence")(
-    suite("ReadBothWriteOld — encodes List[Number], decodes both")(
-      test("Chunk[Byte] encodes as AttributeValue.List of Number") {
+    suite("ReadBothWriteOld — encodes a List of one-byte Binary values, decodes both")(
+      test("Chunk[Byte] encodes as a List of one-byte Binary values, and decodes from it") {
         val codec = compatCodecForOld[Chunk[Byte]]
-        val bytes = Chunk[Byte](1, 2, 3)
-        assert(codec.encoder(bytes))(
-          isSubtype[AttributeValue.List](
-            hasField[AttributeValue.List, List[AttributeValue]](
-              "value",
-              _.value.toList,
-              equalTo(
-                List(
-                  AttributeValue.Number(BigDecimal(1)),
-                  AttributeValue.Number(BigDecimal(2)),
-                  AttributeValue.Number(BigDecimal(3))
-                )
-              )
-            )
-          )
-        )
+        val bytes = Chunk[Byte](1, -2, 3)
+        assertTrue(codec.encoder(bytes) == legacyBytes(bytes), codec.decoder(legacyBytes(bytes)) == Right(bytes))
       },
       test("Chunk[Byte] decodes from AttributeValue.List of Number") {
         val codec = compatCodecForOld[Chunk[Byte]]
@@ -2378,7 +2381,7 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         val codec = compatCodecForOld[Chunk[Byte]]
         assertTrue(codec.decoder(AttributeValue.Binary(Array[Byte](1, 2, 3))) == Right(Chunk[Byte](1, 2, 3)))
       },
-      test("Array[Byte] encodes as AttributeValue.List of Number") {
+      test("Array[Byte] encodes as a List") {
         val codec = Schema.derived[Array[Byte]].deriving(readBothWriteOldDeriver).derive
         assert(codec.encoder(Array[Byte](4, 5)))(
           isSubtype[AttributeValue.List](hasField("value", _.value, hasSize(equalTo(2))))
@@ -2394,7 +2397,23 @@ object DynamoDBCodecDeriverSpec extends ZIOSpecDefault {
         val codec = compatCodecForNew[Chunk[Byte]]
         assertTrue(codec.decoder(AttributeValue.Binary(Array[Byte](1, 2, 3))) == Right(Chunk[Byte](1, 2, 3)))
       },
-      test("Chunk[Byte] also decodes from legacy AttributeValue.List of Number") {
+      test("Chunk[Byte] also decodes from a List of one-byte Binary values") {
+        val bytes = Chunk[Byte](1, -2, 3)
+        assertTrue(compatCodecForNew[Chunk[Byte]].decoder(legacyBytes(bytes)) == Right(bytes))
+      },
+      test("every element of a List that isn't a byte is reported") {
+        val bad = AttributeValue.List(
+          List(
+            AttributeValue.Binary(Array[Byte](1, 2)),
+            AttributeValue.Binary(Array[Byte](1)),
+            AttributeValue.String("x")
+          )
+        )
+        assertTrue(compatCodecForNew[Chunk[Byte]].decoder(bad).left.exists { e =>
+          e.getMessage.contains("[0]") && e.getMessage.contains("[2]") && !e.getMessage.contains("[1]")
+        })
+      },
+      test("Chunk[Byte] also decodes from AttributeValue.List of Number") {
         val codec = compatCodecForNew[Chunk[Byte]]
         val av    = AttributeValue.List(
           List(
