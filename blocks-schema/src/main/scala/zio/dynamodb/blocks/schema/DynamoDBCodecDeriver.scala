@@ -1156,7 +1156,8 @@ class DynamoDBCodecDeriver private (
           val codec   = D.instance(value.metadata).force
           val isEmpty =
             value.asRecord.exists(_.fields.isEmpty) || value.asPrimitive.exists(_.primitiveType == PrimitiveType.Unit)
-          // 2.x stored a Unit, and a class without fields, as NULL.
+          // 2.x stored a Unit, and a class without fields, as NULL. The class may have gained fields since, so any record
+          // reads it, as having none of them stored.
           val compat  =
             if (!isEmpty && !value.isRecord) codec
             else {
