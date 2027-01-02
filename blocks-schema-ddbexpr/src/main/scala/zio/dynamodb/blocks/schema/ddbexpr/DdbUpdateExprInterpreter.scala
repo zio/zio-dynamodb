@@ -141,7 +141,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
     ) =
       at[Any](optic, readsStored) { (p, c) =>
         c.encoder(value) match {
-          case s if DynamoDBCodec.isEmptySet(s)                                                              => Action.Failure(DdbExprInterpreter.emptySet(p))
+          case s
+              if DynamoDBCodec
+                .isEmptySet(s) || ((s eq AttributeValue.Null) && DynamoDBCodec.mayStoreEmptySetAsNull(c)) =>
+            Action.Failure(DdbExprInterpreter.emptySet(p))
           case s @ (_: AttributeValue.NumberSet | _: AttributeValue.StringSet | _: AttributeValue.BinarySet) => f(p, s)
           case other                                                                                         =>
             Action.Failure(
@@ -167,8 +170,8 @@ private[dynamodb] object DdbUpdateExprInterpreter {
                 val av = r.codec.encoder(value)
                 if (!DynamoDBCodec.isEmptySet(av))
                   replacing(SetAction(p, SetOperand.ValueOperand(av)), r.aliasPaths)
-                // Only where a missing attribute reads back as empty: removing a list element or map value would lose
-                // it, and a field with a non-empty default would read back as that default.
+                // Only where a missing attribute reads back as empty: removing a list element would move
+                // the later ones, and a field with a non-empty default would read back as that default.
                 else if (r.missingIsEmpty) replacing(RemoveAction(p), r.aliasPaths)
                 else Action.Failure[From](DdbExprInterpreter.emptySet(p))
               } catch { case e: Throwable => Action.Failure[From](DdbExprInterpreter.unencodable(r.path, e)) }
@@ -176,10 +179,25 @@ private[dynamodb] object DdbUpdateExprInterpreter {
         }
       case DdbUpdateExpr.SetPath(optic, other)    =>
         (ctx.at(optic), ctx.at(other)) match {
-          case (Right(p), source) if p.eitherSide =>
+          case (Right(p), source) if p.eitherSide                                                          =>
             val target = eitherSide(p.path, "set")
             Action.Failure[From](::(target, source.left.toOption.map(new InvalidPath(_)).toList))
-          case (Right(p), Right(op))              =>
+          case (Right(p), Right(op))
+              if DynamoDBCodec.mayStoreEmptySetAsNull(op.codec) && !DynamoDBCodec.mayStoreEmptySetAsNull(p.codec) =>
+            Action.Failure[From](
+              new UnsupportedOperation(
+                s"'${op.path}' holds NULL when its set is empty, which '${p.path}' couldn't be read with, so it can't be " +
+                  "copied there - `set` the value itself instead"
+              )
+            )
+          case (Right(p), Right(op)) if op.noneIsNull && !p.inOption && (op.codec.emptySetForNull ne null) =>
+            Action.Failure[From](
+              new UnsupportedOperation(
+                s"'${op.path}' holds NULL for None, which would be lost or unreadable in '${p.path}', so it can't be copied " +
+                  "there - `set` the value itself instead"
+              )
+            )
+          case (Right(p), Right(op))                                                                       =>
             replacing(
               SetAction(
                 p.path.asInstanceOf[ProjectionExpression[From, Any]],
@@ -187,10 +205,10 @@ private[dynamodb] object DdbUpdateExprInterpreter {
               ),
               p.aliasPaths
             )
-          case (Left(target), Left(source))       =>
+          case (Left(target), Left(source))                                                                =>
             Action.Failure[From](::(new InvalidPath(target), new InvalidPath(source) :: Nil))
-          case (Left(msg), _)                     => Action.Failure(new InvalidPath(msg))
-          case (_, Left(msg))                     => Action.Failure(new InvalidPath(msg))
+          case (Left(msg), _)                                                                              => Action.Failure(new InvalidPath(msg))
+          case (_, Left(msg))                                                                              => Action.Failure(new InvalidPath(msg))
         }
       case DdbUpdateExpr.SetIfNotExists(optic, v) =>
         at(optic, "setIfNotExists") { (p, c) =>

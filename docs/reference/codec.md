@@ -158,7 +158,8 @@ catches that and fails the query in the effect with an `UnencodableValue` proble
 codecs do the same for `NaN` and infinite values, which DynamoDB numbers can't hold.
 
 DynamoDB has no empty sets, so a hand-written codec that writes a record should leave out a field whose set is empty, as
-derived codecs do. An empty set inside a list or map fails the write with an `UnencodableValue` problem.
+derived codecs do. A derived list, map, tuple or `Either` stores an empty set inside it as `NULL`, unless the set's own codec
+is hand-written: then the write fails with an `UnencodableValue` problem.
 
 A hand-written codec can pattern-match and build `AttributeValue`'s cases directly - see
 `examples/highlevelapi/HandWrittenCodecs.scala`, which reads a field the app used to store
@@ -198,7 +199,7 @@ An `Either` is stored as `{"Left": value}` or `{"Right": value}`, as in 2.x. `wi
 don't apply to it. A path to the value, such as `$(_.outcome.when[Left[String, Int]].value)`, is `outcome.Left`, for use in
 conditions and filters. To change which side is stored, or its value, `set` the whole `Either`: through that path, `set`,
 `setIfNotExists`, `remove`, `add`, `addSet` and `deleteFromSet` fail before anything is sent, as they could leave the item with
-both sides or neither. An empty set on either side can't be stored, so it fails too.
+both sides or neither.
 
 ## `Schema1Compat`: migrating from 2.x
 

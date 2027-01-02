@@ -36,8 +36,9 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     implicit val schema: Schema[Inner] = Schema.derived
   }
 
-  private implicit val pairSchema: Schema[(String, Set[String])]        = Schema.derived
-  private implicit val tripleSchema: Schema[(String, Int, Set[String])] = Schema.derived
+  private implicit val pairSchema: Schema[(String, Set[String])]              = Schema.derived
+  private implicit val tripleSchema: Schema[(String, Int, Set[String])]       = Schema.derived
+  private implicit val maybePairSchema: Schema[(String, Option[Set[String]])] = Schema.derived
 
   final case class Doc(
     id: String,
@@ -46,17 +47,27 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     inner: Inner,
     maybe: Option[Set[String]],
     sets: List[Set[String]],
-    byKey: Map[String, Set[String]]
+    byKey: Map[String, Set[String]],
+    maybes: List[Option[Set[String]]],
+    blobSets: List[Set[Chunk[Byte]]],
+    twice: Option[Option[Set[String]]]
   )
   object Doc extends CompanionOptics[Doc] {
-    implicit val schema: Schema[Doc]                 = Schema.derived
-    val tags: Lens[Doc, Set[String]]                 = $(_.tags)
-    val blobs: Lens[Doc, Set[Chunk[Byte]]]           = $(_.blobs)
-    val codes: Lens[Doc, Set[Int]]                   = $(_.inner.codes)
-    val maybe: Lens[Doc, Option[Set[String]]]        = $(_.maybe)
-    val sets: Lens[Doc, List[Set[String]]]           = $(_.sets)
-    def setAt(i: Int): Optional[Doc, Set[String]]    = $(_.sets.at(i))
-    def keyAt(k: String): Optional[Doc, Set[String]] = $(_.byKey.atKey(k))
+    implicit val schema: Schema[Doc]                        = Schema.derived
+    val tags: Lens[Doc, Set[String]]                        = $(_.tags)
+    val blobs: Lens[Doc, Set[Chunk[Byte]]]                  = $(_.blobs)
+    val codes: Lens[Doc, Set[Int]]                          = $(_.inner.codes)
+    val maybe: Lens[Doc, Option[Set[String]]]               = $(_.maybe)
+    val sets: Lens[Doc, List[Set[String]]]                  = $(_.sets)
+    val maybes: Lens[Doc, List[Option[Set[String]]]]        = $(_.maybes)
+    def maybeAt(i: Int): Optional[Doc, Option[Set[String]]] = $(_.maybes.at(i))
+    val maybeSome: Optional[Doc, Set[String]]               = $(_.maybe.when[Some[Set[String]]].value)
+    def maybeSomeAt(i: Int): Optional[Doc, Set[String]]     = $(_.maybes.at(i).when[Some[Set[String]]].value)
+    def blobsAt(i: Int): Optional[Doc, Set[Chunk[Byte]]]    = $(_.blobSets.at(i))
+    val twiceSome: Optional[Doc, Set[String]]               =
+      $(_.twice.when[Some[Option[Set[String]]]].value.when[Some[Set[String]]].value)
+    def setAt(i: Int): Optional[Doc, Set[String]]           = $(_.sets.at(i))
+    def keyAt(k: String): Optional[Doc, Set[String]]        = $(_.byKey.atKey(k))
   }
 
   final case class Tags(value: Set[String])
@@ -162,6 +173,34 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
   private def in(s: String, values: AttributeValue*): ConditionExpression[Doc] =
     ConditionExpression.In(ConditionExpression.Operand.ProjectionExpressionOperand(path(s)), values.toSet)
 
+  private def equalsTo(s: String, av: AttributeValue): ConditionExpression[Doc]  =
+    ConditionExpression.Equals(
+      ConditionExpression.Operand.ProjectionExpressionOperand(path(s)),
+      ConditionExpression.Operand.ValueOperand(av)
+    )
+  private def setTo(s: String, av: AttributeValue): UpdateExpression.Action[Doc] =
+    UpdateExpression.Action.SetAction(path(s), UpdateExpression.SetOperand.ValueOperand(av))
+
+  private def listOf(avs: AttributeValue*): AttributeValue.List         = AttributeValue.List(Chunk.fromIterable(avs))
+  private def mapOf(entries: (String, AttributeValue)*): AttributeValue = AttributeValue.Map(entries.map {
+    case (k, av) => AttributeValue.String(k) -> av
+  }.toMap)
+  private val one: AttributeValue                                       = AttributeValue.Number(BigDecimal(1))
+  private val aAndNull: AttributeValue.List                             =
+    listOf(AttributeValue.StringSet(Set("a")), AttributeValue.Null)
+
+  private def stores(name: String)(update: DdbUpdateExpr[Doc], expected: UpdateExpression.Action[Doc]) =
+    test(s"$name stores NULL")(assert(action(update))(equalTo(expected)))
+
+  private def readsBack[A: Schema](name: String, deriver: DynamoDBCodecDeriver = DynamoDBCodecDeriver)(
+    value: A,
+    stored: AttributeValue
+  ) =
+    test(s"$name is stored as NULL and read back") {
+      val codec = Schema[A].deriving(deriver).derive
+      assertTrue(codec.encoder(value) == stored, codec.decoder(stored) == Right(value))
+    }
+
   private def condition(expr: DdbExpr[Doc, Boolean]) = DdbExprInterpreter.toConditionExpression(expr, codec)
   private def action(update: DdbUpdateExpr[Doc])     = DdbUpdateExprInterpreter.toAction(update, codec)
 
@@ -183,6 +222,19 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     val expected: UpdateExpression.Action[Doc] = UpdateExpression.Action.RemoveAction(path(attribute))
     test(s"$name removes it")(assert(action(update))(equalTo(expected)))
   }
+
+  private def cantCopy(name: String)(update: DdbUpdateExpr[Doc]) =
+    test(s"copying $name fails")(
+      assert(action(update))(
+        isSubtype[UpdateExpression.Action.Failure[Doc]](
+          hasField[UpdateExpression.Action.Failure[Doc], String](
+            "problems",
+            _.problems.toList.map(_.toString).mkString,
+            containsString("can't be copied")
+          )
+        )
+      )
+    )
 
   private def updateRefused(name: String, problems: Int = 1)(update: DdbUpdateExpr[Doc]) =
     test(name)(
@@ -218,22 +270,74 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
       is("in without an empty set is unchanged")(Doc.tags.in(Set("a")), in("tags", AttributeValue.StringSet(Set("a"))))
     ),
     suite("conditions that can't hold")(
-      refused("=== on a list element")(Doc.setAt(0) === none),
-      refused("=== on a map value")(Doc.keyAt("k") === none),
-      refused("in on a list element")(Doc.setAt(0).in(none, Set("a"))),
-      refused("=== a list holding an empty set")(Doc.sets === List(Set("a"), none))
+      refused("< on a list element")(Doc.setAt(0) < none),
+      refused("=== on an optional list element")(Doc.maybeAt(0) === Some(none)),
+      refused("in on an optional list element")(Doc.maybeAt(0).in(Some(none), Some(Set("a")))),
+      refused("=== a list holding Some(Set.empty)")(Doc.maybes === List(Some(Set("a")), Some(none)))
+    ),
+    suite("conditions inside a list or map, where an empty set is stored as NULL")(
+      is("=== on a list element")(Doc.setAt(0) === none, equalsTo("sets[0]", AttributeValue.Null)),
+      is("=== on a map value")(Doc.keyAt("k") === none, equalsTo("byKey.k", AttributeValue.Null)),
+      is("in on a list element")(
+        Doc.setAt(0).in(none, Set("a")),
+        in("sets[0]", AttributeValue.Null, AttributeValue.StringSet(Set("a")))
+      ),
+      is("< with a set field is sent as it is, not as ===")(
+        Doc.tags < Doc.setAt(0),
+        ConditionExpression.LessThan(
+          ConditionExpression.Operand.ProjectionExpressionOperand(path("tags")),
+          ConditionExpression.Operand.ProjectionExpressionOperand(path("sets[0]"))
+        )
+      ),
+      is("=== a list holding an empty set")(Doc.sets === List(Set("a"), none), equalsTo("sets", aAndNull))
     ),
     suite("updates")(
       removes("set on a field")(Doc.tags.set(none), "tags"),
       removes("set on a nested field")(Doc.codes.set(Set.empty[Int]), "inner.codes"),
       removes("set to Some(Set.empty)")(Doc.maybe.set(Some(none)), "maybe"),
-      updateRefused("set on a list element")(Doc.setAt(0).set(none)),
-      updateRefused("set on a map value")(Doc.keyAt("k").set(none)),
+      stores("set on a list element")(Doc.setAt(0).set(none), setTo("sets[0]", AttributeValue.Null)),
+      stores("set on a map value")(Doc.keyAt("k").set(none), setTo("byKey.k", AttributeValue.Null)),
+      stores("appendList")(
+        Doc.sets.appendList(List(Set("a"), none)),
+        UpdateExpression.Action.SetAction(path("sets"), UpdateExpression.SetOperand.ListAppend(path("sets"), aAndNull))
+      ),
+      updateRefused("set on an optional list element")(Doc.maybeAt(0).set(Some(none))),
+      cantCopy("a list element to a field, which couldn't be read with a NULL")(Doc.tags.set(Doc.setAt(0))),
+      cantCopy("a list element to an optional field, which would read it as None")(Doc.maybeSome.set(Doc.setAt(0))),
+      cantCopy("an optional list element's value to a field")(Doc.tags.set(Doc.maybeSomeAt(0))),
+      cantCopy("an optional list element's value to a list element")(Doc.setAt(0).set(Doc.maybeSomeAt(0))),
+      cantCopy("the value inside two Options, where Some(None) is stored as NULL")(Doc.tags.set(Doc.twiceSome)),
+      test("copying 2.x's List form of a set from a list fails too, as another service may have stored NULL there") {
+        val old = Doc.schema
+          .deriving(DynamoDBCodecDeriver.withSchema1ByteSequenceCompatibility(Schema1Compat.ReadBothWriteOld))
+          .derive
+        assert(DdbUpdateExprInterpreter.toAction(Doc.blobs.set(Doc.blobsAt(0)), old))(
+          isSubtype[UpdateExpression.Action.Failure[Doc]](anything)
+        )
+      },
+      test("copying is allowed between list elements, from a field to one, and where NULL is None on both sides") {
+        assert(
+          List(
+            action(Doc.setAt(1).set(Doc.setAt(0))),
+            action(Doc.setAt(0).set(Doc.tags)),
+            action(Doc.tags.set(Doc.maybeSome)),
+            action(Doc.maybeSomeAt(1).set(Doc.maybeSomeAt(0)))
+          )
+        )(
+          forall(isSubtype[UpdateExpression.Action.SetAction[Doc, _]](anything))
+        )
+      },
+      updateRefused("addSet on a list element")(Doc.setAt(0).addSet(none)),
+      updateRefused("deleteFromSet on a map value")(Doc.keyAt("k").deleteFromSet(none)),
       updateRefused("setIfNotExists")(Doc.tags.setIfNotExists(none)),
       updateRefused("addSet")(Doc.tags.addSet(none)),
       updateRefused("deleteFromSet")(Doc.tags.deleteFromSet(none)),
-      updateRefused("appendList reports each empty set", problems = 2)(Doc.sets.appendList(List(none, Set("a"), none))),
-      updateRefused("prependList reports each empty set", problems = 2)(Doc.sets.prependList(List(none, none)))
+      updateRefused("appendList reports each Some(Set.empty)", problems = 2)(
+        Doc.maybes.appendList(List(Some(none), Some(Set("a")), Some(none)))
+      ),
+      updateRefused("prependList reports each Some(Set.empty)", problems = 2)(
+        Doc.maybes.prependList(List(Some(none), Some(none)))
+      )
     ),
     suite("a field where a missing attribute doesn't read back as empty")(
       refusedForUser("with a non-empty default")(
@@ -275,14 +379,40 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
       wrongElement("strings", Codes(Set.empty, Set("a")))
     ),
     suite("codec")(
-      encodeFails("in a list")(List(Set("a"), none)),
-      encodeFails("in a map")(Map("k" -> none)),
-      encodeFails("in a map whose keys aren't strings")(Map(1 -> none)),
-      encodeFails("in a tuple")(("a", none)),
-      encodeFails("in a 2.x tuple", DynamoDBCodecDeriver.withSchema1TupleCompatibility(Schema1Compat.ReadBothWriteOld))(
-        ("a", 1, none)
+      readsBack("in a list")(List(Set("a"), none), aAndNull),
+      readsBack("in a list of numbers")(List(Set.empty[Int]), listOf(AttributeValue.Null)),
+      readsBack("in a list of binaries")(List(Set.empty[Chunk[Byte]]), listOf(AttributeValue.Null)),
+      readsBack("in a list of a wrapper type")(List(Tags(none)), listOf(AttributeValue.Null)),
+      readsBack("in a set of sets")(Set(none), listOf(AttributeValue.Null)),
+      readsBack("in a list in a list")(List(List(none), Nil), listOf(listOf(AttributeValue.Null), listOf())),
+      readsBack("in a map")(Map("k" -> none), mapOf("k" -> AttributeValue.Null)),
+      readsBack("in a map whose keys aren't strings")(Map(1 -> none), listOf(listOf(one, AttributeValue.Null))),
+      readsBack("as a map key")(Map(none -> 1), listOf(listOf(AttributeValue.Null, one))),
+      readsBack("in a tuple")(("a", none), listOf(AttributeValue.String("a"), AttributeValue.Null)),
+      readsBack("in a 2.x tuple", DynamoDBCodecDeriver.withSchema1TupleCompatibility(Schema1Compat.ReadBothWriteOld))(
+        ("a", 1, none),
+        listOf(listOf(AttributeValue.String("a"), one), AttributeValue.Null)
       ),
+      readsBack("in an Either")(Left(none): Either[Set[String], Int], mapOf("Left" -> AttributeValue.Null)),
+      test("one written as NULL is read by a codec that writes 2.x's List form of a set") {
+        val old = DynamoDBCodecDeriver
+          .withSchema1ByteSequenceCompatibility(Schema1Compat.ReadBothWriteOld)
+          .withSchema1ByteCompatibility(Schema1Compat.ReadBothWriteOld)
+        assertTrue(
+          Schema[List[Set[Chunk[Byte]]]].deriving(old).derive.decoder(listOf(AttributeValue.Null)) ==
+            Right(List(Set.empty[Chunk[Byte]])),
+          Schema[List[Set[Byte]]].deriving(old).derive.decoder(listOf(AttributeValue.Null)) ==
+            Right(List(Set.empty[Byte]))
+        )
+      },
+      test("a list still tells None from an empty set, by refusing Some(Set.empty)") {
+        val maybes = Schema[List[Option[Set[String]]]].deriving(DynamoDBCodecDeriver).derive
+        assertTrue(maybes.decoder(maybes.encoder(List(None, Some(Set("a"))))) == Right(List(None, Some(Set("a")))))
+      },
       encodeFails("in an optional list element")(List(Option(none))),
+      encodeFails("in an optional map value")(Map("k" -> Option(none))),
+      encodeFails("in an optional tuple element")(("a", Option(none))),
+      encodeFails("in an optional side of an Either")(Left(Some(none)): Either[Option[Set[String]], Int]),
       test("a field with a non-empty default reads as empty when missing under withRequireDefaultValueFields(true)") {
         val codec = Schema[Roles].deriving(DynamoDBCodecDeriver.withRequireDefaultValueFields(true)).derive
         val saved = Roles("u1", none)

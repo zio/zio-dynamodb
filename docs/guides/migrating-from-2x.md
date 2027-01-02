@@ -242,8 +242,9 @@ Results changed too:
 and not `NULL`. Code that worked around this with `attributeNotExists` still works.
 
 Empty sets changed as well, because DynamoDB can't store one. 2.x dropped an empty set inside a list or map without an
-error, losing the element or entry; in 3.x the `put` fails with an `UnencodableValue` problem. Look for models such as
-`List[Set[A]]` and `Map[String, Set[A]]`, and leave the empty sets out before writing. An empty `Set` field is still left
+error, losing the element or entry; 3.x stores it as `NULL` and reads it back as empty. 2.x can't read an item holding
+that `NULL`, so while 2.x services share the table, look for models such as `List[Set[A]]` and `Map[String, Set[A]]`, and
+leave the empty sets out before writing. (The Low-Level API fails the write instead.) An empty `Set` field is still left
 out of the item and reads back as empty, unless its default isn't empty. 2.x ignored that default and read a missing set
 as empty; 3.x reads it as the default, so items 2.x wrote with an empty set there read back differently, and a `put` of
 an empty set in such a field fails. Give the field an empty default, or use `withRequireDefaultValueFields(true)`, which
