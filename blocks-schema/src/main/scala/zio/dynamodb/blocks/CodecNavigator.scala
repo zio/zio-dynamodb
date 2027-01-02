@@ -92,7 +92,11 @@ private[dynamodb] object CodecNavigator {
                 nullSentinel = false
               // Inside the field's value (e.g. `Some(...).value`), so the path no longer ends at the field itself.
               case DynamoDBCodec.Segment.Transparent  =>
-                if (current.nullIsNone) inOption = true
+                if (current.nullIsNone) {
+                  inOption = true
+                  // An `Option` inside another: only the outer `None` is left out of the item, the inner one is NULL.
+                  if (atSegment.codec.nullIsNone && (atSegment.codec ne current)) leavesOutNone = false
+                }
                 omitsNone = false
                 missingIsNone = false
                 nullSentinel = false

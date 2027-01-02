@@ -49,7 +49,8 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     sets: List[Set[String]],
     byKey: Map[String, Set[String]],
     maybes: List[Option[Set[String]]],
-    blobSets: List[Set[Chunk[Byte]]]
+    blobSets: List[Set[Chunk[Byte]]],
+    twice: Option[Option[Set[String]]]
   )
   object Doc extends CompanionOptics[Doc] {
     implicit val schema: Schema[Doc]                        = Schema.derived
@@ -63,6 +64,8 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
     val maybeSome: Optional[Doc, Set[String]]               = $(_.maybe.when[Some[Set[String]]].value)
     def maybeSomeAt(i: Int): Optional[Doc, Set[String]]     = $(_.maybes.at(i).when[Some[Set[String]]].value)
     def blobsAt(i: Int): Optional[Doc, Set[Chunk[Byte]]]    = $(_.blobSets.at(i))
+    val twiceSome: Optional[Doc, Set[String]]               =
+      $(_.twice.when[Some[Option[Set[String]]]].value.when[Some[Set[String]]].value)
     def setAt(i: Int): Optional[Doc, Set[String]]           = $(_.sets.at(i))
     def keyAt(k: String): Optional[Doc, Set[String]]        = $(_.byKey.atKey(k))
   }
@@ -303,6 +306,7 @@ object DdbExprEmptySetSpec extends ZIOSpecDefault {
       cantCopy("a list element to an optional field, which would read it as None")(Doc.maybeSome.set(Doc.setAt(0))),
       cantCopy("an optional list element's value to a field")(Doc.tags.set(Doc.maybeSomeAt(0))),
       cantCopy("an optional list element's value to a list element")(Doc.setAt(0).set(Doc.maybeSomeAt(0))),
+      cantCopy("the value inside two Options, where Some(None) is stored as NULL")(Doc.tags.set(Doc.twiceSome)),
       test("copying 2.x's List form of a set from a list fails too, as another service may have stored NULL there") {
         val old = Doc.schema
           .deriving(DynamoDBCodecDeriver.withSchema1ByteSequenceCompatibility(Schema1Compat.ReadBothWriteOld))
